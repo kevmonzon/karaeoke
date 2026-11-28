@@ -14,6 +14,12 @@
 /data/catalog.json
 /data/catalog-video.json
 /data/catalog-audio.json
+# Song packs, your own songs, the song catalog built from them, the review answers, the trash.
+/data/song_packs
+/data/songs
+/data/song-catalog.json
+/data/review-answers.csv
+/data/.trash
 # Runtime-accumulated shared blocklist of un-embeddable YouTube videoIds (deployment-specific).
 /data/youtube-blocklist.json
 # Play counts the server keeps (tools/serve.py; ids are file paths of the private library), its

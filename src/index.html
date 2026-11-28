@@ -256,6 +256,27 @@
       </div>
       <div id="set-no-results" class="hint sub set-no-results hidden">No matching settings.</div>
 
+      <!-- Library (song packs M4, library-settings.js): what data/song-catalog.json holds, a hint
+           when the songs on disk changed since it was built, Rebuild (this computer only), and the
+           problems and notes the build found. Filled in from GET /api/library/status. -->
+      <details class="set-cat" data-cat="library" open>
+        <summary>📚 Library</summary>
+      <section id="set-library">
+        <h4>Song list</h4>
+        <div class="row">
+          <span id="lib-summary">Checking the song list…</span>
+          <div id="lib-changed" class="hint sub warn" hidden>Your songs changed since the last build.</div>
+          <div id="lib-progress" class="hint sub" role="status" aria-live="polite" hidden></div>
+          <div id="lib-error" class="hint sub warn" hidden></div>
+          <button id="lib-rebuild" class="reset-btn" hidden>↻ Rebuild the song list</button>
+        </div>
+        <details id="lib-notices" class="lib-notices" hidden>
+          <summary id="lib-notices-count"></summary>
+          <ul id="lib-notices-list" class="lib-notices-list"></ul>
+        </details>
+      </section>
+      </details>
+
       <details class="set-cat" data-cat="display" open>
         <summary>🎬 Display</summary>
 <section>

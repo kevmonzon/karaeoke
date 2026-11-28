@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import json
 import os
 import re
 import stat
@@ -465,6 +466,71 @@ class SongIndex:
         if cur._zip and (zlib.crc32(data) & 0xFFFFFFFF) != cur._crc:
             raise ValueError("CRC-32 mismatch")
         return data
+
+    def read_manifest(self, source: int):
+        """The PACK_MANIFEST at the top level of pack `source` (an index into sources), parsed:
+        a dict, or None for data/songs/ and for a pack without one. Read in place with the same
+        checks as a song entry (not encrypted, stored or deflated, the local header, INFLATE_CAP,
+        the zip CRC-32), from the pack exactly as scanned: one whose size or mtime changed since
+        the scan is not read (scan again). The first top-level entry of that name counts, as for
+        songs. Raises ValueError when it cannot be read (any of those checks, the pack gone or
+        changed, text that is not UTF-8 JSON, JSON that is not an object) and IndexError for a
+        source that does not exist. Shape checks are the caller's (song_catalog.py)."""
+        state = self._state
+        if not 0 <= source < len(state.sources):
+            raise IndexError("no source %d" % source)
+        src = state.sources[source]
+        if not src.pack:
+            return None
+        try:
+            fd, st = _open_regular(src.path)
+        except OSError as exc:
+            raise ValueError("the pack cannot be opened: %s" % exc) from exc
+        if fd is None:
+            raise ValueError("the pack is gone since the scan")
+        try:
+            fh = os.fdopen(fd, "rb")
+        except Exception:  # noqa: BLE001
+            os.close(fd)
+            raise
+        with fh:
+            if (st.st_size, st.st_mtime_ns) != (src.size, src.mtime_ns):
+                raise ValueError("the pack changed since the scan")
+            try:
+                with zipfile.ZipFile(fh) as zf:
+                    infos = zf.infolist()
+            except Exception as exc:  # noqa: BLE001  — as _scan_pack: any failure is one refusal
+                raise ValueError("not a readable zip") from exc
+            info = next((i for i in infos if _entry_name(i) == PACK_MANIFEST), None)
+            if info is None:
+                return None
+            if info.flag_bits & _FLAG_ENCRYPTED:
+                raise ValueError("the song list is encrypted")
+            if info.compress_type not in (_STORED, _DEFLATED):
+                raise ValueError("the song list uses an unsupported compression method")
+            entry = Entry(PACK_MANIFEST, "", src.path, info.file_size, info.compress_type,
+                          "%08x" % info.CRC,
+                          zip_fields=(info.header_offset, info.compress_size, info.CRC,
+                                      st.st_size, st.st_mtime_ns))
+            if entry.size > INFLATE_CAP or entry._csize > INFLATE_CAP:
+                raise ValueError("the song list declares more than INFLATE_CAP (%d bytes)"
+                                 % INFLATE_CAP)
+            raw = _pread(fh.fileno(), _data_offset(fh.fileno(), entry), entry._csize)
+        if len(raw) != entry._csize:
+            raise ValueError("short read: the pack is shorter than its scan")
+        data = _inflate_raw(raw) if entry.method == _DEFLATED else raw
+        if len(data) != entry.size:
+            raise ValueError("the song list is %d bytes, its zip entry says %d"
+                             % (len(data), entry.size))
+        if (zlib.crc32(data) & 0xFFFFFFFF) != entry._crc:
+            raise ValueError("CRC-32 mismatch")
+        try:
+            doc = json.loads(data.decode("utf-8-sig"))
+        except RecursionError as exc:          # "[[[[…" nested past the parser's limit
+            raise ValueError("the song list nests too deeply") from exc
+        if not isinstance(doc, dict):
+            raise ValueError("the song list is not a JSON object")
+        return doc
 
     # ------------------------------------------------------------ reading
 

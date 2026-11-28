@@ -498,9 +498,10 @@ def _lyrics(line: str, ext: str) -> bytes:
 
 BIG_MP4_BYTES = mp4_file(VIDEO_TRACKS, mdat=bytes(range(256)) * 1280)    # ~320 KB, not all zeros
 
-PACK_MANIFEST_DOC = {"format": 1, "id": "midi-sample", "title": "Sample MIDI pack",
-                     "version": "2026-11-28", "songbook": "SBA",
-                     "files": [{"name": "05973 - Police - Roxanne - SBA.kar", "health": "ok"}]}
+PACK_MANIFEST_DOC = {"format": 1, "name": "Sample MIDI pack", "built": "2026-11-28",
+                     "files": [{"folder": "", "filename": "05973 - Police - Roxanne - SBA.kar",
+                                "length_s": 195.6, "lyric_lines": 64, "health": "ok",
+                                "content_hash": "a35b61d0c0de"}]}
 
 # data/songs/: (folder, filename, contents)
 DATA_SONGS = [

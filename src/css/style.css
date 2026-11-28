@@ -570,6 +570,21 @@ code { background: var(--panel-2); padding: 1px calc(5 / 16 * var(--u)); border-
 /* A hint that is telling you something is wrong (e.g. the offline cache is full). */
 .hint.warn { color: var(--warn); }
 
+/* Settings → Library (library-settings.js): the notices list, and the gear's dot while the songs
+   on disk changed since the last build (the attribute only that module sets). */
+#set-library .lib-notices > summary { cursor: pointer; font-size: calc(12 / 16 * var(--u)); color: var(--text); }
+#set-library .lib-notices-list {
+  margin: var(--s-2) 0 0; padding-left: 1.2em; max-height: calc(240 / 16 * var(--u)); overflow-y: auto;
+  font-size: calc(11 / 16 * var(--u)); color: var(--text-muted); overflow-wrap: anywhere;
+}
+#set-library .lib-notices-list .lib-problem { color: var(--warn); }
+#btn-settings[data-lib-changed] { position: relative; }
+#btn-settings[data-lib-changed]::after {
+  content: ""; position: absolute; top: calc(4 / 16 * var(--u)); right: calc(4 / 16 * var(--u));
+  width: calc(8 / 16 * var(--u)); height: calc(8 / 16 * var(--u)); border-radius: 50%;
+  background: var(--warn); box-shadow: 0 0 0 2px var(--surface-2); pointer-events: none;
+}
+
 
 /* ---------------------------------------------------------------------------
    Empty states. An empty <ul> used to be bare whitespace — the same picture for

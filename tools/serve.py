@@ -57,6 +57,7 @@ import webbrowser
 # tests put tools/ there themselves. Top-level on purpose — main() chdirs into src/ later.
 from catalog_common import IGNORE_NAMES, write_json_atomic
 import song_index
+import song_catalog
 
 HERE = os.path.dirname(os.path.abspath(__file__))   # …/tools (this script lives in tools/)
 # The static app (code). Override with KARAEOKE_APP_DIR; defaults to the project root.
@@ -1287,6 +1288,226 @@ def _song_range(header, size):
 
 
 # ---------------------------------------------------------------------------
+# The song catalog (M4) — DATA_DIR/song-catalog.json, written by song_catalog.build() in a daemon
+# thread: at start when it is missing, and from Settings → Library → Rebuild (this computer only,
+# the kiosk Exit's check). GET /song-catalog.json serves it gzipped with an ETag; GET
+# /api/library/status and /api/library/notices describe it. One build at a time; a build that
+# fails keeps what is on disk and reports its error in the status.
+# ---------------------------------------------------------------------------
+LIBRARY_CHANGED_TTL = 15.0        # secs one "your songs changed" answer (a fresh scan) is reused
+LIBRARY_NOTICES_MAX = 500         # notices one GET /api/library/notices returns
+_library_build_lock = threading.Lock()   # held while a build runs: a second POST gets a 409
+_library_state_lock = threading.Lock()   # guards _library_state (the build thread writes it)
+_library_state = {"building": False, "progress": None, "error": None}
+_catalog_body_lock = threading.Lock()    # one gzip of the catalog at a time
+_catalog_body_cache = None               # ((path, size, mtime_ns), gzip body, etag)
+_catalog_info_lock = threading.Lock()    # one parse of the catalog at a time
+_catalog_info_cache = None               # ((path, size, mtime_ns), summary, notices, sources)
+_library_changed_lock = threading.Lock() # one fresh scan at a time
+_library_changed_cache = None            # (monotonic secs, catalog key, changed?)
+
+
+def _song_catalog_path() -> str:
+    return os.path.join(DATA_DIR, song_catalog.CATALOG_NAME)
+
+
+def _file_key(path):
+    """(path, size, mtime_ns) of a file, or None when there is none."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (path, st.st_size, st.st_mtime_ns)
+
+
+def _song_catalog_body():
+    """(gzip body, etag) of DATA_DIR/song-catalog.json, or None when there is none. Cached until
+    the file's size or mtime changes; the ETag hashes the bytes, so it survives a restart (each
+    build stamps a new "built", so a rebuild always gives a new one). Only the gzip body is kept:
+    a client without gzip (rare) gets it inflated."""
+    global _catalog_body_cache
+    path = _song_catalog_path()
+    key = _file_key(path)
+    cached = _catalog_body_cache
+    if key is not None and cached is not None and cached[0] == key:
+        return cached[1:]
+    with _catalog_body_lock:
+        key = _file_key(path)              # another thread may have read it meanwhile
+        cached = _catalog_body_cache
+        if key is not None and cached is not None and cached[0] == key:
+            return cached[1:]
+        try:
+            with open(path, "rb") as fh:
+                st = os.fstat(fh.fileno())  # the key of what is read, not of what was stat-ed
+                raw = fh.read()
+        except FileNotFoundError:
+            return None
+        etag = f'"{hashlib.sha1(raw).hexdigest()[:16]}"'
+        gz = gzip.compress(raw, compresslevel=6, mtime=0)
+        _catalog_body_cache = ((path, st.st_size, st.st_mtime_ns), gz, etag)
+        return gz, etag
+
+
+def _catalog_summary(doc) -> tuple:
+    """(summary, notices, sources) of a parsed catalog: the counts GET /api/library/status shows,
+    the notices with problems first (each level in the catalog's order), the sources list."""
+    if not isinstance(doc, dict):
+        return None, [], None
+
+    def count(name):
+        value = doc.get(name)
+        return len(value) if isinstance(value, list) else None
+
+    listed = doc.get("notices")
+    listed = [n for n in listed if isinstance(n, dict)] if isinstance(listed, list) else []
+    problems = [n for n in listed if n.get("level") == "problem"]
+    notes = [n for n in listed if n.get("level") != "problem"]
+    sources = doc.get("sources") if isinstance(doc.get("sources"), list) else []
+    summary = {"phase": doc.get("phase"), "built": doc.get("built"), "files": count("files") or 0,
+               "songs": count("songs"), "artists": count("artists"), "sources": len(sources),
+               "problems": len(problems), "notes": len(notes)}
+    return summary, problems + notes, sources
+
+
+def _catalog_info() -> tuple:
+    """(key, summary, notices, sources) of the catalog on disk, cached by size + mtime. summary is
+    None (and sources None) when there is no catalog or it cannot be read."""
+    global _catalog_info_cache
+    path = _song_catalog_path()
+    key = _file_key(path)
+    if key is None:
+        return None, None, [], None
+    cached = _catalog_info_cache
+    if cached is not None and cached[0] == key:
+        return cached
+    with _catalog_info_lock:
+        key = _file_key(path)
+        cached = _catalog_info_cache
+        if key is None:
+            return None, None, [], None
+        if cached is not None and cached[0] == key:
+            return cached
+        try:
+            with open(path, "rb") as fh:
+                st = os.fstat(fh.fileno())
+                key = (path, st.st_size, st.st_mtime_ns)
+                doc = json.loads(fh.read())
+        except FileNotFoundError:
+            return None, None, [], None
+        except (OSError, ValueError, RecursionError):
+            doc = None                        # unreadable: shown as "no song list", cached
+        _catalog_info_cache = (key,) + _catalog_summary(doc)
+        return _catalog_info_cache
+
+
+def _library_changed(key, sources) -> bool:
+    """Do the songs on disk differ from what the catalog was built from? A fresh SongIndex scan
+    compared by song_catalog.changed(), reused for LIBRARY_CHANGED_TTL seconds while the catalog
+    file stays the same. False without a catalog, and never scanned while a build runs (the build
+    is about to answer it)."""
+    global _library_changed_cache
+    if sources is None:
+        return False
+    cached = _library_changed_cache
+    if cached is not None and cached[1] == key and time.monotonic() - cached[0] < LIBRARY_CHANGED_TTL:
+        return cached[2]
+    with _library_changed_lock:
+        cached = _library_changed_cache
+        if cached is not None and cached[1] == key and time.monotonic() - cached[0] < LIBRARY_CHANGED_TTL:
+            return cached[2]
+        if _library_build_lock.locked():
+            return False
+        try:
+            value = song_catalog.changed({"sources": sources}, song_index.SongIndex(DATA_DIR).scan())
+        except OSError:
+            value = False                     # data/songs/ unreadable: no hint rather than a wrong one
+        _library_changed_cache = (time.monotonic(), key, value)
+        return value
+
+
+def _library_status(local: bool) -> dict:
+    """GET /api/library/status. local: this request may rebuild (see _is_local_request)."""
+    with _library_state_lock:
+        building = _library_state["building"]
+        progress = dict(_library_state["progress"]) if building and _library_state["progress"] else None
+        error = _library_state["error"]
+    key, summary, _notices, sources = _catalog_info()
+    changed = False if building else _library_changed(key, sources)
+    s = summary or {}
+    return {"ok": True, "exists": summary is not None, "phase": s.get("phase"),
+            "built": s.get("built"), "files": s.get("files"), "songs": s.get("songs"),
+            "artists": s.get("artists"), "sources": s.get("sources"), "building": building,
+            "progress": progress, "changed": changed, "problems": s.get("problems", 0),
+            "notes": s.get("notes", 0), "error": error, "canRebuild": local}
+
+
+def _library_notices() -> dict:
+    """GET /api/library/notices: the first LIBRARY_NOTICES_MAX, problems first."""
+    _key, _summary, notices, _sources = _catalog_info()
+    return {"ok": True, "total": len(notices), "notices": notices[:LIBRARY_NOTICES_MAX]}
+
+
+def _library_progress(state) -> None:
+    """song_catalog.build()'s progress hook: keep the latest state for the status."""
+    snap = {k: state.get(k) for k in ("phase", "done", "total", "text")}
+    with _library_state_lock:
+        if _library_state["building"]:
+            _library_state["progress"] = snap
+
+
+def _start_library_build() -> bool:
+    """Start song_catalog.build() of DATA_DIR in a daemon thread. False when one is running."""
+    if not _library_build_lock.acquire(blocking=False):
+        return False
+    with _library_state_lock:
+        _library_state.update(building=True, error=None,
+                              progress={"phase": 1, "done": 0, "total": 0, "text": "Reading files…"})
+    try:
+        threading.Thread(target=_run_library_build, args=(DATA_DIR,), name="song-catalog",
+                         daemon=True).start()
+    except Exception:
+        with _library_state_lock:
+            _library_state.update(building=False, progress=None)
+        _library_build_lock.release()
+        raise
+    return True
+
+
+def _run_library_build(data_dir) -> None:
+    """The build thread: a fresh scan, both phases, then SONG_INDEX becomes that scan so /song/
+    serves what the catalog lists (new packs, new files in data/songs/)."""
+    global SONG_INDEX, _library_changed_cache
+    t0 = time.monotonic()
+    index = None
+    error = None
+    try:
+        index = song_index.SongIndex(data_dir).scan()
+        doc = song_catalog.build(data_dir, index=index, progress=_library_progress)
+    except Exception as exc:  # noqa: BLE001  — reported in the status; the file on disk stays
+        error = (str(exc) or exc.__class__.__name__)[:300]
+        sys.stderr.write(f"  ! song catalog: the build failed: {error}\n")
+    else:
+        songs = doc.get("songs")
+        print(f"  song catalog: {len(doc['files'])} files, "
+              f"{len(songs) if isinstance(songs, list) else 'no'} songs, "
+              f"{sum(1 for n in doc['notices'] if n['level'] == 'problem')} problems "
+              f"({time.monotonic() - t0:.1f} s)")
+    finally:
+        if index is not None:
+            with _SONG_INDEX_LOCK:
+                SONG_INDEX = index
+        _library_changed_cache = None
+        with _library_state_lock:
+            _library_state.update(building=False, progress=None, error=error)
+        _library_build_lock.release()
+    if error is None:
+        try:
+            _song_catalog_body()              # gzip it now, not on the first GET
+        except OSError:
+            pass
+
+
+# ---------------------------------------------------------------------------
 # HTTP server with cross-origin isolation + correct MIME types
 # ---------------------------------------------------------------------------
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -1365,6 +1586,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 # {canQuit}: show the Exit button? Only on a --kiosk server, only to its own screen.
                 return self._send_json({"ok": True, "kiosk": self._kiosk(),
                                         "canQuit": self._kiosk() and _is_local_request(self.client_address[0], self.headers)})
+            # The song catalog (M4): the file itself, and Settings → Library's two reads.
+            if path == "/song-catalog.json":
+                return self._handle_song_catalog_get()
+            if path in ("/api/library/status", "/api/library/notices"):
+                return self._handle_library_get(path)
             # Honour HTTP Range so <video> seeking works (SimpleHTTPRequestHandler only
             # serves full 200s). Falls back to a normal 200 for non-range / unsatisfiable.
             if self.headers.get("Range") and self._serve_range():
@@ -1601,6 +1827,50 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def _handle_song_catalog_get(self):
+        # GET /song-catalog.json → DATA_DIR/song-catalog.json, gzip when accepted; ETag +
+        # If-None-Match → 304, as /api/catalog/compact. 404 until the first build has written it.
+        try:
+            found = _song_catalog_body()
+        except OSError as exc:
+            self._send_json({"ok": False, "error": str(exc)[:200]}, 500)
+            return
+        if found is None:
+            self._send_json({"ok": False, "error": "no song catalog yet"}, 404)
+            return
+        gz, etag = found
+        if _etag_matches(self.headers.get("If-None-Match"), etag):
+            self.send_response(304)          # bodiless by definition, so no Content-Length
+            self.send_header("ETag", etag)
+            self.send_header("Vary", "Accept-Encoding")
+            self.end_headers()
+            return
+        use_gzip = _accepts_gzip(self.headers.get("Accept-Encoding"))
+        body = gz if use_gzip else gzip.decompress(gz)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("ETag", etag)
+        self.send_header("Vary", "Accept-Encoding")
+        if use_gzip:
+            self.send_header("Content-Encoding", "gzip")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _handle_library_get(self, path):
+        # GET /api/library/status → the catalog's counts, a build's progress, whether the songs
+        # changed since the last build, and canRebuild (this computer only, as canQuit).
+        # GET /api/library/notices → {total, notices: the first LIBRARY_NOTICES_MAX, problems first}.
+        try:
+            if path == "/api/library/status":
+                body = _library_status(_is_local_request(self.client_address[0], self.headers))
+            else:
+                body = _library_notices()
+        except Exception as exc:  # noqa: BLE001
+            self._send_json({"ok": False, "error": str(exc)[:200]}, 500)
+            return
+        self._send_json(body)
 
     def _handle_backgrounds_get(self):
         # GET /api/backgrounds → the stage background media, rescanned on every call (a
@@ -1895,6 +2165,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             else:
                 self._send_json({"ok": True, "count": count})
             return
+        if path == "/api/library/rebuild":
+            # Settings → Library → Rebuild. This computer only, the kiosk Exit's check (the Origin
+            # check above has run too); 202 and the build runs in the background, 409 while one
+            # already does. GET /api/library/status shows its progress.
+            if not _is_local_request(self.client_address[0], self.headers):
+                self._send_json({"ok": False, "error": "only this computer can rebuild the song list"}, 403)
+                return
+            if not _start_library_build():
+                self._send_json({"ok": False, "error": "a rebuild is already running"}, 409)
+                return
+            self._send_json({"ok": True, "building": True}, 202)
+            return
         if path == "/api/quit" and self._kiosk():
             # The kiosk's Exit button. Reply first, then stop serve_forever from another thread
             # (shutdown() blocks until the loop exits, so it must not run on a handler that the
@@ -1960,6 +2242,9 @@ def main() -> int:
         problems = sum(1 for n in index.notices if n["level"] == "problem")
         print(f"  song index: {len(index.entries())} files, {len(index.sources)} sources, "
               f"{problems} problems ({time.monotonic() - t0:.1f} s)")
+    # No song catalog yet (a first start): build it in the background, as Settings → Library does.
+    if not os.path.exists(_song_catalog_path()) and _start_library_build():
+        print("  song catalog: none yet; building it in the background (Settings → Library)")
 
     _load_yt_blocklist()  # shared YouTube embed blocklist (filtered from search results)
 

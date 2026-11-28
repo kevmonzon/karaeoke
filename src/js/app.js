@@ -66,6 +66,7 @@ import { createNav } from "./ui/nav-dom.js";
 import { createActions } from "./ui/actions.js";
 import { createBackgrounds, resolveMode, shouldShow } from "./backgrounds.js";
 import { setupKioskQuit } from "./kiosk.js";
+import { initLibrarySettings } from "./library-settings.js";
 import { installEasterEgg } from "./easter-egg.js";
 
 const $ = (id) => document.getElementById(id);
@@ -402,6 +403,7 @@ function buildShell() {
     onError: (msg) => setStatus(msg, { error: true }),
     closeWindow: () => { try { window.close(); } catch { /* not script-closable: the launcher closes it */ } },
   }).catch(() => {});
+  initLibrarySettings();   // Settings → Library (song packs M4): the song list's status, Rebuild, the gear's dot
 
   buildKeys();   // input mode, D-pad navigation, the named actions, the one key router, media keys
   installEasterEgg();   // ↑↑↓↓←→←→ A B Enter (Rae, 2026-11-25): watches keys in the capture phase, routes none
