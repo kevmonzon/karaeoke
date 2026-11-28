@@ -433,3 +433,227 @@ def folder_files(root: str) -> dict:
         rel = os.path.relpath(dirpath, root)
         out["" if rel == os.curdir else rel.replace(os.sep, "/")] = sorted(filenames)
     return out
+
+
+# ---------------------------------------------------------------- a data directory (M3)
+#
+# build_data_dir(root) lays a made-up library out the way the server reads one:
+#
+#     root/songs/...                       your own files, with sub-folders
+#     root/song_packs/2026-11-28-midi.zip  the older pack: MIDI songs, deflated, plus a manifest
+#     root/song_packs/2026-11-29-audio.zip the newer pack: sub-folders, stored MP3 and MP4,
+#                                          deflated lyrics and MIDI, Finder litter
+#
+# and returns what song_index.SongIndex(root).scan() should see (keys documented on the function).
+# MIDI and lyrics are deflated inside packs; audio and video are stored. Contents are tiny except
+# one stored MP4 of ~320 KB, big enough for byte ranges that span several 64 KB chunks.
+
+PACK_DATE = (2026, 11, 28, 12, 0, 0)                       # every entry's zip timestamp
+MIDI_PACK = "2026-11-28-midi.zip"
+AUDIO_PACK = "2026-11-29-audio.zip"
+PACK_MTIMES = {MIDI_PACK: 1795867200.0,                    # 2026-11-28T12:00:00Z (older)
+               AUDIO_PACK: 1795953600.0}                   # 2026-11-29T12:00:00Z (newer)
+
+SHARED = "Shared Artist - In Songs And A Pack"             # data/songs/ beats a pack
+TWIN_PACK = "Twin Pack - Same Name"                        # the newer pack beats the older
+NFC_KAR = "00042 - Beyoncé - Halo - SBA.kar"           # NFC inside a pack
+NFD_MP3 = NFD_ARTIST + " - " + NFD_TITLE + ".mp3"          # NFD in data/songs/
+CTRL_MP3 = CTRL_ARTIST + " - Song.mp3"                     # a C1 control character
+BIG_MP4 = "Big Artist - Big Clip.mp4"
+
+
+def _vlq(n: int) -> bytes:
+    """A MIDI variable-length quantity."""
+    out = [n & 0x7F]
+    n >>= 7
+    while n:
+        out.append(0x80 | (n & 0x7F))
+        n >>= 7
+    return bytes(reversed(out))
+
+
+def midi_with_text(text: str) -> bytes:
+    """A minimal valid MIDI (format 0) whose track carries one text meta event: tiny, distinct
+    per `text`, and repetitive enough to deflate."""
+    raw = text.encode("utf-8")
+    events = b"\x00\xff\x01" + _vlq(len(raw)) + raw + b"\x00\xff\x2f\x00"
+    return (b"MThd" + struct.pack(">IHHH", 6, 0, 1, 96)
+            + b"MTrk" + struct.pack(">I", len(events)) + events)
+
+
+def _lyrics(line: str, ext: str) -> bytes:
+    """Lyrics of each format, long enough to deflate, with one non-ASCII word (UTF-8)."""
+    if ext == ".lrc":
+        body = "".join("[00:%02d.00]%s café\n" % (i, line) for i in range(40))
+    elif ext == ".vtt":
+        body = "WEBVTT\n\n" + "".join("00:%02d.000 --> 00:%02d.500\n%s café\n\n" % (i, i, line)
+                                      for i in range(40))
+    elif ext == ".srt":
+        body = "".join("%d\n00:00:%02d,000 --> 00:00:%02d,500\n%s café\n\n" % (i + 1, i, i, line)
+                       for i in range(40))
+    else:
+        body = "".join("%s café\n" % line for _ in range(40))
+    return body.encode("utf-8")
+
+
+BIG_MP4_BYTES = mp4_file(VIDEO_TRACKS, mdat=bytes(range(256)) * 1280)    # ~320 KB, not all zeros
+
+PACK_MANIFEST_DOC = {"format": 1, "id": "midi-sample", "title": "Sample MIDI pack",
+                     "version": "2026-11-28", "songbook": "SBA",
+                     "files": [{"name": "05973 - Police - Roxanne - SBA.kar", "health": "ok"}]}
+
+# data/songs/: (folder, filename, contents)
+DATA_SONGS = [
+    ("", "Ben&Ben - Leaves.mp3", MP3_BYTES),
+    ("", "Ben&Ben - Leaves.lrc", _lyrics("leaves", ".lrc")),
+    ("", SHARED + ".kar", midi_with_text("the data/songs copy")),
+    ("", NFD_MP3, MP3_BYTES + b"nfd"),
+    ("", CTRL_MP3, MP3_BYTES + b"ctrl"),
+    ("", "Old Song - Tape.wma", WMA_BYTES),                 # indexed; judging formats is the catalog's job
+    ("", ".DS_Store", b"\x00\x00\x00\x01Bud1"),             # hidden: skipped silently
+    ("", "Thumbs.db", b"\xd0\xcf\x11\xe0"),                  # IGNORE_NAMES: skipped silently
+    ("sub1", "Dup - Song.mp3", MP3_BYTES + b"sub1"),         # one name in two sub-folders:
+    ("sub1", "Dup - Song.lrc", _lyrics("dup", ".lrc")),     # sub1 wins (path order)
+    ("sub2", "Dup - Song.mp3", MP3_BYTES + b"sub2"),
+    ("sub2/deeper", "Deep Artist - Deep Song.mp3", MP3_BYTES + b"deep"),
+]
+
+# Packs: name -> [(entry name, contents, deflated)]; contents None = a directory entry.
+DATA_PACKS = {
+    MIDI_PACK: [
+        ("karaeoke-pack.json", None, True),                 # filled in by build_data_dir
+        ("05973 - Police - Roxanne - SBA.kar", midi_with_text("Roxanne " * 6), True),
+        (NFC_KAR, midi_with_text("Halo " * 6), True),
+        ("28744 - Barry Manilow - Copacabana (Spanish Version) - International - MIDI.mid",
+         midi_with_text("Copacabana " * 6), True),
+        (SHARED + ".kar", midi_with_text("the older pack copy"), True),       # loses to data/songs/
+        (TWIN_PACK + ".kar", midi_with_text("the older pack twin"), True),    # loses to the newer pack
+    ],
+    AUDIO_PACK: [
+        ("disc1/", None, False),                            # a directory entry: skipped silently
+        ("disc1/" + WHITNEY + ".mp3", MP3_BYTES + b"whitney", False),
+        ("disc1/" + WHITNEY + ".mid", midi_with_text("I Wanna Dance " * 4), True),
+        ("disc1/Clash Artist - Lyric Song.mp3", MP3_BYTES + b"clash", False),
+        ("disc1/Clash Artist - Lyric Song.lrc", _lyrics("clash", ".lrc"), True),
+        ("disc1/.DS_Store", b"\x00\x00\x00\x01Bud1", True),                     # hidden
+        ("__MACOSX/disc1/._Clash Artist - Lyric Song.mp3", b"\x00\x05\x16\x07", True),   # Finder litter
+        ("disc2/Vtt Artist - Song.mp3", MP3_BYTES + b"vtt", False),
+        ("disc2/Vtt Artist - Song.vtt", _lyrics("vtt", ".vtt"), True),
+        ("disc2/Srt Artist - Song.mp3", MP3_BYTES + b"srt", False),
+        ("disc2/Srt Artist - Song.srt", _lyrics("srt", ".srt"), True),
+        ("disc2/Txt Artist - Song.mp3", MP3_BYTES + b"txt", False),
+        ("disc2/Txt Artist - Song.txt", _lyrics("txt", ".txt"), True),
+        ("video/" + BIG_MP4, BIG_MP4_BYTES, False),
+        (TWIN_PACK + ".kar", midi_with_text("the newer pack twin"), True),     # wins over the older pack
+        ("Ben&Ben - Leaves.lrc", _lyrics("pack leaves", ".lrc"), True),        # loses to data/songs/
+    ],
+}
+
+# The copies that lose, and the source path their NOTICE_SHADOWED names.
+DATA_SHADOWED = {
+    "songs/sub2/Dup - Song.mp3": "songs",
+    "song_packs/" + MIDI_PACK + "/" + SHARED + ".kar": "songs",
+    "song_packs/" + MIDI_PACK + "/" + TWIN_PACK + ".kar": "song_packs/" + AUDIO_PACK,
+    "song_packs/" + AUDIO_PACK + "/Ben&Ben - Leaves.lrc": "songs",
+}
+
+
+def write_pack(path: str, members, mtime=None) -> None:
+    """Write a zip at `path`: members [(name, contents, deflated)], contents None for a directory
+    entry. Timestamps are PACK_DATE; `mtime` (seconds) is then set on the file with os.utime."""
+    import zipfile                                    # local: build() never needs it
+
+    with zipfile.ZipFile(path, "w") as zf:
+        for name, data, deflated in members:
+            info = zipfile.ZipInfo(name, date_time=PACK_DATE)
+            info.external_attr = (0o40755 if data is None else 0o100644) << 16
+            info.compress_type = zipfile.ZIP_DEFLATED if (deflated and data is not None) else zipfile.ZIP_STORED
+            zf.writestr(info, b"" if data is None else data)
+    if mtime is not None:
+        os.utime(path, (mtime, mtime))
+
+
+def build_data_dir(root: str) -> dict:
+    """Write the sample data directory under `root` (an empty temporary directory, used as
+    DATA_DIR) and return what a reader should see:
+
+      "data_dir"  root
+      "sources"   [{"path", "files"} (+ "modified" for packs)], in winning order
+      "files"     {"<source path>/<folder/filename>": bytes} every file the index holds (the
+                  winners and the shadowed copies), with its real (uncompressed) contents
+      "winners"   {filename: "<source path>/<folder/filename>"} the copy lookup(filename) returns
+      "deflated"  ["<source path>/<folder/filename>"] the entries written deflated
+      "notices"   what SongIndex.notices should be (sorted by path, then text)
+      "skipped"   ["<source path>/<folder/filename>"] files present but never indexed (hidden,
+                  IGNORE_NAMES, the manifest, directory entries)
+      "manifest"  the karaeoke-pack.json document written into the MIDI pack
+      "names"     {"big_mp4", "midi", "lyrics", "nfc", "nfd", "ctrl", "twin", "shared"}: handy
+                  filenames for tests (big_mp4 is stored, midi and lyrics are deflated)
+    """
+    import json
+
+    import song_index as si                           # local: build() and M2's tests never need it
+
+    files, deflated, skipped = {}, [], []
+    counts = {"songs": 0}
+    for folder, name, data in DATA_SONGS:
+        folder_dir = os.path.join(root, si.SONGS_DIR, *folder.split("/")) if folder else os.path.join(root, si.SONGS_DIR)
+        os.makedirs(folder_dir, exist_ok=True)
+        with open(os.path.join(folder_dir, name), "wb") as fh:
+            fh.write(data)
+        key = "songs/" + _join(folder, name)
+        if name.startswith(".") or name.lower() in sf.IGNORE_NAMES:
+            skipped.append(key)
+            continue
+        files[key] = data
+        counts["songs"] += 1
+
+    pack_dir = os.path.join(root, si.PACK_DIR)
+    os.makedirs(pack_dir, exist_ok=True)
+    manifest = json.loads(json.dumps(PACK_MANIFEST_DOC))
+    for pack, members in DATA_PACKS.items():
+        label = si.PACK_DIR + "/" + pack
+        written = []
+        counts[label] = 0
+        for name, data, is_deflated in members:
+            if name == si.PACK_MANIFEST:
+                data = json.dumps(manifest).encode("utf-8")
+            written.append((name, data, is_deflated))
+            key = label + "/" + name
+            base = name.rpartition("/")[2]
+            if data is None or name == si.PACK_MANIFEST or base.startswith(".") \
+                    or base.lower() in sf.IGNORE_NAMES:
+                skipped.append(key)
+                continue
+            files[key] = data
+            counts[label] += 1
+            if is_deflated:
+                deflated.append(key)
+        write_pack(os.path.join(pack_dir, pack), written, PACK_MTIMES[pack])
+
+    winners = {}
+    for key in files:
+        if key not in DATA_SHADOWED:
+            winners[key.rpartition("/")[2]] = key
+    notices = sorted(({"level": "note", "path": path,
+                       "text": si.NOTICE_SHADOWED.format(other=other)}
+                      for path, other in DATA_SHADOWED.items()),
+                     key=lambda n: (n["path"], n["text"]))
+    order = sorted(DATA_PACKS, key=lambda p: (PACK_MTIMES[p], p), reverse=True)
+    sources = [{"path": "songs", "files": counts["songs"]}]
+    for pack in order:
+        label = si.PACK_DIR + "/" + pack
+        sources.append({"path": label, "files": counts[label], "modified": PACK_MTIMES[pack]})
+    return {
+        "data_dir": root,
+        "sources": sources,
+        "files": files,
+        "winners": winners,
+        "deflated": sorted(deflated),
+        "notices": notices,
+        "skipped": sorted(skipped),
+        "manifest": manifest,
+        "names": {"big_mp4": BIG_MP4, "midi": "05973 - Police - Roxanne - SBA.kar",
+                  "lyrics": "Clash Artist - Lyric Song.lrc", "nfc": NFC_KAR, "nfd": NFD_MP3,
+                  "ctrl": CTRL_MP3, "twin": TWIN_PACK + ".kar", "shared": SHARED + ".kar"},
+    }

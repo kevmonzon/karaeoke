@@ -56,6 +56,7 @@ import webbrowser
 # tools/serve.py` (from any cwd) puts the script's own directory first on sys.path, and the
 # tests put tools/ there themselves. Top-level on purpose — main() chdirs into src/ later.
 from catalog_common import IGNORE_NAMES, write_json_atomic
+import song_index
 
 HERE = os.path.dirname(os.path.abspath(__file__))   # …/tools (this script lives in tools/)
 # The static app (code). Override with KARAEOKE_APP_DIR; defaults to the project root.
@@ -1237,6 +1238,55 @@ def _flush_playcounts() -> bool:
 
 
 # ---------------------------------------------------------------------------
+# Song files (M3) — GET/HEAD /song/<filename>: only what song_index.SongIndex found, by name.
+# Never a zip, never a folder listing, never a path: the name is looked up, not joined.
+# ---------------------------------------------------------------------------
+SONG_INDEX = None                 # a song_index.SongIndex; built on first use (tests set it directly)
+_SONG_INDEX_LOCK = threading.Lock()
+SONG_CHUNK = 64 * 1024            # stored files stream in chunks of this size
+SONG_TYPES = {                    # /song/-only types; everything else comes from Handler.extensions_map
+    ".lrc": "text/plain; charset=utf-8",
+    ".vtt": "text/vtt; charset=utf-8",
+    ".srt": "text/plain; charset=utf-8",
+    ".txt": "text/plain; charset=utf-8",
+}
+_SONG_RAW_EXTS = (".mid", ".midi", ".kar")   # deflated MIDI goes out raw: the browser inflates it
+
+
+def _song_index():
+    """The SongIndex of DATA_DIR, scanned once on first use (thread-safe)."""
+    global SONG_INDEX
+    index = SONG_INDEX
+    if index is None:
+        with _SONG_INDEX_LOCK:
+            if SONG_INDEX is None:
+                SONG_INDEX = song_index.SongIndex(DATA_DIR).scan()
+            index = SONG_INDEX
+    return index
+
+
+def _song_range(header, size):
+    """_serve_range's Range parsing for a /song/ file of `size` bytes: (start, end) inclusive for
+    a satisfiable range, "unsatisfiable" for a 416, or None to send the whole file (no header, a
+    form this does not read, or a bare "bytes=-")."""
+    m = re.match(r"bytes=(\d*)-(\d*)\s*$", (header or "").strip())
+    if not m:
+        return None
+    start_s, end_s = m.group(1), m.group(2)
+    if start_s == "":  # suffix range: last N bytes
+        if end_s == "":
+            return None
+        length = min(int(end_s), size)
+        start, end = size - length, size - 1
+    else:
+        start = int(start_s)
+        end = min(int(end_s), size - 1) if end_s else size - 1
+    if start > end or start >= size:
+        return "unsatisfiable"
+    return start, end
+
+
+# ---------------------------------------------------------------------------
 # HTTP server with cross-origin isolation + correct MIME types
 # ---------------------------------------------------------------------------
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -1299,6 +1349,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # on the /api/remote/state loop) or a client aborting a 32 MB soundfont is the client's
         # doing, not ours — drop the connection quietly instead of logging a traceback per drop.
         try:
+            # A song file by name, from the index only (song packs and data/songs/).
+            if path.startswith("/song/"):
+                return self._handle_song(head=False)
             # Remote-relay read endpoints (before static/range handling).
             if path.startswith("/api/remote/"):
                 return self._handle_remote_get(path)
@@ -1319,6 +1372,122 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             super().do_GET()
         except (BrokenPipeError, ConnectionResetError):
             self.close_connection = True
+
+    def do_HEAD(self):
+        # /song/ answers HEAD with the headers its GET would send; everything else is unchanged.
+        if self.path.split("?", 1)[0].startswith("/song/"):
+            try:
+                return self._handle_song(head=True)
+            except (BrokenPipeError, ConnectionResetError):
+                self.close_connection = True
+                return
+        super().do_HEAD()
+
+    def _handle_song(self, head):
+        # GET/HEAD /song/<percent-encoded filename>[?rev=…] → that file from the song index, by
+        # name. rev only busts caches; the ETag is the index's rev. Stored files (data/songs/ and
+        # stored zip entries) honour Range; deflated MIDI goes out raw, other deflated files
+        # inflated. A name with a folder separator, an unknown name or a vanished file is a 404.
+        raw = self.path.split("?", 1)[0][len("/song/"):]
+        try:
+            name = urllib.parse.unquote(raw, encoding="utf-8", errors="strict")
+        except UnicodeDecodeError:
+            return self._song_status(404, head)
+        if not name or "/" in name or "\\" in name:
+            return self._song_status(404, head)
+        try:
+            index = _song_index()
+            entry, body = self._song_resolve(index, name)
+        except (OSError, ValueError) as exc:  # a cap or CRC refusal, an unreadable pack
+            self.log_message("song %r: %s", name, exc)
+            return self._song_status(500, head)
+        if entry is None:
+            return self._song_status(404, head)
+
+        etag = f'"{entry.rev}"'
+        if _etag_matches(self.headers.get("If-None-Match"), etag):
+            self.send_response(304)          # bodiless by definition, so no Content-Length
+            self.send_header("ETag", etag)
+            self.end_headers()
+            return
+        ext = os.path.splitext(entry.filename)[1].lower()
+        ctype = SONG_TYPES.get(ext) or self.extensions_map.get(ext) or "application/octet-stream"
+
+        if body is not None:                 # deflated: one whole body, no ranges
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Accept-Ranges", "none")
+            self.send_header("ETag", etag)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if not head:
+                self.wfile.write(body)
+            return
+
+        size = entry.size
+        span = _song_range(self.headers.get("Range"), size)
+        if span == "unsatisfiable":
+            self.send_response(416)
+            self.send_header("Content-Range", f"bytes */{size}")
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", "0")  # HTTP/1.1 keep-alive needs a length
+            self.end_headers()
+            return
+        start, end = span if span is not None else (0, size - 1)
+        length = end - start + 1
+        self.send_response(206 if span is not None else 200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Accept-Ranges", "bytes")
+        if span is not None:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.send_header("ETag", etag)
+        self.send_header("Content-Length", str(length))
+        self.end_headers()
+        if head:
+            return
+        pos, left = start, length
+        while left > 0:
+            n = min(SONG_CHUNK, left)
+            try:
+                chunk = index.read_range(entry, pos, n)
+            except (OSError, ValueError) as exc:
+                # The headers are out: the only honest signal left is a short body + a close.
+                self.log_message("song %r: %s after %d of %d bytes", name, exc, pos - start, length)
+                self.close_connection = True
+                return
+            self.wfile.write(chunk)
+            pos += n
+            left -= n
+
+    def _song_resolve(self, index, name):
+        """(entry, body) for a name, or (None, None). The file is re-stat-ed (and its source
+        re-scanned when it changed) BEFORE any header goes out: a stored file by a zero-length
+        read, a deflated one by reading it whole (body is then its bytes; None for stored). A
+        file that changed under its old entry is looked up once more in the fresh tables."""
+        for _ in range(2):
+            entry = index.lookup(name)
+            if entry is None:
+                return None, None
+            try:
+                if entry.stored:
+                    index.read_range(entry, 0, 0)
+                    return entry, None
+                if os.path.splitext(entry.filename)[1].lower() in _SONG_RAW_EXTS:
+                    return entry, index.read_raw(entry)
+                return entry, index.inflate(entry)
+            except FileNotFoundError:
+                continue
+        return None, None
+
+    def _song_status(self, code, head):
+        """A small text/plain error with an accurate length, so the connection stays usable."""
+        body = b"not found\n" if code == 404 else b"could not read this song file\n"
+        self.send_response(code)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if not head:
+            self.wfile.write(body)
 
     def _handle_remote_get(self, path):
         # GET /api/remote/info → the phone-reachable base URL (LAN IP + port), so the host's
@@ -1779,6 +1948,18 @@ def main() -> int:
 
     if not args.no_setup:
         setup()
+
+    # The song index (data/songs/ + data/song_packs/) behind /song/<filename>: built once here,
+    # so the first song request does not wait for it.
+    t0 = time.monotonic()
+    try:
+        index = _song_index()
+    except OSError as exc:
+        print(f"  ! song index: {exc} (retried on the first /song/ request)", file=sys.stderr)
+    else:
+        problems = sum(1 for n in index.notices if n["level"] == "problem")
+        print(f"  song index: {len(index.entries())} files, {len(index.sources)} sources, "
+              f"{problems} problems ({time.monotonic() - t0:.1f} s)")
 
     _load_yt_blocklist()  # shared YouTube embed blocklist (filtered from search results)
 
