@@ -702,7 +702,11 @@ function buildKeys() {
   });
   document.addEventListener("keydown", routeKey);
   // A game controller (Xbox, Steam Deck): its presses become the keys above (ui/gamepad.js).
-  gamepad = createGamepad({ enabled: settings.get("keys.gamepad") !== false });
+  gamepad = createGamepad({
+    enabled: settings.get("keys.gamepad") !== false,
+    // ⚙ → Keys & controller: which controller the browser sees, and whether its layout is standard
+    onStatus: (text) => { const el = $("set-gamepad-status"); if (el) el.textContent = text; },
+  });
   gamepad.start();
   wireTypeToSearch();
   wireDigits();

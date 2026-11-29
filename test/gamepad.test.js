@@ -10,8 +10,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import {
-  STANDARD_BUTTONS, REPEATING, REPEAT_DELAY_MS, REPEAT_EVERY_MS, STICK_ON, STICK_OFF,
-  keyFor, controlsOf, createRepeater, applyDefault, createGamepad,
+  STANDARD_BUTTONS, REPEATING, REPEAT_DELAY_MS, REPEAT_EVERY_MS, STICK_ON, STICK_OFF, TAP_ONLY, TAP_MAX_MS,
+  IGNORED_WHEN_HELD_AT_APPEAR, keyFor, controlsOf, createRepeater, applyDefault, createGamepad, statusText,
 } from "../src/js/ui/gamepad.js";
 import {
   GAMEPAD_KEYS, isGamepadKey, DEFAULT_BINDINGS, SHORTCUT_ACTIONS, ACTIONS, keyToAction, keyLabel,
@@ -70,7 +70,11 @@ function rig({ pads = [], enabled = true, supported = true } = {}) {
   const doc = makeDoc();
   let t = 0;
   const frames = [];
+  const statuses = [];
   const listeners = new Map();
+  const docListeners = new Map();
+  doc.addEventListener = (type, fn) => docListeners.set(type, fn);
+  doc.removeEventListener = (type) => docListeners.delete(type);
   const win = {
     KeyboardEvent: FakeKeyboardEvent,
     navigator: supported ? { getGamepads: () => rigObj.pads } : {},
@@ -79,8 +83,9 @@ function rig({ pads = [], enabled = true, supported = true } = {}) {
     addEventListener: (t2, fn) => listeners.set(t2, fn),
     removeEventListener: (t2) => listeners.delete(t2),
   };
-  const rigObj = { doc, win, pads, frames, listeners, advance: (ms) => { t += ms; } };
-  rigObj.gp = createGamepad({ win, doc, enabled, now: () => t });
+  const rigObj = { doc, win, pads, frames, statuses, listeners, docListeners, advance: (ms) => { t += ms; } };
+  rigObj.gp = createGamepad({ win, doc, enabled, now: () => t, onStatus: (text) => statuses.push(text) });
+  rigObj.runFrame = () => rigObj.frames.shift()();
   rigObj.keys = () => doc.activeElement.events.filter((e) => e.type === "keydown").map((e) => e.key + (e.repeat ? "*" : ""));
   return rigObj;
 }
@@ -322,11 +327,14 @@ test("input mode: a controller's key means keys, even in a text field", () => {
 test("wiring: app.js starts the controller, follows keys.gamepad; Settings and config carry it", () => {
   const app = readFileSync(new URL("../src/js/app.js", import.meta.url), "utf8");
   assert.match(app, /import \{ createGamepad \} from "\.\/ui\/gamepad\.js"/);
-  assert.match(app, /gamepad = createGamepad\(\{ enabled: settings\.get\("keys\.gamepad"\) !== false \}\);\s*gamepad\.start\(\);/);
+  assert.match(app, /gamepad = createGamepad\(\{\s*enabled: settings\.get\("keys\.gamepad"\) !== false,/);
+  assert.match(app, /onStatus: \(text\) => \{ const el = \$\("set-gamepad-status"\); if \(el\) el\.textContent = text; \}/);
+  assert.match(app, /\}\);\s*gamepad\.start\(\);/);
   assert.match(app, /path === "keys\.gamepad"\) && gamepad\) gamepad\.setEnabled/);
   assert.match(app, /openSettings: \(\) => \{\s*if \(sheetOrDialogOnTop\(\)\) return false;/);
   const html = readFileSync(new URL("../src/index.html", import.meta.url), "utf8");
   assert.match(html, /<input id="set-gamepad" type="checkbox" \/>/);
+  assert.match(html, /<div id="set-gamepad-status" class="hint sub" role="status" aria-live="polite"><\/div>/);
   const cfg = readFileSync(new URL("../src/config.js", import.meta.url), "utf8");
   assert.match(cfg, /keys: \{ bindings: \{\}, gamepad: true \}/);
   const ui = readFileSync(new URL("../src/js/settings-ui.js", import.meta.url), "utf8");
@@ -342,4 +350,130 @@ test("serve-lan.sh: every Chromium kiosk launch lifts the autoplay gesture rule;
     assert.doesNotMatch(l, /autoplay-policy/, l.trim());
   }
   assert.match(sh, /pgrep -f -- "--kiosk\.\*localhost:\$\{PORT\}\/"/, "the close-by-URL match still fits the new command line");
+});
+
+// --- recovery (2026-11-30: "when switching between keyboard/mouse and controller, the controller breaks") ---
+test("once a pad has shown, the loop polls every frame for good — a pad that vanishes with no event works when back", () => {
+  const R = rig({ pads: [] });
+  R.gp.start();
+  R.runFrame();
+  assert.equal(R.frames.length, 0, "no pad seen yet: asleep until gamepadconnected");
+  R.pads = [pad([])];
+  R.listeners.get("gamepadconnected")();
+  R.runFrame();
+  R.pads = [];                                   // the browser shows none for a moment — no event
+  for (let i = 0; i < 5; i++) { assert.equal(R.frames.length, 1, "still polling"); R.runFrame(); }
+  R.pads = [pad([3])];                           // back, with no gamepadconnected
+  R.runFrame();
+  assert.deepEqual(R.keys(), ["GamepadY"], "the first press after the gap counts");
+  R.gp.setEnabled(false);
+  R.runFrame();
+  assert.equal(R.frames.length, 0, "off: the loop stops");
+  R.gp.setEnabled(true);
+  assert.equal(R.frames.length, 1, "on again: it polls");
+  R.gp.stop();
+});
+
+test("window focus or the page coming back wakes a loop that is asleep", () => {
+  const R = rig({ pads: [] });
+  R.gp.start();
+  R.runFrame();
+  assert.equal(R.frames.length, 0);
+  R.listeners.get("focus")();
+  assert.equal(R.frames.length, 1, "focus: a frame now");
+  R.runFrame();
+  R.doc.hidden = true;
+  R.docListeners.get("visibilitychange")();
+  assert.equal(R.frames.length, 0, "a hidden page does not wake it");
+  R.doc.hidden = false;
+  R.docListeners.get("visibilitychange")();
+  assert.equal(R.frames.length, 1);
+  R.gp.stop();
+  assert.equal(R.listeners.has("focus") || R.docListeners.has("visibilitychange"), false);
+});
+
+test("Menu acts on a short tap, when let go; a long hold (a Steam Deck switching modes) does nothing", () => {
+  assert.deepEqual([...TAP_ONLY], ["Menu"]);
+  const R = rig({ pads: [pad([])] });
+  R.gp.poll();
+  R.pads = [pad([9])];
+  R.gp.poll();
+  assert.deepEqual(R.keys(), [], "nothing on the press");
+  R.advance(TAP_MAX_MS - 100);
+  R.pads = [pad([])];
+  R.gp.poll();
+  assert.deepEqual(R.doc.activeElement.events.map((e) => `${e.type}:${e.key}`), ["keydown:GamepadMenu", "keyup:GamepadMenu"],
+    "a tap: press + release when let go");
+  R.pads = [pad([9])];
+  R.gp.poll();
+  R.advance(TAP_MAX_MS + 1);
+  R.gp.poll();
+  R.pads = [pad([])];
+  R.gp.poll();
+  assert.deepEqual(R.keys(), ["GamepadMenu"], "a long hold: nothing more");
+  // the pad going away with Menu down is not a tap, however short
+  R.pads = [pad([9])];
+  R.gp.poll();
+  R.advance(50);
+  R.pads = [];
+  R.gp.poll();
+  assert.deepEqual(R.keys(), ["GamepadMenu"], "vanished mid-press: nothing");
+  R.pads = [pad([])];
+  R.gp.poll();
+  // a long hold that ends with the pad going away (the mode switch) does nothing either
+  R.pads = [pad([9])];
+  R.gp.poll();
+  R.advance(2000);
+  R.pads = [];
+  R.gp.poll();
+  assert.deepEqual(R.keys(), ["GamepadMenu"]);
+});
+
+test("Menu held when a pad appears is ignored until let go; other buttons count", () => {
+  assert.deepEqual([...IGNORED_WHEN_HELD_AT_APPEAR], ["Menu"]);
+  const R = rig({ pads: [pad([9])] });
+  R.gp.poll();
+  R.pads = [pad([])];                            // let go quickly — would be a tap if it counted
+  R.gp.poll();
+  assert.deepEqual(R.keys(), [], "held at appearance: no Settings");
+  R.pads = [pad([9])];
+  R.gp.poll();
+  R.pads = [pad([])];
+  R.gp.poll();
+  assert.deepEqual(R.keys(), ["GamepadMenu"], "a fresh tap counts");
+  // back after a gap with Menu down again: ignored again
+  R.pads = [];
+  R.gp.poll();
+  R.pads = [pad([9])];
+  R.gp.poll();
+  R.pads = [pad([])];
+  R.gp.poll();
+  assert.deepEqual(R.keys(), ["GamepadMenu"]);
+  // the press that reveals a pad is a real press: A held at appearance counts
+  const A = rig({ pads: [pad([0])] });
+  A.gp.poll();
+  assert.deepEqual(A.keys(), ["Enter"]);
+});
+
+test("statusText and onStatus: what the browser sees, said once per change", () => {
+  assert.match(statusText({ supported: false, on: true, pads: [] }), /localhost or an https/);
+  assert.equal(statusText({ supported: true, on: false, pads: [] }), "Off.");
+  assert.match(statusText({ supported: true, on: true, pads: [] }), /No controller seen yet/);
+  assert.equal(statusText({ supported: true, on: true, pads: [{ id: "Xbox Wireless Controller (STANDARD GAMEPAD)", mapping: "standard" }] }),
+    "Xbox Wireless Controller (STANDARD GAMEPAD) — standard layout.");
+  assert.match(statusText({ supported: true, on: true, pads: [{ id: "Odd pad", mapping: "" }] }), /^Odd pad — not a standard layout: only A, B, X, Y/);
+  assert.equal(statusText({ supported: true, on: true, pads: [{ id: "x".repeat(200), mapping: "standard" }] }).length, 80 + " — standard layout.".length);
+  const R = rig({ pads: [] });
+  R.gp.start();
+  assert.deepEqual(R.statuses, ["No controller seen yet — press a button on it."]);
+  R.pads = [{ ...pad([]), id: "Pad One" }];
+  R.gp.poll(); R.gp.poll();
+  assert.deepEqual(R.statuses.slice(1), ["Pad One — standard layout."], "said once, not every frame");
+  R.gp.setEnabled(false);
+  assert.equal(R.statuses.at(-1), "Off.");
+  R.gp.setEnabled(true);
+  assert.equal(R.statuses.at(-1), "Pad One — standard layout.");
+  const none = rig({ supported: false });
+  none.gp.start();
+  assert.match(none.statuses[0], /localhost or an https/);
 });

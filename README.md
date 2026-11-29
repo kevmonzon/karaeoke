@@ -478,8 +478,11 @@ D-pad drives the whole app.
 gamepad) works like the remote: the **D-pad or left stick** moves (hold to repeat), **A** is OK,
 **B** is Back. The other buttons are shortcuts — **X** play / pause, **Y** Songs, **LB** / **RB**
 restart / next song, **LT** / **RT** key − / +, **right stick ↑ / ↓** volume, **View** the queue,
-**Menu** Settings, **L3** melody volume — and can be changed in ⚙ → **Keys & controller** (they show
-as "Pad …"). Turn it off there with **Use a game controller**. Two limits: a browser does not count a
+**Menu** Settings (on a short tap — holding ☰, as a Steam Deck does to switch between its keyboard /
+mouse and gamepad modes, does nothing), **L3** melody volume — and can be changed in ⚙ → **Keys &
+controller** (they show as "Pad …"). Turn it off there with **Use a game controller**; the line under it
+names the controller the browser sees and says whether its layout is standard. If the browser loses the
+controller for a moment, it picks it up again by itself. Two limits: a browser does not count a
 controller press as a "user action", so on a normal browser the **first sound may need one key, click
 or tap** (the Steam Deck kiosk below starts its browser without that rule); and some browsers only
 see controllers on a secure page — `localhost` or an `https` address.
@@ -883,7 +886,7 @@ play, pause, next, previous and stop.
 | **LT** / **RT** | Key down / up |
 | **Right stick ↑ / ↓** | Volume up / down |
 | **View** | Open the queue |
-| **Menu** | Settings open / close |
+| **Menu** (tap) | Settings open / close |
 | **L3** | Melody guide volume (next level) |
 
 **In the Songs search box**

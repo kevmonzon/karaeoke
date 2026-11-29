@@ -25,7 +25,9 @@
  * Held controls: the directions, LT / RT and the right stick repeat (after REPEAT_DELAY_MS, then
  * every REPEAT_EVERY_MS, `repeat: true` on the event, as a held key); A, B and the other buttons do
  * not. A stick press needs STICK_ON of travel and lets go under STICK_OFF (hysteresis), and only its
- * dominant axis counts, so a diagonal never moves twice. Two pads at once act as one.
+ * dominant axis counts, so a diagonal never moves twice. Two pads at once act as one. Menu acts on a
+ * short TAP, when let go (TAP_ONLY): a Steam Deck switches modes by HOLDING ☰, and a pad that appears
+ * with ☰ already down ignores it until let go (IGNORED_WHEN_HELD_AT_APPEAR).
  *
  * Not a user activation: browsers do not count a controller press as a gesture, so audio may stay
  * locked until a key, click or tap (tools/serve-lan.sh starts a Chromium kiosk with
@@ -245,18 +247,60 @@ export function applyDefault(doc, el, key) {
 // --- the poller ---------------------------------------------------------------------------------
 
 /**
+ * A button already held when a pad APPEARS (first seen, or back after a gap) is ignored until it is
+ * let go. Only Menu: a Steam Deck switches between its keyboard / mouse and gamepad modes by HOLDING ☰,
+ * so the pad reappears with Menu down — counted, it opened Settings by itself. Any other held button
+ * still counts, because the press that makes a browser reveal a pad is a real press.
+ */
+export const IGNORED_WHEN_HELD_AT_APPEAR = Object.freeze(new Set(["Menu"]));
+
+/**
+ * Buttons that act on a short TAP, when let go — never on the press, never on a long hold. Menu again:
+ * holding ☰ to switch a Steam Deck to keyboard / mouse mode starts as an ordinary press while the pad
+ * is still connected, and opened Settings on the way out.
+ */
+export const TAP_ONLY = Object.freeze(new Set(["Menu"]));
+/** A TAP_ONLY button held longer than this (ms) does nothing when let go. */
+export const TAP_MAX_MS = 600;
+
+/**
+ * Pure: the line ⚙ shows under "Use a game controller".
+ * @param {{supported: boolean, on: boolean, pads: Array<{id?: string, mapping?: string}>}} s
+ */
+export function statusText({ supported, on, pads }) {
+  if (!supported) return "This browser shows no controllers on this page (it may need localhost or an https address).";
+  if (!on) return "Off.";
+  if (!pads || !pads.length) return "No controller seen yet — press a button on it.";
+  return pads.map((p) => {
+    const name = String(p.id || "Controller").replace(/\s+/g, " ").trim().slice(0, 80);
+    return p.mapping === "standard"
+      ? `${name} — standard layout.`
+      : `${name} — not a standard layout: only A, B, X, Y and the left stick work.`;
+  }).join(" ");
+}
+
+/**
  * @param {object} [o]
- * @param {Window}   [o.win]      navigator, rAF, KeyboardEvent, the connect events
+ * @param {Window}   [o.win]      navigator, rAF, KeyboardEvent, the connect / focus events
  * @param {Document} [o.doc]
  * @param {boolean}  [o.enabled]  the `keys.gamepad` setting at start (setEnabled changes it)
  * @param {() => number} [o.now]  ms (performance.now)
- * @returns {{ start(): void, stop(): void, setEnabled(on: boolean): void,
- *             readonly supported: boolean, readonly polling: boolean, poll(): void }}
+ * @param {(text: string) => void} [o.onStatus]  the ⚙ status line, called when it changes
+ * @returns {{ start(): void, stop(): void, setEnabled(on: boolean): void, poll(): void,
+ *             readonly supported: boolean, readonly polling: boolean, readonly status: string }}
  *   poll() runs one frame by hand (tests; the loop calls it).
+ *
+ * Before any pad has shown, the loop sleeps until "gamepadconnected". ONCE ONE HAS, IT POLLS EVERY
+ * FRAME FOR GOOD (while the setting is on and the page visible), pad or no pad: a browser can show
+ * no pad for a moment with no "gamepaddisconnected" (focus moving away, a Steam Deck switching
+ * modes), and a loop that then waited for "gamepadconnected" never woke again — the controller
+ * stayed dead until a reload (measured 2026-11-30). A slower idle poll missed the first short press
+ * after such a gap. One getGamepads() a frame is nothing beside the app's own frame loop.
  */
 export function createGamepad({
   win = globalThis.window, doc = globalThis.document, enabled = true,
   now = () => (globalThis.performance ? performance.now() : Date.now()),
+  onStatus = () => {},
 } = {}) {
   const nav = win && win.navigator;
   const supported = !!nav && typeof nav.getGamepads === "function";
@@ -264,13 +308,26 @@ export function createGamepad({
   let on = !!enabled;
   let started = false;
   let frame = null;
+  let seenPad = false;           // a pad has shown at least once: from then on the loop polls every frame
   let last = new Set();
-  const perPad = new Map();      // pad index → its last controls (stick hysteresis)
+  let status = "";
+  const perPad = new Map();      // pad index → its last controls, raw (stick hysteresis)
+  const heldAtAppear = new Map(); // pad index → controls ignored until let go (IGNORED_WHEN_HELD_AT_APPEAR)
+  const tapDown = new Map();     // TAP_ONLY control → when it went down
 
   function pads() {
     try { return Array.from(nav.getGamepads() || []).filter((p) => p && p.connected !== false); }
     catch { return []; }
   }
+
+  function setStatus(list) {
+    const text = statusText({ supported, on, pads: list });
+    if (text === status) return;
+    status = text;
+    try { onStatus(text); } catch (e) { report(e); }
+  }
+
+  function forget() { repeater.reset(); last = new Set(); perPad.clear(); heldAtAppear.clear(); tapDown.clear(); }
 
   function send(type, key, repeat) {
     const target = (doc.activeElement && doc.activeElement !== doc.documentElement ? doc.activeElement : null) || doc.body;
@@ -284,61 +341,96 @@ export function createGamepad({
     }
   }
 
+  /** One frame. Returns how many pads showed (the loop's next step depends on it). */
   function poll() {
-    if (!on || !supported) return;
-    if (doc.hidden) { repeater.reset(); last = new Set(); return; }
+    if (!on || !supported) return 0;
+    if (doc.hidden) { forget(); return 0; }
+    const list = pads();
+    if (list.length) seenPad = true;
     const all = new Set();
-    const seen = new Set();
-    for (const p of pads()) {
+    const shown = new Set();
+    for (const p of list) {
+      const appeared = !perPad.has(p.index);
       const c = controlsOf(p, perPad.get(p.index) || new Set());
       perPad.set(p.index, c);
-      seen.add(p.index);
-      for (const x of c) all.add(x);
+      shown.add(p.index);
+      if (appeared) heldAtAppear.set(p.index, new Set([...c].filter((x) => IGNORED_WHEN_HELD_AT_APPEAR.has(x))));
+      const ignore = heldAtAppear.get(p.index);
+      for (const x of [...ignore]) if (!c.has(x)) ignore.delete(x);   // let go: it counts again
+      for (const x of c) if (!ignore.has(x)) all.add(x);
     }
-    for (const i of [...perPad.keys()]) if (!seen.has(i)) perPad.delete(i);
-    const { presses, releases } = repeater.step(now(), all);
+    for (const i of [...perPad.keys()]) if (!shown.has(i)) { perPad.delete(i); heldAtAppear.delete(i); }
+    // TAP_ONLY controls skip the repeater: down = start the clock; up = a tap (press + release) or nothing.
+    const t = now();
+    const taps = [];
+    for (const c of TAP_ONLY) {
+      if (all.has(c)) { if (!tapDown.has(c)) tapDown.set(c, t); all.delete(c); }
+      else if (tapDown.has(c)) { if (list.length && t - tapDown.get(c) <= TAP_MAX_MS) taps.push(c); tapDown.delete(c); }   // the pad going away is not a tap
+    }
+    const { presses, releases } = repeater.step(t, all);
     for (const r of releases) send("keyup", keyFor(r), false);
     for (const p of presses) send("keydown", keyFor(p.control), p.repeat);
+    for (const c of taps) { send("keydown", keyFor(c), false); send("keyup", keyFor(c), false); }
     last = all;
+    for (const c of tapDown.keys()) last.add(c);   // a held tap button keeps the loop on frames
+    setStatus(list);
+    return list.length;
   }
 
   function loop() {
     frame = null;
     if (!started || !on) return;
-    poll();
-    if (pads().length || last.size) frame = win.requestAnimationFrame(loop);   // idle until a pad connects
+    const n = poll();
+    if (n || last.size || seenPad) frame = win.requestAnimationFrame(loop);   // once seen: never asleep for good
   }
 
   function wake() {
-    if (started && on && supported && frame == null) frame = win.requestAnimationFrame(loop);
+    if (!started || !on || !supported || frame != null) return;
+    frame = win.requestAnimationFrame(loop);
   }
 
   function onConnect() { wake(); }
   function onDisconnect() { wake(); }   // one more frame releases whatever the pad held
+  function onFocus() { wake(); }
+  function onVisible() { if (!doc.hidden) wake(); }
 
   return {
     start() {
-      if (started || !supported) return;
+      if (started) return;
       started = true;
+      setStatus([]);
+      if (!supported) return;
       win.addEventListener("gamepadconnected", onConnect);
       win.addEventListener("gamepaddisconnected", onDisconnect);
+      win.addEventListener("focus", onFocus);
+      if (typeof doc.addEventListener === "function") doc.addEventListener("visibilitychange", onVisible);
       wake();                            // a pad connected before this page loaded
     },
     stop() {
       if (!started) return;
       started = false;
-      win.removeEventListener("gamepadconnected", onConnect);
-      win.removeEventListener("gamepaddisconnected", onDisconnect);
+      if (supported) {
+        win.removeEventListener("gamepadconnected", onConnect);
+        win.removeEventListener("gamepaddisconnected", onDisconnect);
+        win.removeEventListener("focus", onFocus);
+        if (typeof doc.removeEventListener === "function") doc.removeEventListener("visibilitychange", onVisible);
+      }
       if (frame != null) { win.cancelAnimationFrame(frame); frame = null; }
-      repeater.reset(); last = new Set(); perPad.clear();
+      forget();
     },
     setEnabled(v) {
       on = !!v;
-      if (!on) { repeater.reset(); last = new Set(); perPad.clear(); }
-      else wake();
+      if (!on) {
+        forget();
+        setStatus([]);
+      } else {
+        setStatus(supported ? pads() : []);
+        wake();
+      }
     },
     poll,
     get supported() { return supported; },
     get polling() { return frame != null; },
+    get status() { return status; },
   };
 }
