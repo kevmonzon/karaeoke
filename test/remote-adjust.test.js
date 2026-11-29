@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import {
   stepVolume, stepMelody, fmtSemis, keyText, adjustLabel, VOLUME_STEP,
   stepNudge, fmtMs, nudgeLabel, NUDGE_STEP_MS, NUDGE_MAX_MS,
+  stepLyricLines, stepLyricScale, fmtLyricScale, LYRIC_LINES_MIN, LYRIC_LINES_MAX, LYRIC_SCALE_MIN, LYRIC_SCALE_MAX,
 } from "../src/js/remote-adjust.js";
 import { readFileSync } from "node:fs";
 
@@ -103,4 +104,50 @@ test("the Lyrics tab's nudge is a stepper, not a slider (structure: remote.js bo
   assert.match(js, /\$\("l-nudge-down"\)\.onclick = \(\) => stepLyricNudge\(-1\)/);
   assert.match(js, /\$\("l-nudge-up"\)\.onclick = \(\) => stepLyricNudge\(1\)/);
   assert.doesNotMatch(js, /cmd\(\{[^}]*lyricNudgeMs/, "the nudge is never sent to the TV");
+});
+
+// --- You → This device: Lyric lines / Lyrics size as − value + (Rae, 2026-11-30) ---------------------
+test("stepLyricLines: one line per step, held at 2 and 8", () => {
+  assert.deepEqual([LYRIC_LINES_MIN, LYRIC_LINES_MAX], [2, 8]);
+  assert.equal(stepLyricLines(6, 1), 7);
+  assert.equal(stepLyricLines(6, -1), 5);
+  assert.equal(stepLyricLines(8, 1), 8, "never past 8");
+  assert.equal(stepLyricLines(2, -1), 2, "never under 2");
+  assert.equal(stepLyricLines(20, -1), 8, "a junk saved value comes back into range");
+  assert.equal(stepLyricLines(5.6, 1), 7, "rounded first");
+  assert.equal(stepLyricLines(undefined, 1), 7, "no value → from the default 6");
+});
+
+test("stepLyricScale: tenths, snapped first, held at 70 % and 180 %, no float drift", () => {
+  assert.deepEqual([LYRIC_SCALE_MIN, LYRIC_SCALE_MAX], [0.7, 1.8]);
+  assert.equal(stepLyricScale(1, 1), 1.1);
+  assert.equal(stepLyricScale(1, -1), 0.9);
+  assert.equal(stepLyricScale(1.8, 1), 1.8, "never past 180 %");
+  assert.equal(stepLyricScale(0.7, -1), 0.7, "never under 70 %");
+  assert.equal(stepLyricScale(1.05, 1), 1.2, "a slider-era 105 % snaps to the grid, then steps (as Volume)");
+  assert.equal(stepLyricScale(0.75, -1), 0.7);
+  assert.equal(stepLyricScale(0.2, 1), 0.7, "out of range → the nearest end");
+  assert.equal(stepLyricScale(undefined, 1), 1.1, "no value → from 100 %");
+  let v = 0.7;
+  for (let i = 0; i < 11; i++) v = stepLyricScale(v, 1);
+  assert.equal(v, 1.8, "eleven taps from 70 % land exactly on 180 %");
+});
+
+test("fmtLyricScale: the percentage the phone shows", () => {
+  assert.equal(fmtLyricScale(1), "100%");
+  assert.equal(fmtLyricScale(1.1), "110%");
+  assert.equal(fmtLyricScale(0.7), "70%");
+});
+
+test("the You tab: no Room controls, Lyric lines + Lyrics size are steppers; the Host tab is not touched", () => {
+  const html = readFileSync(new URL("../src/remote.html", import.meta.url), "utf8");
+  const you = html.slice(html.indexOf('<section id="tab-settings"'), html.indexOf("</section>", html.indexOf('<section id="tab-settings"')));
+  assert.ok(!/Room controls|id="s-offset"/.test(html), "the room's lyric offset left the phone");
+  for (const id of ["s-lines-down", "s-lines-val", "s-lines-up", "s-lyricsize-down", "s-lyricsize-val", "s-lyricsize-up"]) {
+    assert.ok(you.includes(`id="${id}"`), id);
+  }
+  assert.ok(!/id="s-lines" type="range"|id="s-lyricsize" type="range"/.test(html), "no sliders left for them");
+  assert.ok(!/offset \(You tab\)/.test(html), "the Lyrics tab no longer points at a control that is gone");
+  const js = readFileSync(new URL("../src/js/remote.js", import.meta.url), "utf8");
+  assert.ok(!/s-offset|renderSettingsMirror/.test(js));
 });

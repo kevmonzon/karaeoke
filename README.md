@@ -441,6 +441,15 @@ number).
   first for this song in this browser from now on. The sheet also lists **Other versions** of the
   song and **Also sung by** (the same title by other artists); pick one to open it. The queue,
   favourites, scores and play counts are kept per copy.
+- **A copy that won't play gives way to the next one.** If the copy picked cannot play — the synth
+  refuses the file, it won't decode, or it is gone from the library — the TV says *"Couldn't play this
+  copy of … — trying the next one"* and plays the song's next copy in the sheet's order (round to the
+  top, never a copy that already failed), for the same singer, in the same place in the queue. Only
+  when every copy has failed does it move on to the next song. A file that was itself at fault is
+  written down in **`data/unplayable.json`** — its name, what went wrong, when it first and last failed
+  and how often — so you can remove or replace it later (the app never reads the list back; `GET
+  /api/unplayable` shows it too). A dropped network or a page that cannot run the synth is not the
+  file's fault: those still try the next copy, but write nothing.
 - **The queue** is the last tab of Songs — **All · Artists · Rankings · Queue**, with the number of
   waiting songs on the tab. **Q**, the **Green** key or the queue count at the top of the stage open
   Songs straight on it (the count again closes it). It lists what's waiting, with the name of the
@@ -700,7 +709,7 @@ tab (with the room code) and ⚙ → Phones & party → Remote show the state (*
   the TV, or reading ahead. Works for MIDI and audio+lyrics songs; video / YouTube songs have their
   lyrics baked into the picture, so the tab says so. If your phone reads a touch early or late, nudge
   it with the **Sync nudge − ＋** at the bottom (25 ms a tap, up to ±1 s) — it only moves *your* screen
-  (the **You** tab's lyric offset moves everyone's).
+  (the karaoke screen keeps its own timing).
 - **Search** — two tabs under the field, like the TV's Songs panel. **All**: with the field empty,
   **every song**, in the same order as the TV (scroll the whole songbook); type for the TV's own search:
   numbers across every songbook, exact matches, then **≈** close matches; plus optional 🌐 YouTube.
@@ -712,10 +721,10 @@ tab (with the room code) and ⚙ → Phones & party → Remote show the state (*
   number finds that song number.
 - **Queue** — the live queue with an "added by" name and a rough **"~7 min"** wait for each song,
   plus move up / down, remove, and **⤒ Play next** (when the host allows jumping the queue).
-- **You** — your nickname (shown on songs you add; saved when you leave the field), the lyric offset, device theme & text size,
-  **how the lyrics look on your phone** (lyric style — Scroll by default, or Stage; lyric lines 2–8
-  for Scroll, 6 by default; lyrics size 70–180%; sung colour — yours alone; the karaoke screen keeps its own
-  layout and colour), and the connection status + room code.
+- **You** — your nickname (shown on songs you add; saved when you leave the field), device theme & text size,
+  **how the lyrics look on your phone** (lyric style — Scroll by default, or Stage; **Lyric lines − ＋** 2–8
+  for Scroll, 6 by default; **Lyrics size − ＋** 70–180 % in 10 % steps; sung colour — yours alone; the karaoke
+  screen keeps its own layout and colour), and the connection status + room code.
 
 **What guests may do** — ⚙ → Phones & party → Remote:
 
@@ -1096,6 +1105,7 @@ karaoke-clone/
 │   ├── bgphoto/              ← background photos (you create it; sub-folders = categories)
 │   ├── playcounts.json       ← how often each song was played (written by the server) [git-ignored]
 │   ├── remote-admin.json     ← optional: the Host tab's name + password, as one-way hashes [git-ignored]
+│   ├── unplayable.json       ← song files that would not play in the app, for you to remove (written by the server) [git-ignored]
 │   └── soundfont.sf2         ← General MIDI SoundFont (~31 MB, auto-fetched) [git-ignored]
 │
 ├── Dockerfile · .dockerignore · docker-compose.yml   ← containerized run (§4)
@@ -1118,7 +1128,7 @@ karaoke-clone/
     │                              search-client · library-ui · library-view · library-browse · library-settings ·
     │                              rankings · duration-hints),
     │                            the night (queue · queue-order · session · reactions · backgrounds ·
-    │                              play-counts),
+    │                              play-counts · unplayable),
     │                            remote (remote-host · remote-glue · remote-push · remote [phone] · remote-browse ·
     │                              remote-adjust · remote-prefs · remote-admin · sync-clock), the kiosk's Exit (kiosk),
     │                            settings & storage (settings · settings-ui · store · asset-cache)
@@ -1146,6 +1156,7 @@ karaoke-clone/
 |---|---|
 | **Blank page / "SharedArrayBuffer is not defined"** | You opened `index.html` as a `file://`. Launch via `python tools/serve.py` instead. |
 | **No sound when a MIDI song plays** | The first play loads the 31 MB soundfont — wait a few seconds. If still silent, check `data/soundfont.sf2` exists (re-run setup) and that your OS volume/output is right. |
+| **A song skipped to another copy, or a file is listed in `data/unplayable.json`** | That copy could not play in the app (the reason is in the list). Remove the file from `data/songs/`, or make its pack again without it ([§5.3](#53-song-packs--datasong_packs)), then rebuild the song list; clear its entry from the list when you do. |
 | **"Invalid MIDI Header! Expected 'MThd'…"** | A song file isn't valid MIDI. The app handles compressed MIDI automatically; a truly corrupt file should be removed from `data/songs/`, or its pack made again without it. |
 | **Search is empty / song missing** | Check the song is in `data/song_packs/` or `data/songs/` and named as in [§5.2](#52-naming-a-song-file), then rebuild the song list ([§5.4](#54-rebuild-the-song-list)). Settings → 📚 Library lists the files the build could not use, and its check ([§5.5](#55-check-files-first)) shows how a name reads and which song it joins. |
 | **The status line says "No catalogue"** | The song list failed to load (the error note says so for 6 s). Start the app with `python tools/serve.py` from the project root, let the first build finish (Settings → 📚 Library shows it), rebuild it if it failed ([§5.4](#54-rebuild-the-song-list)), and reload. |

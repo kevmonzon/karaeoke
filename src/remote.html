@@ -126,8 +126,8 @@
           <span class="stepper"><button id="l-nudge-down" type="button" aria-label="Sync nudge down">–</button>
           <em id="l-nudge-val" class="sval" aria-live="polite">0 ms</em>
           <button id="l-nudge-up" type="button" aria-label="Sync nudge up">+</button></span></div>
-        <div class="hint">Shifts lyrics on <strong>this phone only</strong> — the room's
-          offset (You tab) moves everyone's.</div>
+        <div class="hint">Shifts lyrics on <strong>this phone only</strong> — the karaoke screen keeps its
+          own timing.</div>
       </div>
     </section>
 
@@ -189,13 +189,6 @@
       </div>
 
       <div class="set-group">
-        <h3>Room controls <em class="muted">(affects everyone)</em></h3>
-        <label class="frow"><span>Lyric offset <em id="s-offset-val">0 ms</em></span>
-          <input id="s-offset" type="range" min="-1000" max="1000" step="50" value="0" /></label>
-        <div class="hint">Key, tempo &amp; volume are on the <strong>Now</strong> tab.</div>
-      </div>
-
-      <div class="set-group">
         <h3>This device</h3>
         <label class="frow"><span>Theme</span>
           <select id="s-theme"><option value="dark">Dark</option><option value="light">Light</option></select></label>
@@ -203,12 +196,15 @@
           <select id="s-text"><option value="s">Small</option><option value="m">Medium</option><option value="l">Large</option></select></label>
         <label class="frow"><span>Lyric style</span>
           <select id="s-lyricstyle"><option value="stage">Stage</option><option value="scroll">Scroll</option></select></label>
-        <label class="frow"><span>Lyric lines <em id="s-lines-val">6</em></span>
-          <input id="s-lines" type="range" min="2" max="8" step="1" value="6"
-                 aria-label="Lyric lines shown on this phone (Scroll style)" /></label>
-        <label class="frow"><span>Lyrics size <em id="s-lyricsize-val">100%</em></span>
-          <input id="s-lyricsize" type="range" min="70" max="180" step="5" value="100"
-                 aria-label="Lyrics size on this phone" /></label>
+        <!-- − value + like the Now tab and the Sync nudge (Rae, 2026-11-30): lines 2–8, size 70–180 % in 10 % steps. -->
+        <div class="frow"><span>Lyric lines</span>
+          <span class="stepper"><button id="s-lines-down" type="button" aria-label="Fewer lyric lines (Scroll style)">–</button>
+          <em id="s-lines-val" class="sval" aria-live="polite">6</em>
+          <button id="s-lines-up" type="button" aria-label="More lyric lines (Scroll style)">+</button></span></div>
+        <div class="frow"><span>Lyrics size</span>
+          <span class="stepper"><button id="s-lyricsize-down" type="button" aria-label="Smaller lyrics on this phone">–</button>
+          <em id="s-lyricsize-val" class="sval" aria-live="polite">100%</em>
+          <button id="s-lyricsize-up" type="button" aria-label="Bigger lyrics on this phone">+</button></span></div>
         <!-- Sung colour on this phone (2026-11-30): the TV's eight presets (sung-colours.js) + any colour. -->
         <div class="frow swatch-frow" role="group" aria-labelledby="s-color-label">
           <span id="s-color-label">Sung colour</span>

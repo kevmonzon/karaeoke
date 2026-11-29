@@ -158,7 +158,11 @@ export async function purgeAllCaches() {
 /** fetch() → ArrayBuffer, streaming with Content-Length progress when available. */
 async function streamToBuffer(url, onProgress) {
   const res = await fetch(url);
-  if (!res.ok) throw new Error(`Fetch failed ${res.status} for ${url}`);
+  if (!res.ok) {
+    const e = new Error(`Fetch failed ${res.status} for ${url}`);
+    e.status = res.status;   // a 404 is the file's fault, a 5xx the server's (unplayable.js)
+    throw e;
+  }
   const total = +res.headers.get("content-length") || 0;
   if (!res.body || !total) return await res.arrayBuffer();
 

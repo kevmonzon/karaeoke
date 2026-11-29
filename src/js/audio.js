@@ -85,6 +85,13 @@ export class AudioEngine extends MediaEngineBase {
     this.seq = null;
     this.ready = false;
     this._started = false;  // has the CURRENTLY loaded song been played? (see loadSong / get ended)
+    // The synth answers every loadNewSongList with exactly ONE event, in order: "songChange" when it
+    // took the song, "midiError" when it refused it (measured 2026-11-30 — §5.60). Each loadSong
+    // gets a number queued here; an answer takes the oldest, so a refusal names ITS load and can
+    // never fail a newer song. onLoadError(loadNo, why) tells app.js.
+    this._loadNo = 0;
+    this._loadsWaiting = [];
+    this.onLoadError = null;
     this._transpose = 0;
     this._volume = 0.9;
     // Per-channel mixer state (MIDI mode). Defaults = "don't touch": CC7 stays
@@ -264,16 +271,35 @@ export class AudioEngine extends MediaEngineBase {
     await this.synth.soundBankManager.addSoundBank(sfBuf, "main");
 
     this.seq = new Sequencer(this.synth, { autoPlay: false });
+    this._listenForLoadAnswers(this.seq);
     this.ready = true;
     onProgress("Ready");
   }
 
-  /** Load a MIDI ArrayBuffer into the sequencer (does not auto-play). */
+  /** Subscribe to the synth's answer to each load (see the constructor). Without this a song the
+   *  synth refuses sat on the stage at 0:00 for ever: the library only throws, uncaught. */
+  _listenForLoadAnswers(seq) {
+    const events = seq && seq.eventHandler;
+    if (!events || typeof events.addEvent !== "function") return;
+    events.addEvent("songChange", "karaeoke-load", () => { this._loadsWaiting.shift(); });
+    events.addEvent("midiError", "karaeoke-load", (err) => {
+      const loadNo = this._loadsWaiting.shift();
+      if (loadNo === undefined || typeof this.onLoadError !== "function") return;
+      const why = String((err && err.message) || err || "refused").replace(/^Error:\s*/, "");
+      try { this.onLoadError(loadNo, why); } catch (e) { console.error("onLoadError failed:", e); }
+    });
+  }
+
+  /** Load a MIDI ArrayBuffer into the sequencer (does not auto-play). Returns this load's number:
+   *  the synth may still refuse the song a moment later — onLoadError(loadNo, why) then says so. */
   loadSong(midiBuffer) {
     if (!this.ready) throw new Error("AudioEngine not initialised");
     // The engine reads one GS part setting (TVA tremolo depth) as signed; hand it a corrected copy,
     // or a part with the mod wheel up chops on and off (gs-sysex-fix.js). The caller's bytes are untouched.
     this.seq.loadNewSongList([{ binary: fixGsSysex(midiBuffer).buffer }]);
+    const loadNo = ++this._loadNo;
+    this._loadsWaiting.push(loadNo);
+    if (this._loadsWaiting.length > 32) this._loadsWaiting.splice(0, this._loadsWaiting.length - 32);   // answers that never came
     // `isFinished` is NOT cleared by loadNewSongList — it keeps describing the PREVIOUS song
     // until the new one is actually played. MEASURED: a freshly loaded song reported
     // {ended:true, currentTime:1.55, duration:179.46}, which app.js read as "this song is over".
@@ -282,6 +308,7 @@ export class AudioEngine extends MediaEngineBase {
     this.applyTranspose(this._transpose); // re-assert on the new song (with the stored drums flag)
     this.reassertChannelMix();            // re-apply any locked mixer channels on the new song
     this._applyFx();                      // cheap insurance: a song's reset must not undo the room's levels
+    return loadNo;
   }
 
   async play() {

@@ -74,7 +74,7 @@ export class VideoEngine extends MediaEngineBase {
       if (!this._live) return;
       this._live = false;
       const err = ev && ev.target && ev.target.error;
-      if (this.onError) this.onError(`${which} ${err ? (err.message || "error " + err.code) : "error"}`);
+      if (this.onError) this.onError(`${which} ${err ? (err.message || "error " + err.code) : "error"}`, err ? err.code : 0);
     };
     this.video.addEventListener("error", fail("picture"));
     this.audio.addEventListener("error", fail("sound"));

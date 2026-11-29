@@ -152,6 +152,26 @@ function push(map, key, value) {
 // ---------------------------------------------------------------------------------------------
 
 /**
+ * A copy that would not play gives way to the song's next copy (Rae, 2026-11-30 — §5.60): the one
+ * after `failed` in `copies` (the song sheet's order), wrapping round, skipping every copy already
+ * tried for this song. Pure. Null when none is left — then the queue moves on as before.
+ * @param {object[]} copies   the song's copies, ranked as the sheet shows them (libraryView.songInfo)
+ * @param {object} failed     the copy that failed
+ * @param {Set<string>} tried the ids of the copies already tried (failed included)
+ * @returns {object|null}
+ */
+export function nextCopy(copies, failed, tried) {
+  if (!Array.isArray(copies) || !copies.length) return null;
+  const seen = tried instanceof Set ? tried : new Set();
+  const at = copies.indexOf(failed);
+  for (let step = 1; step <= copies.length; step++) {
+    const c = copies[((at < 0 ? -1 : at) + step) % copies.length];
+    if (c && c !== failed && typeof c.id === "string" && !seen.has(c.id)) return c;
+  }
+  return null;
+}
+
+/**
  * What a remembered choice is keyed by: on the TV a record's filename (its id,
  * `${kind}:${normName(filename)}`, stable across rebuilds and pack moves); on the phone, whose
  * records carry no filename, `${kind}|${source}|${code}|${name}|${artistName}` (the parsed

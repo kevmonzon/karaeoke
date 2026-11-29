@@ -277,14 +277,15 @@ body.connected #name-gate:not([hidden]) { display: flex; }
 .now-mix .mrow input[type="range"] { flex: 1; max-width: 55%; }
 .now-mix em { color: var(--accent-2); font-style: normal; font-size: 13px; }
 /* − value + (Rae, 2026-11-25): the value sits between its buttons, fixed width so they don't jump.
-   The Lyrics tab's Sync nudge uses the same stepper (Rae, 2026-11-28). */
-.now-mix .stepper, .l-foot .stepper { display: flex; gap: 8px; align-items: center; }
-.now-mix .stepper .sval, .l-foot .stepper .sval { min-width: 4.2em; text-align: center; font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+   The Lyrics tab's Sync nudge uses the same stepper (Rae, 2026-11-28), and You → Lyric lines / Lyrics
+   size (Rae, 2026-11-30). */
+.now-mix .stepper, .l-foot .stepper, #tab-settings .stepper { display: flex; gap: 8px; align-items: center; }
+.now-mix .stepper .sval, .l-foot .stepper .sval, #tab-settings .stepper .sval { min-width: 4.2em; text-align: center; font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .now-mix .mlbl { display: flex; flex-direction: column; min-width: 0; }
 .now-mix .keyname { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.now-mix .stepper button, .l-foot .stepper button { width: 42px; height: 42px; border-radius: 10px; border: 1px solid var(--line);
+.now-mix .stepper button, .l-foot .stepper button, #tab-settings .stepper button { width: 42px; height: 42px; border-radius: 10px; border: 1px solid var(--line);
   background: var(--panel-2); color: var(--ink); font-size: 20px; cursor: pointer; }
-.now-mix .stepper button:disabled, .l-foot .stepper button:disabled { opacity: .4; cursor: default; }
+.now-mix .stepper button:disabled, .l-foot .stepper button:disabled, #tab-settings .stepper button:disabled { opacity: .4; cursor: default; }
 /* Guide-vocal mute pill: lit (On) by default, dimmed when muted */
 .gv-toggle { min-width: 76px; height: 42px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--accent-2);
   background: var(--panel-2); color: var(--ink); font-size: 15px; cursor: pointer; }

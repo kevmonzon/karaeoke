@@ -36,6 +36,9 @@ import { MicEngine } from "./mic.js";
 import { extractMelody, PitchGuide, snapNote, detectKey, keyName } from "./melody.js";
 import { createTitleCard, titleCardYields } from "./ui/title-card.js";
 import { createPlayCounter } from "./play-counts.js";
+// A copy that will not play gives way to the song's next copy; a file at fault is written down (§5.60).
+import { nextCopy } from "./song-groups.js";
+import { reportUnplayable, readFailureIsFile, mediaFailureIsFile } from "./unplayable.js";
 import { Scorer } from "./scoring.js";
 import { createVerdictFeed } from "./verdicts.js";
 import { createLibraryUI, BACK_ROW } from "./library-ui.js";
@@ -147,6 +150,8 @@ let armed = false;    // true once the user has started playback (gates queue au
 let userPaused = false;   // true only when the user paused (the auto-advance exception)
 let autoAdvancing = false; // guard so the idle auto-advance fires once
 let playDelayTimer = null; // delays music start until ~1s before the title card fades
+let midiLoadNo = 0;        // the synth load of the MIDI song on stage (audio.loadSong) — its refusal fails THAT song (§5.60)
+let copyTries = null;      // { group, tried: Set<id> } — the copies of one song tried since it was picked (§5.60)
 let lastParsed = null;
 let currentKey = null;
 let pendingUnsyncedLines = null; // AUDIO song: unsynced .txt lines awaiting duration-based timing
@@ -192,8 +197,16 @@ async function boot() {
   // queue head replaced it, or the home layer covered it. The same `loadingSong` rule songHasEnded keeps.
   youtube.onEnded = () => { if (media === youtube && !loadingSong) endOfSong(); };
   youtube.onError = (code) => onYoutubeError(code);                  // embed-blocked/unavailable → skip + remember
-  video.onError = (why) => onMediaError("video", why);               // missing/corrupt file → skip, don't hang
-  audioFile.onError = (why) => onMediaError("audio", why);
+  video.onError = (why, code) => onMediaError("video", why, code);   // missing/corrupt file → next copy / skip, don't hang
+  audioFile.onError = (why, code) => onMediaError("audio", why, code);
+  // The synth refused a MIDI song it was handed (§5.60): only the load on stage counts — a late answer
+  // about an earlier song never fails the one playing now.
+  audio.onLoadError = (loadNo, why) => {
+    if (loadNo !== midiLoadNo || media !== audio || !current || current.kind !== "midi") return;
+    console.warn("The synth refused the song:", why);
+    onSongFailed({ song: current, fault: true, reason: `the synth refused it: ${why}`,
+      message: `"${songTitle(current)}" could not be played — skipping.` });
+  };
   // M11 (plan §5.22): videos, photos or the camera behind the lyrics. Its list is fetched once the
   // catalogue has loaded (startBackgrounds); until then it shows nothing.
   try {
@@ -2005,7 +2018,8 @@ let loadingSong = false;
 
 // Dispatch on the song's kind: VIDEO songs take the (synth-free) video path; MIDI
 // songs take the existing SpessaSynth path.
-async function playNow(song, by = "") {
+async function playNow(song, by = "", { fallback = false } = {}) {
+  if (!fallback) copyTries = null;   // a new pick: every copy of it may be tried again (§5.60)
   shell.setIdle(false);   // a song is coming: the home layer gives way (the only setIdle(false))
   // A song picked during the previous song's end-of-song hand-off (the score card's 4.5 s, else
   // 0.7 s) REPLACES that hand-off: its timer would otherwise advance the queue over this song —
@@ -2029,10 +2043,12 @@ async function playNow(song, by = "") {
     // A play* that throws (corrupt file, engine refusal) must not strand the stage.
     console.error("Playback failed:", e);
     if (!stalePlay(gen)) {
-      setStatus(e && e.userMessage
-        ? `Could not play "${song.name || "that song"}": ${e.userMessage}.`
-        : `Could not play "${song.name || "that song"}" — skipping.`, { error: true });
-      onSongFailed();
+      // e.userMessage: the page cannot run the synth at all (insecure) — another copy may still play
+      // (audio, video), but this file is not at fault.
+      onSongFailed({ song, fault: !(e && e.userMessage), reason: String((e && (e.userMessage || e.message)) || e),
+        message: e && e.userMessage
+          ? `Could not play "${song.name || "that song"}": ${e.userMessage}.`
+          : `Could not play "${song.name || "that song"}" — skipping.` });
     }
   } finally {
     if (gen === playGen) loadingSong = false;   // a newer play owns the flag now
@@ -2260,8 +2276,9 @@ async function playMidi(song, gen = playGen) {
   } catch (e) {
     if (stalePlay(gen)) return;
     console.error(e);
-    setStatus(`Could not read the file for "${songTitle(song)}": ${e.message}`, { error: true });
-    onSongFailed();  // don't leave `current` pointing at a song that never loaded
+    // don't leave `current` pointing at a song that never loaded
+    onSongFailed({ song, fault: readFailureIsFile(e), reason: `could not read it: ${(e && e.message) || e}`,
+      message: `Could not read the file for "${songTitle(song)}": ${(e && e.message) || e}` });
     return;
   }
 
@@ -2303,11 +2320,11 @@ async function playMidi(song, gen = playGen) {
   // A file can pass the MThd check and still be rejected by the sequencer; without this the
   // throw escaped playNow entirely, leaving "Now playing" on screen over silence.
   try {
-    audio.loadSong(buf);
+    midiLoadNo = audio.loadSong(buf);   // the synth may still refuse it a moment later: audio.onLoadError
   } catch (e) {
     console.error("Sequencer rejected the file:", e);
-    setStatus(`"${songTitle(song)}" looks corrupt — skipping.`, { error: true });
-    onSongFailed();
+    onSongFailed({ song, fault: true, reason: `the sequencer rejected it: ${(e && e.message) || e}`,
+      message: `"${songTitle(song)}" looks corrupt — skipping.` });
     return;
   }
   setStageKind("midi");
@@ -2404,8 +2421,13 @@ function skipCurrent() {
   advanceQueue();
 }
 
-// A song that cannot play must not strand the stage: drop it and move on if anything is queued.
-function onSongFailed() {
+// A song that cannot play must not strand the stage. Its next copy plays instead, sung by the same
+// singer, when the song has one not yet tried (Rae, 2026-11-30 — §5.60; song-groups.js nextCopy);
+// else the queue moves on as before. A file at fault (`fault`: refused, undecodable, missing) is
+// reported to the server's list (unplayable.js) for Rae to remove later.
+// o.song: the song that failed (`current` when absent) · o.message: the toast when no copy is left.
+function onSongFailed({ song = current, fault = false, reason = "", message = "" } = {}) {
+  const by = currentBy;
   playCounter.stop();
   // Silence whatever still sounds, in BOTH branches below (A3). A MIDI song that fails had written
   // `current`/`media` without pausing the MIDI song it was replacing, and clearStage() unloads the
@@ -2416,18 +2438,35 @@ function onSongFailed() {
   current = null;
   clearStage();
   setPlayIcon();
+  if (song && fault) reportUnplayable(song, reason);
+  const next = song ? nextCopyOf(song) : null;
+  if (next) {
+    setStatus(`Couldn't play this copy of "${songTitle(song)}" — trying the next one.`, { error: true });
+    playNow(next, by, { fallback: true });
+    return;
+  }
+  if (message) setStatus(message, { error: true });
   if (queue.length) skipCurrent();
   else { shell.setIdle(true); setStageKind(""); }   // nothing to fall back to → the home layer
+}
+
+/** The copy of `song`'s song to try after `song` failed, or null (none left, or no song group). */
+function nextCopyOf(song) {
+  const info = libraryView.songInfo(song);
+  if (!info) return null;
+  if (!copyTries || copyTries.group !== info.group) copyTries = { group: info.group, tried: new Set() };
+  copyTries.tried.add(song.id);
+  return nextCopy(info.copies, song, copyTries.tried);
 }
 
 // A missing or unreadable local file used to hang the night: the media element reports an
 // error, duration stays 0, and the end-of-song check is gated on duration > 0 — so the stage
 // sat blank and silent forever and the queue never advanced.
-function onMediaError(kind, why) {
+function onMediaError(kind, why, code = 0) {
   if (!current) return;
   console.warn(`${kind} playback failed:`, why);
-  setStatus(`Could not play "${current.name || "that song"}" — file missing or unreadable. Skipping.`, { error: true });
-  onSongFailed();
+  onSongFailed({ song: current, fault: mediaFailureIsFile(code), reason: `${kind} error: ${why}`,
+    message: `Could not play "${current.name || "that song"}" — file missing or unreadable. Skipping.` });
 }
 
 // True when the active engine has reached the end of the current song. MIDI reports via

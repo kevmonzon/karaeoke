@@ -62,7 +62,8 @@ import { parseLyricsDoc } from "./lyrics-doc.js";
 import { syncClock, clockTime } from "./sync-clock.js";
 import { queueEta, formatEta } from "./queue-order.js";
 import { REACTIONS } from "./reactions.js";
-import { stepVolume, stepMelody, adjustLabel, keyText, fmtSemis, stepNudge, fmtMs, nudgeLabel, NUDGE_MAX_MS } from "./remote-adjust.js";
+import { stepVolume, stepMelody, adjustLabel, keyText, fmtSemis, stepNudge, fmtMs, nudgeLabel, NUDGE_MAX_MS,
+  stepLyricLines, stepLyricScale, fmtLyricScale, LYRIC_LINES_MIN, LYRIC_LINES_MAX, LYRIC_SCALE_MIN, LYRIC_SCALE_MAX } from "./remote-adjust.js";
 import { defaultPrefs, readPrefs } from "./remote-prefs.js";
 import { SUNG_COLOUR_PRESETS, cleanColour, isPresetColor } from "./sung-colours.js";
 import { melodyLevel, melodyLevelLabel } from "./music-fx.js";
@@ -382,8 +383,6 @@ function applyPrefs() {
   $("s-nick").value = prefs.nickname;
   $("s-theme").value = prefs.theme;
   $("s-text").value = prefs.text;
-  $("s-lines").value = prefs.lyricLines;
-  $("s-lyricsize").value = Math.round(prefs.lyricScale * 100);
   $("s-lyricstyle").value = prefs.lyricStyle;
   applyLyricDisplay();
   applyLyricColor();
@@ -412,10 +411,15 @@ function setLyricColor(color) {
 // design: a 400 px phone shouldn't inherit the TV's line count, and a guest must not be able
 // to reshape everyone else's lyrics (contrast the ROOM's lyric offset, which is shared).
 function applyLyricDisplay() {
-  prefs.lyricLines = clamp(prefs.lyricLines, 2, 8) | 0;
-  prefs.lyricScale = clamp(prefs.lyricScale, 0.7, 1.8);
+  prefs.lyricLines = clamp(prefs.lyricLines, LYRIC_LINES_MIN, LYRIC_LINES_MAX) | 0;
+  prefs.lyricScale = clamp(prefs.lyricScale, LYRIC_SCALE_MIN, LYRIC_SCALE_MAX);
+  // − value + (Rae, 2026-11-30): the ends disable their button, as on the Now tab.
   $("s-lines-val").textContent = prefs.lyricLines;
-  $("s-lyricsize-val").textContent = `${Math.round(prefs.lyricScale * 100)}%`;
+  $("s-lines-down").disabled = prefs.lyricLines <= LYRIC_LINES_MIN;
+  $("s-lines-up").disabled = prefs.lyricLines >= LYRIC_LINES_MAX;
+  $("s-lyricsize-val").textContent = fmtLyricScale(prefs.lyricScale);
+  $("s-lyricsize-down").disabled = prefs.lyricScale <= LYRIC_SCALE_MIN + 1e-9;
+  $("s-lyricsize-up").disabled = prefs.lyricScale >= LYRIC_SCALE_MAX - 1e-9;
   // The size is CSS (it composes with the Text-size choice); the line count is the scroll engine's.
   document.documentElement.style.setProperty("--lyric-scale", prefs.lyricScale);
   if (lyrics) {
@@ -500,7 +504,7 @@ function applyView(d) {
   lastEventAt = stamp / 1000;
   reconcile();     // drop optimistic overrides the host has now caught up to
   refreshClock();
-  renderNow(); renderQueue(); renderSettingsMirror(); renderSheet(); refreshLyrics();
+  renderNow(); renderQueue(); renderSheet(); refreshLyrics();
   if (Number.isInteger(d.adminRev) && d.adminRev !== adminRevSeen) fetchAdminDoc();
   showNotice(d.notice);
   followHostPush(d.settings);   // after the view is applied: it may have come over the stream it stops
@@ -546,7 +550,7 @@ function applyTick(t) {
 // when the host comes back. renderConn shows "waiting".
 function noRoom() {
   state = null; clock = null;
-  renderNow(); renderQueue(); renderSettingsMirror(); renderSheet(); refreshLyrics();
+  renderNow(); renderQueue(); renderSheet(); refreshLyrics();
   renderConn();
 }
 
@@ -1816,7 +1820,8 @@ function renderAdmin() {
 }
 
 // ---------------------------------------------------------------------------
-// Tab 5 — You (nickname, lyric offset, device prefs, connection + room)
+// Tab 5 — You (nickname, device prefs, connection + room). The room's lyric offset left this tab on
+// 2026-11-30 (Rae): the host sets it on the TV or the Host tab; the Lyrics tab's Sync nudge is this phone's.
 // ---------------------------------------------------------------------------
 function wireSettings() {
   // Saved when the field is left (not per keystroke), after the secret-name check (§5.59): the host's
@@ -1844,32 +1849,28 @@ function wireSettings() {
     savePrefs();
     if (lyrics) lyrics.setStyle(prefs.lyricStyle);
   };
-  $("s-lines").oninput = (e) => { prefs.lyricLines = +e.target.value; applyLyricDisplay(); };
-  $("s-lines").onchange = () => savePrefs();
-  $("s-lyricsize").oninput = (e) => { prefs.lyricScale = +e.target.value / 100; applyLyricDisplay(); };
-  $("s-lyricsize").onchange = () => savePrefs();
+  // Lyric lines / Lyrics size: − value + (Rae, 2026-11-30), applied at once, saved on this phone, toasted here only.
+  const stepDisplay = (key, next, label) => {
+    if (next === prefs[key]) return;   // at an end (its button is disabled there anyway)
+    prefs[key] = next;
+    applyLyricDisplay();
+    savePrefs();
+    showToast(label, 1500);
+  };
+  $("s-lines-down").onclick = () => { const n = stepLyricLines(prefs.lyricLines, -1); stepDisplay("lyricLines", n, `Lyric lines ${n}`); };
+  $("s-lines-up").onclick = () => { const n = stepLyricLines(prefs.lyricLines, 1); stepDisplay("lyricLines", n, `Lyric lines ${n}`); };
+  $("s-lyricsize-down").onclick = () => { const v = stepLyricScale(prefs.lyricScale, -1); stepDisplay("lyricScale", v, `Lyrics size ${fmtLyricScale(v)}`); };
+  $("s-lyricsize-up").onclick = () => { const v = stepLyricScale(prefs.lyricScale, 1); stepDisplay("lyricScale", v, `Lyrics size ${fmtLyricScale(v)}`); };
   $("s-swatches").onclick = (e) => {
     const b = e.target && e.target.closest ? e.target.closest(".swatch") : null;
     if (b && b.dataset.color) setLyricColor(b.dataset.color);
   };
   $("s-color").onchange = (e) => setLyricColor(e.target.value);
-  $("s-offset").onchange = (e) => {
-    const v = +e.target.value;
-    optSet("set:lyrics.offsetMs", v); renderSettingsMirror();
-    cmd({ type: "setting", path: "lyrics.offsetMs", value: v });
-  };
   $("s-reconnect").onclick = () => { lastRev = -1; if (room) { startPush(); syncPolling(); poll(); } };
   $("s-leave").onclick = () => {
     releaseWakeLock();   // no room, no reason to hold the screen awake
     prefs.room = ""; savePrefs(); $("gate-code").value = ""; showGate("");
   };
-}
-
-// Reflect the effective lyric offset (optimistic if just changed, else the host mirror; not while dragging).
-function renderSettingsMirror() {
-  const v = setVal("lyrics.offsetMs", 0);
-  if (document.activeElement !== $("s-offset")) $("s-offset").value = v;
-  $("s-offset-val").textContent = `${v} ms`;
 }
 
 // ---------------------------------------------------------------------------

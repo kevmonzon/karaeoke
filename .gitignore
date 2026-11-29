@@ -32,6 +32,10 @@
 /data/playcounts.json
 /data/playcounts.json.corrupt
 /data/.*.tmp
+# Song files that did not play in the app, written by the server for Rae to review (§5.60) — the
+# names of your own library's files, like the catalog: never publish them.
+/data/unplayable.json
+/data/unplayable.json.corrupt
 # The phone remote's admin unlock: one-way hashes of the secret name and password
 # (tools/remote_admin.py). A hash cannot be reversed, but a guessable secret can be found by
 # trying guesses against it — never publish it.

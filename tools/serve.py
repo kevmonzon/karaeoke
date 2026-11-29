@@ -828,7 +828,8 @@ def _admin_record():
 
 
 def _admin_window_take(table, client, limit, window) -> bool:
-    """One use of a per-client budget; False when it is spent. Call holding _admin_lock."""
+    """One use of a per-client budget; False when it is spent. Call holding the lock that guards
+    `table` (_admin_lock for the admin tables, _unplayable_lock for the unplayable reports)."""
     now = time.time()
     start, count = table.get(client, [now, 0])
     if now - start >= window:
@@ -1497,6 +1498,84 @@ def _playcounts_doc() -> dict:
     return {"v": PLAYCOUNTS_VERSION, "songs": songs}
 
 
+# ---------------------------------------------------------------------------
+# Song files that did not play in the app (Rae, 2026-11-30 — CLAUDE.md §5.60).
+# ---------------------------------------------------------------------------
+# When a copy fails, the host plays the song's next copy and — when the FILE is at fault (the synth
+# refused it, it would not decode, it is gone) — reports it: POST /api/unplayable {filename, kind,
+# reason}. The list lives in DATA_DIR/unplayable.json for Rae to review and remove later; nothing
+# in the app reads it back. Only names the song index knows are kept (no junk from the network).
+UNPLAYABLE_FILE = "unplayable.json"
+UNPLAYABLE_VERSION = 1
+UNPLAYABLE_MAX = 5000             # files kept; a new one past it → 507
+UNPLAYABLE_REASON_MAX = 200       # characters of the reason (src/js/unplayable.js sends no more)
+UNPLAYABLE_RATE_MAX = 30          # reports per client per window
+UNPLAYABLE_RATE_WINDOW = 60.0
+UNPLAYABLE_KINDS = ("midi", "audio", "video")
+_unplayable_lock = threading.Lock()
+_unplayable_rate: dict = {}       # client -> [window start, reports]
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _unplayable_path() -> str:
+    return os.path.join(DATA_DIR, UNPLAYABLE_FILE)   # at call time: the tests move DATA_DIR
+
+
+def _unplayable_load_locked() -> dict:
+    """The list as stored, or an empty one. A file that is not a v1 list is set aside once
+    (unplayable.json.corrupt), so a hand-edit never loses the reports that follow."""
+    path = _unplayable_path()
+    try:
+        with open(path, encoding="utf-8") as fh:
+            doc = json.load(fh)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, RecursionError):
+        doc = None
+    files = doc.get("files") if isinstance(doc, dict) and doc.get("v") == UNPLAYABLE_VERSION else None
+    if not isinstance(files, dict):
+        try:
+            os.replace(path, path + ".corrupt")
+            print(f"  ! {UNPLAYABLE_FILE} was not a v1 list; set aside as {UNPLAYABLE_FILE}.corrupt", file=sys.stderr)
+        except OSError:
+            pass
+        return {}
+    return {k: v for k, v in files.items() if isinstance(k, str) and isinstance(v, dict)}
+
+
+def _record_unplayable(filename, kind, reason, client) -> tuple:
+    """(body, status) for POST /api/unplayable."""
+    if not isinstance(filename, str) or not filename or len(filename) > 512 or _CONTROL_CHARS_RE.search(filename):
+        return {"ok": False, "error": "bad filename"}, 400
+    if kind not in UNPLAYABLE_KINDS:
+        return {"ok": False, "error": "bad kind"}, 400
+    reason = _CONTROL_CHARS_RE.sub(" ", reason if isinstance(reason, str) else "").strip()[:UNPLAYABLE_REASON_MAX]
+    entry = _song_index().lookup(filename)
+    if entry is None:
+        return {"ok": False, "error": "not in the library"}, 404
+    name = entry.filename                      # the library's own spelling of the name
+    with _unplayable_lock:
+        if not _admin_window_take(_unplayable_rate, client, UNPLAYABLE_RATE_MAX, UNPLAYABLE_RATE_WINDOW):
+            return {"ok": False, "error": "too many reports"}, 429
+        files = _unplayable_load_locked()
+        old = files.get(name)
+        if old is None and len(files) >= UNPLAYABLE_MAX:
+            return {"ok": False, "error": "list full"}, 507
+        now = _utc_now_iso()
+        n = old.get("n") if isinstance(old, dict) else 0
+        n = n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else 0
+        files[name] = {"kind": kind, "reason": reason, "first": (old or {}).get("first") or now, "last": now, "n": n + 1}
+        os.makedirs(DATA_DIR, exist_ok=True)
+        write_json_atomic(_unplayable_path(), {"v": UNPLAYABLE_VERSION, "files": files}, prefix=".unplayable-")
+        return {"ok": True, "n": n + 1}, 200
+
+
+def _unplayable_doc() -> dict:
+    """GET /api/unplayable: the list as stored."""
+    with _unplayable_lock:
+        return {"v": UNPLAYABLE_VERSION, "files": _unplayable_load_locked()}
+
+
 def write_json_atomic(path: str, data, *, prefix: str = ".catalog-") -> None:
     """Write `data` as JSON to `path` atomically (temp file in the same dir + os.replace),
     so a reader never sees a half-written catalog."""
@@ -2031,6 +2110,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self._handle_compact_get()
             if path == "/api/backgrounds":
                 return self._handle_backgrounds_get()
+            if path == "/api/unplayable":
+                return self._send_json(_unplayable_doc())   # the song files that did not play (§5.60)
             if path == "/api/playcounts":
                 return self._send_json(_playcounts_doc())
             if path == "/api/kiosk":
@@ -2647,6 +2728,21 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self._send_json({"ok": True, "count": _add_yt_blocked(ids)})
             except Exception as exc:  # noqa: BLE001
                 self._send_json({"ok": False, "error": str(exc)[:200]})
+            return
+        if path == "/api/unplayable":
+            # A song file that did not play in the app (§5.60). Body: {filename, kind, reason} →
+            # {ok, n}; 404 for a name the library does not have, 429 past 30 a minute per client.
+            try:
+                body = json.loads(raw or b"{}")
+            except (ValueError, RecursionError):
+                self._send_json({"ok": False, "error": "bad json"}, 400)
+                return
+            if not isinstance(body, dict):
+                self._send_json({"ok": False, "error": "body must be a JSON object"}, 400)
+                return
+            res, code = _record_unplayable(body.get("filename"), body.get("kind"), body.get("reason"),
+                                           str(self.client_address[0]))
+            self._send_json(res, code)
             return
         if path == "/api/played":
             # One play of one song, counted. Body: {"id": "<song id>"} → {"ok", "count"}.

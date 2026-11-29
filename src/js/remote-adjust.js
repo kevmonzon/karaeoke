@@ -54,6 +54,33 @@ export function nudgeLabel(ms) {
   return `Sync nudge ${fmtMs(ms)}`;
 }
 
+// You → This device (Rae, 2026-11-30): Lyric lines and Lyrics size as − value + steppers, like the Now tab
+// and the Sync nudge. Both are this phone's own (prefs.lyricLines / prefs.lyricScale) — never sent to the TV.
+export const LYRIC_LINES_MIN = 2;
+export const LYRIC_LINES_MAX = 8;
+export const LYRIC_SCALE_MIN = 0.7;   // 70 %
+export const LYRIC_SCALE_MAX = 1.8;   // 180 %, in steps of 10 %
+
+/** The next lyric line count after one − (dir < 0) or + step, kept in 2–8. */
+export function stepLyricLines(n, dir) {
+  const v = Number(n);
+  const cur = Number.isFinite(v) ? Math.round(v) : 6;
+  return Math.max(LYRIC_LINES_MIN, Math.min(LYRIC_LINES_MAX, cur + (dir < 0 ? -1 : 1)));
+}
+
+/** The next lyrics size after one step: snapped to tenths first (a saved 75 % + → 90 %, as Volume does),
+ *  kept in 0.7–1.8. */
+export function stepLyricScale(scale, dir) {
+  const v = Number(scale);
+  const tenths = Math.round((Number.isFinite(v) ? v : 1) * 10) + (dir < 0 ? -1 : 1);
+  return Math.max(LYRIC_SCALE_MIN * 10, Math.min(LYRIC_SCALE_MAX * 10, tenths)) / 10;
+}
+
+/** "100%" for a lyrics size of 1. */
+export function fmtLyricScale(scale) {
+  return `${Math.round((Number(scale) || 0) * 100)}%`;
+}
+
 /** Semitones as the TV writes them: "+2", "0", "-3". */
 export function fmtSemis(k) {
   const n = Math.round(Number(k) || 0);
