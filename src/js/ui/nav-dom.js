@@ -375,7 +375,13 @@ export function createNav(o = {}) {
       if (typeof el.showPicker === "function") {
         try { el.showPicker(); opened = true; } catch { opened = false; }   // no activation, iframe…
       }
-      if (!opened) click(el);
+      // The list cannot open — a game controller's OK is no user activation (2026-11-30), an old
+      // browser has no showPicker: a select steps to its next option instead, round to the first
+      // after the last, so OK still changes it. (A click would do nothing.) Anything else: click.
+      if (!opened) {
+        if (lower(el.tagName || el.nodeName) === "select") stepSelect(el, 1, { wrap: true });
+        else click(el);
+      }
       return true;
     }
     return false;
@@ -409,7 +415,9 @@ export function createNav(o = {}) {
     try { el.dispatchEvent(ev); } catch (e) { report(e); }
   }
 
-  function stepSelect(el, delta) {
+  // `wrap` (OK on a select whose list cannot open): past the last pickable option go round to the
+  // first (and the other way round) instead of stopping. The arrows keep clamping.
+  function stepSelect(el, delta, { wrap = false } = {}) {
     if (!el || el.disabled === true) return false;
     const steps = Math.trunc(Number(delta));
     if (!Number.isFinite(steps) || steps === 0) return false;
@@ -422,6 +430,11 @@ export function createNav(o = {}) {
       if (!pickable(opts[i])) continue;
       to = i;
       left--;
+    }
+    if (to === from && wrap) {
+      for (let i = sign > 0 ? 0 : opts.length - 1; i >= 0 && i < opts.length && i !== from; i += sign) {
+        if (pickable(opts[i])) { to = i; break; }
+      }
     }
     if (to === from) return false;
     el.selectedIndex = to;

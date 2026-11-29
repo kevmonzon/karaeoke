@@ -601,10 +601,52 @@ test("nav: activate clicks a checkbox exactly once and returns false for a butto
   color.showPicker = () => { throw new Error("NotAllowedError"); };
   assert.equal(r.nav.activate(color), true);         // …and falls back to a click when it cannot
   assert.equal(color.calls.click, 1);
+  // A select whose list cannot open (no showPicker, or a game controller's OK — no user activation,
+  // 2026-11-30) steps to its next option instead of a click that would do nothing.
   const old = r.settingsEl.add("select", {}, R(1420, 380, 200, 40));
+  ["x", "y"].forEach((v) => old.add("option", { value: v }));
+  old.selectedIndex = 0;
   old.showPicker = undefined;
   assert.equal(r.nav.activate(old), true);
-  assert.equal(old.calls.click, 1);
+  assert.equal(old.calls.click, 0);
+  assert.equal(old.selectedIndex, 1);
+});
+
+test("nav: OK on a select whose list cannot open steps to the next option, round to the first after the last", () => {
+  const doc = makeDoc();
+  const sel = doc.body.add("select", {}, R(0, 0, 100, 30));
+  const opts = ["a", "b", "c", "d"].map((v) => sel.add("option", { value: v }));
+  opts[0].setAttribute("disabled", "");             // a is never picked
+  sel.selectedIndex = 1;
+  sel.showPicker = () => { throw new Error("NotAllowedError"); };
+  let changes = 0;
+  doc.body.addEventListener("change", () => changes++);
+  const nav = createNav({ doc });
+  const seen = [];
+  for (let i = 0; i < 4; i++) { assert.equal(nav.activate(sel), true); seen.push(sel.selectedIndex); }
+  assert.deepEqual(seen, [2, 3, 1, 2], "b → c → d → round to b (a is disabled) → c");
+  assert.equal(changes, 4, "each step fires change (the setting follows)");
+  assert.equal(sel.calls.click, 0);
+  // the arrows still clamp: no wrap on Right at the last option
+  sel.selectedIndex = 3;
+  assert.equal(nav.stepSelect(sel, 1), false);
+  assert.equal(sel.selectedIndex, 3);
+  // wrap going back too
+  sel.selectedIndex = 1;
+  assert.equal(nav.stepSelect(sel, -1, { wrap: true }), true);
+  assert.equal(sel.selectedIndex, 3);
+  // one pickable option only: nothing to step to
+  const one = doc.body.add("select", {}, R(0, 40, 100, 30));
+  one.add("option", { value: "only" });
+  one.selectedIndex = 0;
+  one.showPicker = undefined;
+  assert.equal(nav.activate(one), true);
+  assert.equal(one.selectedIndex, 0);
+  // a colour input whose picker cannot open still gets its click (unchanged)
+  const color = doc.body.add("input", { type: "color" }, R(0, 80, 40, 40));
+  color.showPicker = () => { throw new Error("NotAllowedError"); };
+  assert.equal(nav.activate(color), true);
+  assert.equal(color.calls.click, 1);
 });
 
 test("nav: FOCUSABLE matches the native controls and positive tabindex only", () => {

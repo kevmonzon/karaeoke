@@ -480,7 +480,8 @@ gamepad) works like the remote: the **D-pad or left stick** moves (hold to repea
 restart / next song, **LT** / **RT** key − / +, **right stick ↑ / ↓** volume, **View** the queue,
 **Menu** Settings (on a short tap — holding ☰, as a Steam Deck does to switch between its keyboard /
 mouse and gamepad modes, does nothing), **L3** melody volume — and can be changed in ⚙ → **Keys &
-controller** (they show as "Pad …"). Turn it off there with **Use a game controller**; the line under it
+controller** (they show as "Pad …"). On a dropdown, **A** moves to the next choice (round to the first after the last), as **◄ ►** do — a
+browser will not open a dropdown's list for a controller. Turn it off there with **Use a game controller**; the line under it
 names the controller the browser sees and says whether its layout is standard. If the browser loses the
 controller for a moment, it picks it up again by itself. Two limits: a browser does not count a
 controller press as a "user action", so on a normal browser the **first sound may need one key, click
@@ -536,7 +537,7 @@ shadow; as it is sung, a hard-edged wipe turns it to the **sung colour** with a 
 lines (tagged `@m` / `@w` / `@c` or `M:` / `F:` / `D:` in the song file) use the singers' colours
 for the sung part — blue, red and green — and **(backing vocals)** lose their brackets and fill
 orange. The look is the same in the dark and the light theme and over a background video or photo.
-Four settings under ⚙ → Lyrics → **Lyrics** set it for both layouts: **Sung colour** (default blue),
+Four settings under ⚙ → Lyrics → **Lyrics** set it for both layouts: **Sung colour** (default blue; pick any colour, or one of the eight presets below it — the way to change it with a game controller),
 **Random colour** (a different colour for each song), **Outline** (0–12) and **Shadow**.
 
 The active line is painted **syllable-by-syllable**. Nudge timing live with **`[`** / **`]`**
@@ -797,7 +798,7 @@ Defaults are in *italics*.
 | 🎬 **Display → Screen** | Theme (*Auto* / Dark / Light) · Font size (Extra small / Small / *Medium* / Large) · Overscan (*0* – 5%) · Show key hints (*on*) |
 | 🎬 **Display → Footer** | Auto-hide while a song plays (*on*) · Hide after (1 – 15 s, *3 s*) |
 | 🎬 **Display → Background** | Background (*Auto* / Off / Videos / Photos / Camera) · Category (*All* + your sub-folders) · Dim (0 – 80%, *35%*) · Next background on each song (*on*) · Each photo (3 – 60 s, *8 s*) · Photo animation (None / *Fade* / Slide / Zoom) · Which camera (*Back* / Front) · Mirror (*Auto — front camera* / On / Off) |
-| 🎤 **Lyrics → Lyrics** | Style (*Stage* / Scroll) · Smooth wipe (*on*) · Lyrics size (0.6 – 1.8×) · Title card (0 – 10 s, *5 s*) · Sung colour (*blue*) · Random colour (*off*) · Outline (0 – 12, *6*) · Shadow (*on*) — the last four style both lyric styles |
+| 🎤 **Lyrics → Lyrics** | Style (*Stage* / Scroll) · Smooth wipe (*on*) · Lyrics size (0.6 – 1.8×) · Title card (0 – 10 s, *5 s*) · Sung colour (*blue*) + eight presets · Random colour (*off*) · Outline (0 – 12, *6*) · Shadow (*on*) — the last four style both lyric styles |
 | 🎤 **Lyrics → Stage lyrics** | Rows (*Auto — 4 in portrait* / 2 / 4) · Alignment (*Center* / Left-Right Split / Close Split) · Position (Bottom / *Centered on screen*) · Line animation (*None* / Fade / Wipe / Crossfade / Flip / Pop bounce) · Count-in (*on*) · "Instrumental" during breaks (*on*) |
 | 🎤 **Lyrics → Scroll lyrics** | Visible lines (2 – 8, *5*) · Merge lines (1 – 4, *2*) · Line width (50 – 100%, *90%*) |
 | 🎤 **Lyrics → Timing** | Offset (±2000 ms, *0*) + Reset offset · Bluetooth mode (*off*) |

@@ -458,6 +458,22 @@
           <span>Sung colour</span>
           <input id="set-stage-color" type="color" value="#0000ff" />
         </label>
+        <!-- Presets for the colour above (2026-11-30): a game controller cannot open the browser's colour
+             picker (no user activation), and these are quicker on a TV and a phone too. Each sets the
+             picker's value and fires its change, so the setting is saved by the picker's own binding. -->
+        <div id="set-stage-swatch-row" class="row swatch-row" role="group" aria-labelledby="set-stage-swatches-label">
+          <span id="set-stage-swatches-label">Sung colour presets</span>
+          <div id="set-stage-swatches" class="swatches">
+            <button type="button" class="swatch" data-color="#0000ff" aria-label="Blue" title="Blue" aria-pressed="false" style="--sw: #0000ff"></button>
+            <button type="button" class="swatch" data-color="#e00000" aria-label="Red" title="Red" aria-pressed="false" style="--sw: #e00000"></button>
+            <button type="button" class="swatch" data-color="#ff2d95" aria-label="Pink" title="Pink" aria-pressed="false" style="--sw: #ff2d95"></button>
+            <button type="button" class="swatch" data-color="#ff8a00" aria-label="Orange" title="Orange" aria-pressed="false" style="--sw: #ff8a00"></button>
+            <button type="button" class="swatch" data-color="#ffd400" aria-label="Yellow" title="Yellow" aria-pressed="false" style="--sw: #ffd400"></button>
+            <button type="button" class="swatch" data-color="#00b050" aria-label="Green" title="Green" aria-pressed="false" style="--sw: #00b050"></button>
+            <button type="button" class="swatch" data-color="#00c8ff" aria-label="Cyan" title="Cyan" aria-pressed="false" style="--sw: #00c8ff"></button>
+            <button type="button" class="swatch" data-color="#8a2be2" aria-label="Purple" title="Purple" aria-pressed="false" style="--sw: #8a2be2"></button>
+          </div>
+        </div>
         <label class="row toggle">
           <span>Random colour per song</span>
           <input id="set-stage-random" type="checkbox" />

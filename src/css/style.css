@@ -702,3 +702,15 @@ html[data-input="touch"] #search { padding-right: calc(var(--hit) + 2px); }
   html:not([data-input]) .search-clear { right: 0; }
   html:not([data-input]) #search { padding-right: calc(var(--hit) + 2px); }
 }
+
+/* Sung colour presets (Settings → Lyrics, 2026-11-30): round swatches a D-pad can reach and OK can pick —
+   a game controller cannot open the browser's colour picker. The chosen one is aria-pressed. Touch mode
+   makes every button --hit wide and tall already (above). */
+/* flex-start, under the picker: the D-pad's Down from the picker goes to what lines up below it — right-aligned,
+   the full-width Outline slider beat them and Down skipped the presets (measured 2026-11-30). */
+.swatches { display: flex; flex-wrap: wrap; gap: calc(6 / 16 * var(--u)); justify-content: flex-start; }
+.swatch {
+  width: calc(28 / 16 * var(--u)); height: calc(28 / 16 * var(--u)); padding: 0; border-radius: 50%;
+  background: var(--sw, transparent); border: 2px solid var(--border); cursor: pointer;
+}
+.swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--text); }

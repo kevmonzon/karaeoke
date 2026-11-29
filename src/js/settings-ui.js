@@ -189,6 +189,7 @@ const SEARCH_KEYWORDS = {
   "set-stage-position": "vertical middle centre center bottom height up down place",
   "set-stage-anim": "animation transition fade flip bounce wipe crossfade",
   "set-stage-color": "highlight sung wipe colour color blue",
+  "set-stage-swatch-row": "highlight sung wipe colour color preset swatch red pink orange yellow green cyan purple blue",
   "set-stage-random": "random colour color highlight",
   "set-stage-outline": "stroke border thickness",
   "set-stage-countdown": "count in countdown 4 3 2 1 go dots intro",
@@ -289,6 +290,18 @@ export function bgCategoryOptions(names, stored) {
  * must appear in `text` (case-insensitive). Empty query matches everything.
  * Exported for unit testing.
  */
+/** The Sung colour presets beside the picker (index.html #set-stage-swatches, 2026-11-30), in order. */
+export const SUNG_COLOUR_PRESETS = Object.freeze([
+  ["Blue", "#0000ff"], ["Red", "#e00000"], ["Pink", "#ff2d95"], ["Orange", "#ff8a00"],
+  ["Yellow", "#ffd400"], ["Green", "#00b050"], ["Cyan", "#00c8ff"], ["Purple", "#8a2be2"],
+].map(([name, color]) => Object.freeze({ name, color })));
+
+/** Pure: is `color` this preset's? (#rrggbb, any case, surrounding spaces ignored) */
+export function isPresetColor(color, preset) {
+  const a = String(color ?? "").trim().toLowerCase();
+  return !!preset && a !== "" && a === String(preset).trim().toLowerCase();
+}
+
 export function matchesQuery(text, query) {
   const q = (query || "").trim().toLowerCase();
   if (!q) return true;
@@ -540,8 +553,31 @@ export function createSettingsUI({ settings, mic, onToggleMic, onCalibrate, onEr
     }
   }
 
+  // The Sung colour presets: a swatch sets the picker's value and fires its "change" (autoBind saves it);
+  // the swatch whose colour is the picker's is aria-pressed.
+  function markSwatches() {
+    const picker = $("set-stage-color");
+    const box = $("set-stage-swatches");
+    if (!picker || !box) return;
+    for (const b of box.querySelectorAll(".swatch")) b.setAttribute("aria-pressed", String(isPresetColor(picker.value, b.dataset.color)));
+  }
+  function wireSwatches() {
+    const picker = $("set-stage-color");
+    const box = $("set-stage-swatches");
+    if (!picker || !box) return;
+    box.addEventListener("click", (e) => {
+      const b = e.target && e.target.closest ? e.target.closest(".swatch") : null;
+      if (!b || !b.dataset.color) return;
+      picker.value = b.dataset.color;
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    picker.addEventListener("input", markSwatches);
+    picker.addEventListener("change", markSwatches);
+  }
+
   function wireSettings() {
     autoBind();
+    wireSwatches();
     wireSearch();
     // autoBind's own listener ran first (registered first), so the setting is already stored.
     const eqPreset = $("set-eq-preset");
@@ -654,6 +690,7 @@ export function createSettingsUI({ settings, mic, onToggleMic, onCalibrate, onEr
 
   function syncSettingsUI() {
     autoSync();
+    markSwatches();
     const gvLevel = $("set-gv-level");
     if (gvLevel) gvLevel.value = String(melodyLevel(settings.get("guide.vocal.volume"), settings.get("guide.vocal.mute")));
     updateEqCustom();
