@@ -8,6 +8,12 @@
  * final Enter that completes the code, which it consumes so it does not also press whatever has
  * focus. Keys typed into a text field are not watched (they are typing, and A / B would land there).
  *
+ * A game controller (ui/gamepad.js, Rae 2026-11-30: "menu is enter") enters it as D-pad ↑ ↑ ↓ ↓ ← → ← →
+ * A B Menu. Its A and B are OK and Back everywhere else, so on the pad they are held back (consumed)
+ * when — and only when — they are the code's NEXT step after the eight arrows: the code never presses
+ * the focused control or closes a panel half-way. Menu, the last step, is consumed like Enter (no
+ * Settings). A pad never types, so it is watched in a text field too.
+ *
  * The picture (easter-egg-image.js, a base64 PNG) is imported only when the code is entered.
  * The motion is CSS (stage.css "Easter egg"); prefers-reduced-motion gets a plain fade instead.
  */
@@ -24,10 +30,17 @@ export const EGG_MS = 5000;
 // keyCode → key name for remotes / TV browsers that send no key name.
 const KEY_CODES = { 13: "Enter", 37: "ArrowLeft", 38: "ArrowUp", 39: "ArrowRight", 40: "ArrowDown", 65: "a", 66: "b" };
 
-/** One keydown as the code spells it: arrows as named, letters lower-case, any Enter as "Enter". Pure. */
+// A controller's keys as the code spells them (gamepad.js sends A = Enter, B = Escape, Menu = GamepadMenu).
+const PAD_SPELLING = Object.freeze({ Enter: "a", Escape: "b", GamepadMenu: "Enter" });
+
+/**
+ * One keydown as the code spells it: arrows as named, letters lower-case, any Enter as "Enter"; a
+ * controller's (`fromPad`) A / B / Menu as "a" / "b" / "Enter". Pure.
+ */
 export function eggKey(ev) {
   if (!ev) return "";
   let k = typeof ev.key === "string" ? ev.key : "";
+  if (ev.fromPad === true) return Object.prototype.hasOwnProperty.call(PAD_SPELLING, k) ? PAD_SPELLING[k] : k;
   if (!k || k === "Unidentified") k = KEY_CODES[ev.keyCode] || "";
   if (k === "NumpadEnter") return "Enter";
   return k.length === 1 ? k.toLowerCase() : k;
@@ -36,12 +49,20 @@ export function eggKey(ev) {
 /**
  * Watches a key stream for `seq`. feed(key) → true exactly when the last keys spell it, then starts
  * over. A rolling window, so a stray key only costs the keys before it ("↑ ↑ ↑ ↓ ↓ …" still counts —
- * the last two ↑ start the code). Pure.
+ * the last two ↑ start the code). peek(key) → how many steps of the code the stream would have done
+ * after `key` (the longest end of it that starts the code), without feeding it. Pure.
  */
 export function createSequenceMatcher(seq = KONAMI) {
   const want = [...seq];
   let recent = [];
   return {
+    peek(key) {
+      const tail = [...recent, key].slice(-want.length);
+      for (let n = tail.length; n > 0; n--) {
+        if (tail.slice(-n).every((k, i) => k === want[i])) return n;
+      }
+      return 0;
+    },
     feed(key) {
       recent.push(key);
       if (recent.length > want.length) recent.shift();
@@ -106,11 +127,21 @@ export function installEasterEgg({
     return true;
   }
 
+  // On a pad, A and B are the code's 9th and 10th steps: held back only as that next step.
+  const PAD_HELD_BACK = KONAMI.length - 3;    // the eight arrows done before them
+
   function onKey(ev) {
     if (ev.repeat) return;                      // a held key is one key
-    if (typingIn(doc.activeElement)) { matcher.reset(); return; }
-    if (!matcher.feed(eggKey(ev))) return;
-    // The code's last key is Enter: keep it from also activating the focused control.
+    const pad = ev.fromPad === true;
+    if (!pad && typingIn(doc.activeElement)) { matcher.reset(); return; }
+    const k = eggKey(ev);
+    if (pad && (k === "a" || k === "b") && matcher.peek(k) > PAD_HELD_BACK) {
+      ev.preventDefault();                      // not OK / Back this time: it is the code
+      ev.stopPropagation();
+    }
+    if (!matcher.feed(k)) return;
+    // The code's last key is Enter (a pad's Menu): keep it from also activating the focused control
+    // (or opening Settings).
     ev.preventDefault();
     ev.stopPropagation();
     play();

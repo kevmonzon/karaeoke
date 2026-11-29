@@ -140,3 +140,55 @@ test("watcher: uninstall stops listening and clears the stage", async () => {
   assert.equal(r.listeners.length, 0);
   assert.equal(r.body.kids.length, 0);
 });
+
+// --- a game controller (2026-11-30): D-pad ↑ ↑ ↓ ↓ ← → ← → A B Menu -------------------------------
+const PAD = ["ArrowUp", "ArrowUp", "ArrowDown", "ArrowDown", "ArrowLeft", "ArrowRight", "ArrowLeft", "ArrowRight",
+  "Enter", "Escape", "GamepadMenu"];                                       // what gamepad.js sends for A, B, Menu
+
+test("eggKey: a controller's A / B / Menu spell a / b / Enter; a keyboard's Enter / Escape do not", () => {
+  assert.equal(eggKey({ key: "Enter", fromPad: true }), "a");
+  assert.equal(eggKey({ key: "Escape", fromPad: true }), "b");
+  assert.equal(eggKey({ key: "GamepadMenu", fromPad: true }), "Enter");
+  assert.equal(eggKey({ key: "ArrowUp", fromPad: true }), "ArrowUp");
+  assert.equal(eggKey({ key: "GamepadX", fromPad: true }), "GamepadX", "another pad button breaks the code");
+  assert.equal(eggKey({ key: "Enter" }), "Enter");
+  assert.equal(eggKey({ key: "Escape" }), "Escape");
+});
+
+test("the matcher's peek: how far the code would be after a key, without feeding it", () => {
+  const m = createSequenceMatcher();
+  assert.equal(m.peek("a"), 0);
+  assert.equal(m.peek("ArrowUp"), 1);
+  for (const k of CODE.slice(0, 8)) m.feed(k);
+  assert.equal(m.peek("a"), 9);
+  assert.equal(m.peek("b"), 0, "B before A is not the code");
+  assert.equal(m.peek("a"), 9, "peek feeds nothing");
+  m.feed("a");
+  assert.equal(m.peek("b"), 10);
+});
+
+test("watcher: a controller enters the code; A and B are held back only as its next step; Menu is consumed", async () => {
+  const r = rig();
+  const evs = PAD.map((k) => r.press(k, { fromPad: true }));
+  assert.deepEqual(evs.map((e) => e.prevented), [...Array(8).fill(false), true, true, true],
+    "the arrows move focus as ever; A, B and Menu do nothing else");
+  assert.deepEqual(evs.map((e) => e.stopped), [...Array(8).fill(false), true, true, true]);
+  await r.tick();
+  assert.equal(r.body.kids.length, 1, "the picture rises");
+  // A and B anywhere else are OK and Back as always
+  const o = rig();
+  assert.equal(o.press("Enter", { fromPad: true }).prevented, false, "a lone A is OK");
+  assert.equal(o.press("Escape", { fromPad: true }).prevented, false, "a lone B is Back");
+  for (const k of PAD.slice(0, 8)) o.press(k, { fromPad: true });
+  assert.equal(o.press("Escape", { fromPad: true }).prevented, false, "B straight after the arrows is not the code: Back");
+  assert.equal(o.press("Enter", { fromPad: true }).prevented, false, "…and the A after it is OK again");
+  // the keyboard's own spelling is unchanged, and a keyboard Enter never stands in for the pad's A
+  const k = rig();
+  const kev = [...CODE.slice(0, 8), "Enter"].map((x) => k.press(x));
+  assert.equal(kev.at(-1).prevented, false, "a keyboard Enter after the arrows is just Enter");
+  // a pad never types: the code counts with focus in the search box
+  const t = rig({ active: { tagName: "INPUT", type: "search" } });
+  PAD.forEach((x) => t.press(x, { fromPad: true }));
+  await t.tick();
+  assert.equal(t.body.kids.length, 1);
+});
