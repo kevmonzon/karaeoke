@@ -263,14 +263,18 @@ export const TAP_ONLY = Object.freeze(new Set(["Menu"]));
 /** A TAP_ONLY button held longer than this (ms) does nothing when let go. */
 export const TAP_MAX_MS = 600;
 
+/** The extra words on Linux while no controller shows (a Steam Deck's two usual causes, README §9). */
+export const LINUX_NO_PAD_HINT =
+  " On a Steam Deck: start Ka-Rae-oke with tools/serve-lan.sh (a Flatpak browser sees no controller otherwise) and give its Steam shortcut a Gamepad controller layout, not Web Browser or Desktop.";
+
 /**
  * Pure: the line ⚙ shows under "Use a game controller".
- * @param {{supported: boolean, on: boolean, pads: Array<{id?: string, mapping?: string}>}} s
+ * @param {{supported: boolean, on: boolean, pads: Array<{id?: string, mapping?: string}>, linux?: boolean}} s
  */
-export function statusText({ supported, on, pads }) {
+export function statusText({ supported, on, pads, linux = false }) {
   if (!supported) return "This browser shows no controllers on this page (it may need localhost or an https address).";
   if (!on) return "Off.";
-  if (!pads || !pads.length) return "No controller seen yet — press a button on it.";
+  if (!pads || !pads.length) return `No controller seen yet — press a button on it.${linux ? LINUX_NO_PAD_HINT : ""}`;
   return pads.map((p) => {
     const name = String(p.id || "Controller").replace(/\s+/g, " ").trim().slice(0, 80);
     return p.mapping === "standard"
@@ -304,6 +308,8 @@ export function createGamepad({
 } = {}) {
   const nav = win && win.navigator;
   const supported = !!nav && typeof nav.getGamepads === "function";
+  const ua = nav && typeof nav.userAgent === "string" ? nav.userAgent : "";
+  const linux = /Linux/.test(ua) && !/Android|CrOS/.test(ua);   // a desktop Linux (a Steam Deck) — for the hint
   const repeater = createRepeater();
   let on = !!enabled;
   let started = false;
@@ -321,7 +327,7 @@ export function createGamepad({
   }
 
   function setStatus(list) {
-    const text = statusText({ supported, on, pads: list });
+    const text = statusText({ supported, on, pads: list, linux });
     if (text === status) return;
     status = text;
     try { onStatus(text); } catch (e) { report(e); }

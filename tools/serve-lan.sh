@@ -20,7 +20,12 @@
 #   * a Chromium-family browser starts with --autoplay-policy=no-user-gesture-required:
 #     a game-controller press is not a "user gesture" to a browser, so with only the
 #     Deck's controls the sound could otherwise stay locked (Firefox has no such flag —
-#     touch the screen once there).
+#     touch the screen once there);
+#   * a Flatpak browser starts with --filesystem=/run/udev:ro (this launch only): a browser
+#     on Linux finds game controllers through udev, which a Flatpak sandbox does not share,
+#     so without it the page sees no controller at all. In Game Mode, also give this
+#     script's Steam shortcut a Gamepad controller layout (Steam picks a mouse/keyboard one
+#     for a browser).
 # Force a specific browser with:  KARAEOKE_BROWSER=org.mozilla.firefox ./serve-lan.sh
 # Nothing below changes for normal LAN use on macOS/Windows (kiosk stays off there).
 set -euo pipefail
@@ -83,9 +88,11 @@ BROWSER_APP=""
 BROWSER_PID=""
 
 launch_flatpak() {   # $1 = app id, $2 = url
+  # --filesystem=/run/udev:ro: controllers are found through udev (see the header); a run option, so it
+  # changes nothing outside this launch.
   case "$1" in
-    *firefox*) flatpak run "$1" --kiosk "$2" & ;;
-    *)         flatpak run "$1" --kiosk --autoplay-policy=no-user-gesture-required --app="$2" & ;;
+    *firefox*) flatpak run --filesystem=/run/udev:ro "$1" --kiosk "$2" & ;;
+    *)         flatpak run --filesystem=/run/udev:ro "$1" --kiosk --autoplay-policy=no-user-gesture-required --app="$2" & ;;
   esac
   BROWSER_PID=$!; BROWSER_APP="$1"
 }

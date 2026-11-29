@@ -11,7 +11,8 @@ import { readFileSync } from "node:fs";
 
 import {
   STANDARD_BUTTONS, REPEATING, REPEAT_DELAY_MS, REPEAT_EVERY_MS, STICK_ON, STICK_OFF, TAP_ONLY, TAP_MAX_MS,
-  IGNORED_WHEN_HELD_AT_APPEAR, keyFor, controlsOf, createRepeater, applyDefault, createGamepad, statusText,
+  IGNORED_WHEN_HELD_AT_APPEAR, LINUX_NO_PAD_HINT, keyFor, controlsOf, createRepeater, applyDefault, createGamepad,
+  statusText,
 } from "../src/js/ui/gamepad.js";
 import {
   GAMEPAD_KEYS, isGamepadKey, DEFAULT_BINDINGS, SHORTCUT_ACTIONS, ACTIONS, keyToAction, keyLabel,
@@ -66,7 +67,7 @@ const pad = (pressed = [], axes = [0, 0, 0, 0], extra = {}) => ({
   axes, ...extra,
 });
 
-function rig({ pads = [], enabled = true, supported = true } = {}) {
+function rig({ pads = [], enabled = true, supported = true, userAgent = "Mozilla/5.0 (Macintosh)" } = {}) {
   const doc = makeDoc();
   let t = 0;
   const frames = [];
@@ -77,7 +78,7 @@ function rig({ pads = [], enabled = true, supported = true } = {}) {
   doc.removeEventListener = (type) => docListeners.delete(type);
   const win = {
     KeyboardEvent: FakeKeyboardEvent,
-    navigator: supported ? { getGamepads: () => rigObj.pads } : {},
+    navigator: supported ? { userAgent, getGamepads: () => rigObj.pads } : { userAgent },
     requestAnimationFrame: (fn) => { frames.push(fn); return frames.length; },
     cancelAnimationFrame: () => {},
     addEventListener: (t2, fn) => listeners.set(t2, fn),
@@ -350,6 +351,11 @@ test("serve-lan.sh: every Chromium kiosk launch lifts the autoplay gesture rule;
     assert.doesNotMatch(l, /autoplay-policy/, l.trim());
   }
   assert.match(sh, /pgrep -f -- "--kiosk\.\*localhost:\$\{PORT\}\/"/, "the close-by-URL match still fits the new command line");
+  // a Flatpak browser gets udev (how Linux browsers find controllers) — as a run option, BEFORE the app id
+  const flatpakRuns = sh.split("\n").filter((l) => /flatpak run /.test(l) && !/^\s*#/.test(l));
+  assert.equal(flatpakRuns.length, 2, "the Firefox and the Chromium-family launch");
+  for (const l of flatpakRuns) assert.match(l, /flatpak run --filesystem=\/run\/udev:ro "\$1" --kiosk/, l.trim());
+  assert.doesNotMatch(sh, /flatpak override/, "a run option only: no lasting change to the browser's sandbox");
 });
 
 // --- recovery (2026-11-30: "when switching between keyboard/mouse and controller, the controller breaks") ---
@@ -453,6 +459,24 @@ test("Menu held when a pad appears is ignored until let go; other buttons count"
   const A = rig({ pads: [pad([0])] });
   A.gp.poll();
   assert.deepEqual(A.keys(), ["Enter"]);
+});
+
+test("statusText: on Linux (a Steam Deck) the no-controller line says what to check", () => {
+  const plain = "No controller seen yet — press a button on it.";
+  assert.equal(statusText({ supported: true, on: true, pads: [] }), plain);
+  assert.equal(statusText({ supported: true, on: true, pads: [], linux: true }), plain + LINUX_NO_PAD_HINT);
+  assert.match(LINUX_NO_PAD_HINT, /serve-lan\.sh/);
+  assert.match(LINUX_NO_PAD_HINT, /Gamepad controller layout/);
+  assert.equal(statusText({ supported: true, on: true, pads: [{ id: "P", mapping: "standard" }], linux: true }), "P — standard layout.",
+    "a controller showing: no hint");
+  const deck = rig({ pads: [], userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36" });
+  deck.gp.start();
+  assert.equal(deck.statuses[0], plain + LINUX_NO_PAD_HINT);
+  for (const ua of ["Mozilla/5.0 (Linux; Android 14) Chrome/131.0 Mobile", "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0)", "Mozilla/5.0 (Macintosh)"]) {
+    const r = rig({ pads: [], userAgent: ua });
+    r.gp.start();
+    assert.equal(r.statuses[0], plain, ua);
+  }
 });
 
 test("statusText and onStatus: what the browser sees, said once per change", () => {

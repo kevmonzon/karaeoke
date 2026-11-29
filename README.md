@@ -981,9 +981,17 @@ TV and hosts a Wi-Fi hotspot; guests connect and control it from their phones.
    (Flatpak Chromium / Chrome / Brave / Firefox — nothing is installed); force one with
    `KARAEOKE_BROWSER=org.mozilla.firefox ./tools/serve-lan.sh`.
    **The Deck's controls drive the app** (D-pad, A = OK, B = Back — the table in [§8](#8-keyboard-shortcuts)).
-   In Desktop Mode Steam may turn them into mouse and keys; for a real controller add `serve-lan.sh` as a
-   non-Steam game and run it from Game Mode with a gamepad layout. The kiosk browser starts with sound
-   allowed, because a controller press alone cannot unlock it (Firefox: touch the screen once).
+   The script starts the browser so it can see them: a Flatpak browser gets read access to `/run/udev`
+   (how Linux browsers find controllers, which the sandbox otherwise hides) for that launch only, and sound
+   is allowed without a click, because a controller press alone cannot unlock it (Firefox: touch once).
+   **In Game Mode:** add `tools/serve-lan.sh` to Steam as a non-Steam game and start it from there. Then,
+   while it runs, press the **Steam** button → **Controller Settings** → the current layout → **Templates** →
+   **Gamepad with Mouse Trackpad** (or **Gamepad**) — not Web Browser or Desktop, which turn the controls into
+   mouse and keys so the page sees no controller. Restart the shortcut once after changing it.
+   **In Desktop Mode** Steam turns the controls into mouse and keys too; hold **☰** to switch to gamepad mode.
+   ⚙ → **Keys & controller** says under **Use a game controller** which controller the browser sees, if any.
+   Opening the browser yourself instead of through the script? Give it the same access once in Konsole:
+   `flatpak override --user --filesystem=/run/udev:ro org.chromium.Chromium` (your browser's id).
    **To quit with just the controller:** the footer's **Exit** button (⏻, bottom-right, after Full screen —
    reach it with the D-pad or tap it) asks *"Exit Ka-Rae-oke?"*; **Exit** stops the server and the script
    closes the browser. `Ctrl+C` in the terminal does the same. The button only appears on the Deck's own
