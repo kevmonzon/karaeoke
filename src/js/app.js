@@ -2121,7 +2121,7 @@ async function loadAudioLyrics(song, gen = playGen) {
   const ext = (song.lyrics.split(".").pop() || "").toLowerCase();
   try {
     if (ext === "kar" || ext === "mid" || ext === "midi") {
-      const raw = await cachedArrayBuffer(url);   // may be raw-deflate compressed (like kar_raw)
+      const raw = await cachedArrayBuffer(url);   // may be raw-deflate compressed (like a pack's MIDI)
       if (stalePlay(gen)) return;
       const parsed = parseMidi(toMidiBytes(raw).slice(0));
       badge.textContent = lyrics.load(parsed) ? "" : "no lyrics";

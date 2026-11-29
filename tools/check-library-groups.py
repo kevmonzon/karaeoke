@@ -4,28 +4,42 @@ check-library-groups.py — does song_groups.group() reproduce the reviewed song
 today's library?
 
 A LOCAL check, never run in CI: it needs the real library, the masterlist and the reviewed build.
-Read-only: it opens DATA_DIR (default <project>/data; KARAEOKE_DATA_DIR overrides, as the builders
-do) folders kar_raw/ and audio_lyrics/, the three files named below, and writes nothing.
+Read-only: it reads DATA_DIR (default <project>/data; KARAEOKE_DATA_DIR overrides, as the server
+does) the way the app does — the song packs in song_packs/ and your own files in songs/ — plus the
+three files named below, and writes nothing (not even song-catalog.json).
 
-  1. lists kar_raw/ and audio_lyrics/ by the song_files rules (pair_files + parse_name): one entry
-     per song file (an audio song is its audio file; its lyrics are not an entry of their own);
+  1. lists the library as the app's catalog does: song_index.SongIndex(DATA_DIR).scan(), then
+     song_catalog's phase-1 file list (_read_files: per-folder pairing, parse_name, the winning
+     copy of a name shadowed elsewhere). One entry per song file (an audio song is its audio file;
+     its lyrics are not an entry of their own). Prints the sources and the index's notices;
   2. labels each entry with its masterlist row number (joined by filename) and runs group() with
-     the review answers;
+     the review answers (the rows group() gets are the app's rows, only the labels differ);
   3. compares the result with the reviewed build (--oracle: 2026-11-29-karaeoke-song-groups-*.csv).
      It must be EXACT: the same files per song; per song the same Title, Version, From show and
      Artist (and the other name columns of the Songs sheet); the same song order; the same artist
      names, spellings and order; the same Check sheet. Prints counts and up to 20 examples per
      class of difference;
-  4. runs group() again with positional labels ("%07d" % position, as the app labels files) and
-     prints how that differs from step 2 — information only, never a failure;
+  4. runs group() again exactly as the app does (song_catalog._group: its labels — MIDI by
+     filename, then audio, then video — and its rows) and prints whether that differs from step 2
+     and whether the app's label order is the masterlist row order — information only, never a
+     failure. Since M4 both should hold: the masterlist rows are kar_raw/ then audio_lyrics/, each
+     by filename;
   5. prints the run times.
 Exit 0 only when step 3 finds no difference; 1 otherwise; 2 when an input is missing.
+
+--renamed OLD=NEW (repeatable) is for a song file renamed in the library after the reviewed build
+(29 Nov 2026: one SBA name held a backslash, which a pack cannot hold). Steps 2-4 count the one file
+named NEW under OLD, its name before the rename, with OLD's name fields, so the reviewed build can
+still match exactly. A further run then groups the library as it is named now and prints what the
+rename changes — information only, never a failure. NEW must be in the library exactly once, OLD
+not at all, and both must have the same extension; otherwise nothing runs (exit 2).
 
 Run:
   KARAEOKE_DATA_DIR=/path/to/data python3 tools/check-library-groups.py \\
       --answers .../2026-11-29-review-answers.csv \\
       --masterlist .../2026-11-26-karaeoke-masterlist-songs.csv \\
-      --oracle .../2026-11-26-karaeoke-masterlist
+      --oracle .../2026-11-26-karaeoke-masterlist \\
+      [--renamed 'OLD NAME.kar=NEW NAME.kar']
 
 Stdlib only. Python 3.7+.
 Author: Elaina, the Ashen Engineer
@@ -46,10 +60,11 @@ DATA_DIR = os.path.abspath(os.environ.get("KARAEOKE_DATA_DIR") or os.path.join(R
 sys.path.insert(0, HERE)
 sys.dont_write_bytecode = True                       # leave no __pycache__ behind a read-only check
 
-import song_files as sf  # noqa: E402
+import song_catalog as sc  # noqa: E402
 import song_groups as sg  # noqa: E402
+import song_index as si  # noqa: E402
+from song_files import parse_name  # noqa: E402
 
-FOLDERS = ("kar_raw", "audio_lyrics")
 ORACLE_STEM = "2026-11-29-karaeoke-song-groups"
 MAX_EXAMPLES = 20
 # the Songs sheet's name columns, compared per song (the first four are the ones the app shows)
@@ -68,30 +83,87 @@ def read_csv(path: str) -> list:
 
 # ---------------------------------------------------------------- the library
 
+def _quiet(*_args, **_kw):
+    """song_catalog's progress hook, silenced."""
+
+
 def list_library():
-    """(files, folders): group()'s file entries in listing order (folder by folder, filename
-    order), labels left blank; folders[i] is entry i's folder."""
-    files, folders = [], []
-    for folder in FOLDERS:
-        d = os.path.join(DATA_DIR, folder)
-        if not os.path.isdir(d):
-            continue
-        names = sorted(n for n in os.listdir(d) if os.path.isfile(os.path.join(d, n)))
-        songs, _notices = sf.pair_files(names)
-        for s in songs:
-            entry = {"label": "", "filename": s["filename"]}
-            entry.update(sf.parse_name(s["filename"]))
-            files.append(entry)
-            folders.append(folder)
-    return files, folders
+    """(sources, files, notices): the app's phase-1 catalog of DATA_DIR, read in place."""
+    index = si.SongIndex(DATA_DIR).scan()
+    return sc._read_files(index, _quiet)
 
 
-def labelled(files: list, labels: list) -> list:
+def parse_renamed(value: str) -> tuple:
+    """(old, new) from one --renamed value "OLD=NEW"; ValueError unless it has exactly one "="
+    with a name on each side."""
+    if value.count("=") != 1:
+        raise ValueError("--renamed takes OLD=NEW with exactly one \"=\": %r" % value)
+    old, new = value.split("=")
+    if not old or not new:
+        raise ValueError("--renamed takes OLD=NEW with a name on each side: %r" % value)
+    return old, new
+
+
+def apply_renames(sources: list, files: list, renames: list) -> list:
+    """Count each renamed file under its name before the rename. For each (old, new) the one
+    catalog file named `new` gets `old` back as its filename, and its name fields (code, name,
+    artistName, langName, source) as song_catalog._folder_files parses them from `old`. Returns
+    the problems, one line each; `files` is changed in place only when there are none."""
+    problems = []
+    have = Counter(f["filename"] for f in files)
+    olds = Counter(old for old, _ in renames)
+    news = Counter(new for _, new in renames)
+    for old, new in renames:
+        if old == new:
+            problems.append("--renamed %r: the old and new names are the same" % old)
+        elif have.get(new, 0) != 1:
+            problems.append("--renamed %r: the library has %d song files named %r, not 1"
+                            % (old, have.get(new, 0), new))
+        elif old in have:
+            problems.append("--renamed %r: the library still has a song file of that name" % old)
+        elif os.path.splitext(old)[1].lower() != os.path.splitext(new)[1].lower():
+            problems.append("--renamed %r: the new name %r has another extension" % (old, new))
+        elif olds[old] > 1 or news[new] > 1:
+            problems.append("--renamed %r=%r: a name is given more than once" % (old, new))
+    if problems:
+        return problems
+    by_name = {f["filename"]: f for f in files}
+    for old, new in renames:
+        f = by_name[new]
+        parsed = parse_name(old)
+        untagged = "MY" if sources[f["from"]]["path"] == si.SONGS_DIR else ""
+        f["filename"] = old
+        for key in ("code", "name", "artistName", "langName"):
+            f[key] = parsed[key]
+        f["source"] = parsed["source"] or untagged
+    return problems
+
+
+def app_group(files: list, answers: list) -> tuple:
+    """(rows, result): group() exactly as song_catalog._group() calls it on these catalog files —
+    its rows, its labels — but with these review answers (the app reads its own from DATA_DIR).
+    result is group()'s own return value, "anchor" included."""
+    seen = {}
+    real = sg.group
+
+    def run(rows, _answers, progress=None):
+        seen["rows"] = rows
+        seen["result"] = real(rows, answers)
+        return seen["result"]
+    sg.group = run                          # song_catalog calls song_groups.group by module
+    try:
+        sc._group(DATA_DIR, [dict(f) for f in files], _quiet)
+    finally:
+        sg.group = real
+    return seen["rows"], seen["result"]
+
+
+def labelled(rows: list, labels: list) -> list:
     out = []
-    for f, label in zip(files, labels):
-        f = dict(f)
-        f["label"] = label
-        out.append(f)
+    for r, label in zip(rows, labels):
+        r = dict(r)
+        r["label"] = label
+        out.append(r)
     return out
 
 
@@ -216,12 +288,19 @@ def counts(snap: dict) -> str:
 
 # ---------------------------------------------------------------- main
 
-def main() -> int:
+def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--answers", required=True, help="the review answers, keyed by filename")
     ap.add_argument("--masterlist", required=True, help="today's masterlist (columns row, filename)")
     ap.add_argument("--oracle", required=True, help="folder holding %s-*.csv" % ORACLE_STEM)
-    a = ap.parse_args()
+    ap.add_argument("--renamed", action="append", default=[], metavar="OLD=NEW",
+                    help="a song file renamed after the reviewed build: count NEW as OLD (repeatable)")
+    a = ap.parse_args(argv)
+    try:
+        renames = [parse_renamed(v) for v in a.renamed]
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return 2
     for p in (a.answers, a.masterlist):
         if not os.path.isfile(p):
             print("missing input: %s" % p, file=sys.stderr)
@@ -233,11 +312,27 @@ def main() -> int:
     t_all = time.perf_counter()
 
     t = time.perf_counter()
-    files, folders = list_library()
+    sources, catalog_files, notices = list_library()
     print("DATA_DIR %s" % DATA_DIR)
-    print("library: %s song files (%s) · listed in %.1f s" % (
-        format(len(files), ","), " · ".join("%s %s" % (f, format(n, ",")) for f, n in
-                                            sorted(Counter(folders).items())), time.perf_counter() - t))
+    per_source = Counter(f["from"] for f in catalog_files)
+    print("library: %s song files from %d sources · read as the app does in %.1f s" % (
+        format(len(catalog_files), ","), len(sources), time.perf_counter() - t))
+    for i, row in enumerate(sources):
+        print("    %-48s %s song files" % (row["path"], format(per_source.get(i, 0), ",")))
+    levels = Counter(n["level"] for n in notices)
+    print("  notices: %s problems · %s notes" % (format(levels["problem"], ","),
+                                                format(levels["note"], ",")))
+    for n in [n for n in notices if n["level"] == "problem"][:MAX_EXAMPLES]:
+        print("      problem: %s: %s" % (n["path"], n["text"]))
+    as_named = [dict(f) for f in catalog_files]   # the library as it is named now, for run 3
+    problems = apply_renames(sources, catalog_files, renames)
+    if problems:
+        for line in problems:
+            print(line, file=sys.stderr)
+        return 2
+    for old, new in renames:
+        print("  renamed: %r is counted as %r, its name before the rename" % (new, old))
+    files = catalog_files
 
     t = time.perf_counter()
     row_of = {}
@@ -265,8 +360,13 @@ def main() -> int:
     oracle = snapshot_oracle(a.oracle)
     print("oracle: %s · read in %.1f s" % (counts(oracle), time.perf_counter() - t))
 
+    # ---- the app's own run first: its rows (and labels) are what run 1 relabels
+    t = time.perf_counter()
+    app_rows, res2 = app_group(files, answers)
+    t_run2 = time.perf_counter() - t
+
     # ---- run 1: masterlist row numbers as labels, compared with the reviewed build
-    run1_files = labelled(files, [row_of[f["filename"]] for f in files])
+    run1_files = labelled(app_rows, [row_of[r["filename"]] for r in app_rows])
     t = time.perf_counter()
     res1 = sg.group(run1_files, answers)
     t_run1 = time.perf_counter() - t
@@ -284,24 +384,37 @@ def main() -> int:
               "and %d Check rows as the oracle" % (format(len(oracle["songs"]), ","),
                                                    format(len(oracle["artists"]), ","), len(oracle["checks"])))
 
-    # ---- run 2: positional labels, compared with run 1 (information only)
-    run2_files = labelled(files, ["%07d" % i for i in range(len(files))])
-    t = time.perf_counter()
-    res2 = sg.group(run2_files, answers)
-    t_run2 = time.perf_counter() - t
-    snap2 = snapshot_result(res2, run2_files)
-    rows = [int(row_of[f["filename"]]) for f in files]
+    # ---- run 2: the app's own labels (song_catalog._group), compared with run 1 (information only)
+    snap2 = snapshot_result(res2, app_rows)
+    by_app_label = sorted(app_rows, key=lambda r: r["label"])
+    rows = [int(row_of[r["filename"]]) for r in by_app_label]
     print()
-    print("run 2, labels = positions: %s · group() %.1f s" % (counts(snap2), t_run2))
-    print("  (the listing order %s the masterlist row order%s)" % (
+    print("run 2, the app's own labels (MIDI by filename, then audio, then video): %s · group() %.1f s"
+          % (counts(snap2), t_run2))
+    print("  (the app's label order %s the masterlist row order%s)" % (
         ("is", ", so both runs read the files in one order") if rows == sorted(rows) else
         ("is not", ": ties between equally common spellings may fall the other way")))
     diffs2 = compare(snap1, snap2, "run 1", "run 2")
     if diffs2:
-        print("  differs from run 1 in %d classes (information only):" % len(diffs2))
+        print("  DIFFERS from run 1 in %d classes (information only):" % len(diffs2))
         print_diffs(diffs2)
     else:
-        print("  identical to run 1")
+        print("  identical to run 1: the app shows the reviewed groups")
+
+    # ---- run 3 (only with --renamed): the library as it is named now (information only)
+    if renames:
+        t = time.perf_counter()
+        rows3, res3 = app_group(as_named, answers)
+        snap3 = snapshot_result(res3, rows3)
+        print()
+        print("run 3, the library as named now (the app's own labels, no --renamed): %s · group() %.1f s"
+              % (counts(snap3), time.perf_counter() - t))
+        diffs3 = compare(snap2, snap3, "run 2", "run 3")
+        if diffs3:
+            print("  what the rename changes, against run 2 (information only):")
+            print_diffs(diffs3)
+        else:
+            print("  identical to run 2: the rename changes no group")
 
     print()
     print("total %.1f s · %s" % (time.perf_counter() - t_all, "FAIL" if diffs1 else "OK"))

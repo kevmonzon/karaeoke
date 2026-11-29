@@ -276,12 +276,12 @@ test("play counts: the default reporter POSTs the id to /api/played", async () =
   let status = 200;
   globalThis.fetch = async (url, init) => { sent.push({ url, init }); return { ok: status < 400, status }; };
   try {
-    await reportPlayed("video:videos/clip.mp4");
+    await reportPlayed("video:clip.mp4");
     assert.equal(sent.length, 1);
     assert.equal(sent[0].url, "/api/played");
     assert.equal(sent[0].init.method, "POST");
     assert.equal(sent[0].init.headers["Content-Type"], "application/json");
-    assert.deepEqual(JSON.parse(sent[0].init.body), { id: "video:videos/clip.mp4" });
+    assert.deepEqual(JSON.parse(sent[0].init.body), { id: "video:clip.mp4" });
     assert.equal(sent[0].init.keepalive, true);
 
     status = 507;                               // the server's table is full

@@ -506,11 +506,9 @@ body.bt-mode #mic-enable { opacity: .4; pointer-events: none; }
 }
 .settings-body select:focus { border-color: var(--brand-2); }
 .hint.sub { margin: calc(-6 / 16 * var(--u)) 0 var(--s-3); font-size: calc(11 / 16 * var(--u)); }
-#rebuild-status { margin: calc(8 / 16 * var(--u)) 0 0; } /* sits below the rebuild button, not crammed against it */
 #cache-status { margin-top: calc(8 / 16 * var(--u)); }
 /* Stacked action buttons (Export / Import, Reset to defaults) keep apart. */
 .settings-body .reset-btn + .reset-btn { margin-top: var(--s-2); }
-#rebuild-status:empty { margin: 0; }
 .hint kbd { background: var(--surface-2); border: 1px solid var(--border); border-radius: calc(4 / 16 * var(--u)); padding: 0 calc(5 / 16 * var(--u)); font-size: calc(11 / 16 * var(--u)); }
 .reset-btn { width: 100%; padding: calc(11 / 16 * var(--u)); border-radius: var(--r-md); border: 1px solid var(--brand); background: none; color: var(--brand); cursor: pointer; font: 600 calc(13 / 16 * var(--u))/1 var(--font-sans); }
 .reset-btn:hover { background: var(--brand); color: var(--brand-ink); }

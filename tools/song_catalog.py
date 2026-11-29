@@ -37,11 +37,15 @@ PLAYS FIRST (Rae, 28 Nov; the "last chosen copy" part lives in the browser): amo
   SBC, then any other  ->  has lyrics (audio: paired lyrics; MIDI: lyric_lines > 0, unknown
   counts as having none; video: always, the words are in the picture)  ->  lowest number (no number last)  ->  files order.
 
-PACK MANIFEST (karaeoke-pack.json at a pack's top level; written by the pack tool in M6, optional):
-  {"format": 1, "name": str, "built": str,
-   "files": [{"folder": str, "filename": str, "length_s": float, "lyric_lines": int,
-              "health": "ok" | "check" | "broken", "content_hash": str}]}
-  Facts are joined by (folder, filename); an unreadable or malformed manifest -> one "problem".
+PACK MANIFEST (karaeoke-pack.json at a pack's top level; optional; tools/pack.py writes it, see its
+docstring for the whole shape):
+  {"format": 1, "id": str, "title": str, "version": str, …,
+   "files": [{"filename": str, "length_s": float, "lyric_lines": int,
+              "health": "ok" | "check" | "broken", "content_hash": str, …}]}
+  Only "format", "files", and these four facts per row are read here; other keys ("kind",
+  "lyrics", "language", …) are ignored. A row may carry "folder" (a zip made by hand with
+  sub-folders); pack.py writes none. Facts are joined by (folder, filename); an unreadable or
+  malformed manifest -> one "problem".
 
 Filled in (M4, lane B):
   * Notices are sorted by path, then text (as SongIndex.notices). The bad-manifest problem's path
@@ -127,12 +131,15 @@ def plays_first(files: list, copies: list) -> int:
 
 def changed(catalog: dict, index) -> bool:
     """True when the library on disk differs from what the catalog was built from: any source
-    added, removed or with another digest (compare SongIndex.sources with catalog["sources"])."""
+    added, removed, with another digest, or in another winning order (compare SongIndex.sources
+    with catalog["sources"], both in winning order). The order counts because a pack made newer
+    (rewritten, touched) wins every name it shares with an older pack, and a pack's digest does
+    not hold its modified time."""
     try:
-        old = {row["path"]: row["digest"] for row in catalog["sources"]}
+        old = [(row["path"], row["digest"]) for row in catalog["sources"]]
     except (TypeError, KeyError):
         return True                         # not a catalog this module wrote
-    return old != {row["path"]: row["digest"] for row in index.sources}
+    return old != [(row["path"], row["digest"]) for row in index.sources]
 
 
 # ---------------------------------------------------------------- phase 1: the files

@@ -648,8 +648,17 @@ class TestChanged(unittest.TestCase):
     def test_nothing_changed(self):
         root, doc = self.built()
         self.assertFalse(self.changed(root, doc))
-        os.utime(os.path.join(root, si.PACK_DIR, sl.MIDI_PACK))      # touched, same files
+        later = sl.PACK_MTIMES[sl.AUDIO_PACK] + 3600                  # explicit times: no wall clock
+        os.utime(os.path.join(root, si.PACK_DIR, sl.AUDIO_PACK), (later, later))   # the newest stays newest
         self.assertFalse(self.changed(root, doc), "the digest is over names, sizes and CRCs")
+
+    def test_a_pack_made_newer_changes_the_winners(self):
+        root, doc = self.built()
+        later = sl.PACK_MTIMES[sl.AUDIO_PACK] + 3600
+        os.utime(os.path.join(root, si.PACK_DIR, sl.MIDI_PACK), (later, later))    # the older pack, now the newest
+        self.assertTrue(self.changed(root, doc), "its twin now wins over the other pack's")
+        rebuilt = sc.build(root, phase2=False)
+        self.assertFalse(self.changed(root, rebuilt))
 
     def test_data_songs(self):
         def path(r, *p):

@@ -258,7 +258,9 @@
 
       <!-- Library (song packs M4, library-settings.js): what data/song-catalog.json holds, a hint
            when the songs on disk changed since it was built, Rebuild (this computer only), and the
-           problems and notes the build found. Filled in from GET /api/library/status. -->
+           problems and notes the build found. Filled in from GET /api/library/status. Below them,
+           the Songs panel's count (library-ui.js) and this browser's offline cache (settings-ui.js),
+           which sat under Application → Library before song packs M6. -->
       <details class="set-cat" data-cat="library" open>
         <summary>📚 Library</summary>
       <section id="set-library">
@@ -274,6 +276,8 @@
           <summary id="lib-notices-count"></summary>
           <ul id="lib-notices-list" class="lib-notices-list"></ul>
         </details>
+        <div class="hint sub">Showing <em id="list-count">0</em> songs</div>
+        <div id="cache-status" class="hint sub"></div>
       </section>
       </details>
 
@@ -850,12 +854,6 @@
       <details class="set-cat" data-cat="app">
         <summary>⚙️ Application</summary>
       <section>
-        <h4>Library</h4>
-        <div class="hint sub">Showing <em id="list-count">0</em> songs</div>
-        <div id="cache-status" class="hint sub"></div>
-      </section>
-
-<section>
         <h4>Backup</h4>
         <div class="hint sub">Your favorites, queue and settings live only in this browser. Export a copy before you clear site data or move to another machine.</div>
         <button id="export-data" class="reset-btn">⭳ Export app data</button>

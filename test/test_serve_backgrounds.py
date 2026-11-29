@@ -32,8 +32,8 @@ import unittest
 TOOLS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools")
 sys.path.insert(0, TOOLS)
 
-import catalog_common  # noqa: E402
 import serve  # noqa: E402
+import song_files  # noqa: E402
 
 EMPTY = {"videos": [], "photos": [], "categories": {"videos": [], "photos": []}}
 PATCHED = ("DATA_DIR", "BG_MAX_ITEMS", "IGNORE_NAMES")
@@ -135,8 +135,8 @@ class TestListBackgrounds(BackgroundsCase):
         self.assertEqual(serve.BG_PHOTO_EXTS, (".jpg", ".jpeg", ".png", ".webp"))
 
     def test_skips_hidden_and_ignored_names(self):
-        # serve uses the builders' own set, not a copy that could drift from it.
-        self.assertIs(serve.IGNORE_NAMES, catalog_common.IGNORE_NAMES)
+        # serve uses the song rules' own set (song_files), not a copy that could drift from it.
+        self.assertIs(serve.IGNORE_NAMES, song_files.IGNORE_NAMES)
         for rel in ("bgv/.hidden.mp4", "bgv/._appledouble.mp4", "bgv/.DS_Store", "bgv/Thumbs.db",
                     "bgv/desktop.ini", "bgv/.cache/inside.mp4", "bgv/keep.mp4", "bgv/SKIP-ME.MP4",
                     "bgv/party/.hidden.mp4", "bgv/party/ok.mp4",
@@ -144,7 +144,7 @@ class TestListBackgrounds(BackgroundsCase):
             self.put(rel)
         # The shipped names carry no media extension, so prove the set is consulted (and
         # case-insensitively) with one that does; folders named like OS litter are skipped too.
-        serve.IGNORE_NAMES = set(catalog_common.IGNORE_NAMES) | {"skip-me.mp4"}
+        serve.IGNORE_NAMES = set(song_files.IGNORE_NAMES) | {"skip-me.mp4"}
         self.assertEqual(self.listing(), {
             "videos": [item("/bgv/keep.mp4"), item("/bgv/party/ok.mp4", "party")],
             "photos": [],
@@ -213,7 +213,7 @@ class TestListBackgrounds(BackgroundsCase):
         for rel in ("clip.mp4", "outdir/x.mp4", "photos/a.jpg"):
             with open(os.path.join(outside, *rel.split("/")), "wb"):
                 pass
-        song = self.put("videos/song.mp4")
+        song = self.put("clips/song.mp4")
         self.put("pics/p.jpg")
         self.put("bgv/real.mp4")
         self.put("bgv/party/ok.mp4")
@@ -238,7 +238,7 @@ class TestListBackgrounds(BackgroundsCase):
 # ---------------------------------------------------------------------------------------
 class TestDataRoutes(BackgroundsCase):
     def test_data_routes_include_the_two_prefixes(self):
-        for prefix in ("/bgv/", "/bgphoto/", "/kar_raw/", "/videos/", "/audio_lyrics/"):
+        for prefix in ("/bgv/", "/bgphoto/"):
             self.assertIn(prefix, serve.DATA_URL_PREFIXES)
         h = self.handler()
         self.assertEqual(h.translate_path("/bgv/party/a.mp4"),

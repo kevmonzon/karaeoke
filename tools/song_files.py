@@ -17,8 +17,8 @@ NAMING  [number - ]Artist - Title[ (Version)][ - genre - SONGBOOK].ext
   * SBC / MIDI with >= 3 fields left: artist - title… - genre (the genre is the last field).
     Any other case with >= 2 fields left: artist - title… (everything after the artist is the title).
     One field left: title only, no artist.
-  * Every name current on 29 Nov 2026 must read exactly as today's three catalog builders read it
-    (tools/check-library-names.py proves it on the real library).
+  * Every name in the library on 29 Nov 2026 read exactly as the three catalog builders before
+    song packs read it (proven on the real library in M2, by a check retired with the builders).
 
 PAIRING  (pair_files, one folder of one source at a time — never across folders or sources)
   Files whose names differ only in the extension belong together.

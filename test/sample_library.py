@@ -658,3 +658,86 @@ def build_data_dir(root: str) -> dict:
                   "lyrics": "Clash Artist - Lyric Song.lrc", "nfc": NFC_KAR, "nfd": NFD_MP3,
                   "ctrl": CTRL_MP3, "twin": TWIN_PACK + ".kar", "shared": SHARED + ".kar"},
     }
+
+
+# ---------------------------------------------------------------- a folder to pack (M6)
+#
+# pack_source(folder) writes one folder of song files that tools/pack.py may pack as it is: every
+# kind and lyrics format, names in NFD, NFC and with a control character, a raw-deflated MIDI (as
+# some of today's .mid files are), an MP4 with no picture (pairs as audio, takes the lyrics), two
+# audio files sharing one lyrics file, two MIDI files of one stem — and no refusal: no lone lyrics,
+# no format that is not supported, no MIDI song sharing a stem with an audio or video song. Plus
+# files a walk must skip silently (hidden, IGNORE_NAMES, a karaeoke-pack.json).
+
+PACK_SOURCE_MTIME = 1795953600.0                     # 2026-11-29T12:00:00Z: an even second
+RAW_DEFLATED_MID = "28744 - Barry Manilow - Copacabana (Spanish Version) - International - MIDI.mid"
+NO_PICTURE_MP4 = "Audio Only - Track.mp4"
+SHARED_LYRICS = "Shared Stem - Many Audio"
+
+
+def raw_deflate(data: bytes) -> bytes:
+    """A raw DEFLATE stream (no zlib header): how some MIDI files sit on disk today."""
+    import zlib                                       # local: the earlier steps never need it
+
+    c = zlib.compressobj(9, zlib.DEFLATED, -15)
+    return c.compress(data) + c.flush()
+
+
+def _pack_source_files() -> list:
+    return [
+        ("05973 - Police - Roxanne - SBA.kar", midi_with_text("Roxanne " * 6)),
+        (NFC_KAR, midi_with_text("Halo " * 6)),                          # NFC, non-ASCII
+        (TWIN + ".mid", midi_with_text("twin mid " * 4)),                # one stem, two MIDI songs
+        (TWIN + ".kar", midi_with_text("twin kar " * 4)),
+        (RAW_DEFLATED_MID, raw_deflate(midi_with_text("Copacabana " * 6))),
+        ("777 - Midi Ext - Long Name - MIDI.midi", midi_with_text("midi ext " * 4)),
+        ("Ben&Ben - Leaves.mp3", MP3_BYTES + b"leaves"),
+        ("Ben&Ben - Leaves.lrc", _lyrics("leaves", ".lrc")),
+        (WHITNEY + ".mp3", MP3_BYTES + b"whitney"),                      # a .mid sidecar: lyrics
+        (WHITNEY + ".mid", midi_with_text("I Wanna Dance " * 4)),
+        ("Vtt Artist - Song.mp3", MP3_BYTES + b"vtt"),
+        ("Vtt Artist - Song.vtt", _lyrics("vtt", ".vtt")),
+        ("Srt Artist - Song.mp3", MP3_BYTES + b"srt"),
+        ("Srt Artist - Song.srt", _lyrics("srt", ".srt")),
+        ("Txt Artist - Song.mp3", MP3_BYTES + b"txt"),
+        ("Txt Artist - Song.txt", _lyrics("txt", ".txt")),
+        ("Ogg Artist - No Lyrics.ogg", OGG_BYTES + b"ogg"),
+        (NFD_MP3, MP3_BYTES + b"nfd"),                                   # NFD, with NFD lyrics
+        (NFD_ARTIST + " - " + NFD_TITLE + ".lrc", _lyrics("nfd", ".lrc")),
+        (CTRL_MP3, MP3_BYTES + b"ctrl"),                                 # a C1 control character
+        (MOIRA + ".mp4", mp4_file(VIDEO_TRACKS)),
+        (NO_PICTURE_MP4, mp4_file([(b"soun", b"mp4a")], moov_at_end=True)),
+        ("Audio Only - Track.lrc", _lyrics("audio only", ".lrc")),
+        ("Hevc Artist - Clip.mov", mp4_file([(b"vide", b"hvc1"), (b"soun", b"mp4a")],
+                                            moov_at_end=True, quicktime=True)),
+        ("Web - Clip.webm", EBML_BYTES + b"webm"),
+        (SHARED_LYRICS + ".mp3", MP3_BYTES + b"shared mp3"),
+        (SHARED_LYRICS + ".ogg", OGG_BYTES + b"shared ogg"),
+        (SHARED_LYRICS + ".lrc", _lyrics("shared", ".lrc")),
+        ("Upper Case - Ext.MP3", MP3_BYTES + b"upper"),
+        ("Upper Case - Ext.LRC", _lyrics("upper", ".lrc")),
+    ]
+
+
+PACK_SOURCE_SKIPPED = [(".DS_Store", b"\x00\x00\x00\x01Bud1"), ("Thumbs.db", b"\xd0\xcf\x11\xe0"),
+                       ("._Ben&Ben - Leaves.mp3", b"\x00\x05\x16\x07"),
+                       ("karaeoke-pack.json", b'{"format": 1}')]
+
+
+def pack_source(folder: str, mtime: float = PACK_SOURCE_MTIME) -> dict:
+    """Write the folder to pack (created when missing) and return
+      "files"    {filename: contents} the song and lyrics files (what a pack of it must hold)
+      "skipped"  [filename] the files a walk skips silently
+    Every file's modified time is `mtime`."""
+    os.makedirs(folder, exist_ok=True)
+    files = {}
+    for name, data in _pack_source_files() + PACK_SOURCE_SKIPPED:
+        path = os.path.join(folder, name)
+        with open(path, "wb") as fh:
+            fh.write(data)
+        os.utime(path, (mtime, mtime))
+        files[name] = data
+    skipped = [name for name, _ in PACK_SOURCE_SKIPPED]
+    for name in skipped:
+        del files[name]
+    return {"files": files, "skipped": skipped}

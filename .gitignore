@@ -1,28 +1,31 @@
 # Data volume (mounted in Docker). The large/regenerable assets below live only in
-# the volume — soundfont is auto-refetched by first-run setup, catalog.json is rebuilt.
-/data/kar_raw
-/data/videos
-/data/audio_lyrics
+# the volume — soundfont is auto-refetched by first-run setup, song-catalog.json is rebuilt.
 /data/bgv
 /data/bgphoto
 # Any SoundFont, not just the one first-run setup downloads: a differently-named copy
 # (data/sf.sf2) once slipped past a by-exact-name rule and put 31.7 MB into the history.
 /data/*.sf2
 /data/manifest.json
-# The catalogs are compilations of your own (possibly third-party/ripped) library —
-# do NOT publish them. They rebuild locally from data/kar_raw/, data/videos/, data/audio_lyrics/.
-/data/catalog.json
-/data/catalog-video.json
-/data/catalog-audio.json
 # Song packs, your own songs, the song catalog built from them, the review answers, the trash.
+# The catalog is a compilation of your own (possibly third-party/ripped) library — do NOT
+# publish it. It rebuilds locally from data/song_packs/ and data/songs/ (Settings → Library).
 /data/song_packs
 /data/songs
 /data/song-catalog.json
 /data/review-answers.csv
 /data/.trash
+# RETIRED before song packs (2026-11-29): the three song folders and the three catalogs built
+# from them. Nothing reads them any more; they stay ignored so a leftover copy on someone's disk
+# is never committed.
+/data/kar_raw
+/data/videos
+/data/audio_lyrics
+/data/catalog.json
+/data/catalog-video.json
+/data/catalog-audio.json
 # Runtime-accumulated shared blocklist of un-embeddable YouTube videoIds (deployment-specific).
 /data/youtube-blocklist.json
-# Play counts the server keeps (tools/serve.py; ids are file paths of the private library), its
+# Play counts the server keeps (tools/serve.py; ids name the files of the private library), its
 # temp files (write_json_atomic's .<prefix>…tmp) and the one corrupt copy it sets aside.
 /data/playcounts.json
 /data/playcounts.json.corrupt

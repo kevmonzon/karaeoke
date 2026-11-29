@@ -10,15 +10,13 @@
  */
 
 export const DEFAULT_CONFIG = {
-  // Where the app fetches its content from. These are URL PATHS that tools/serve.py maps
-  // to its DATA_DIR (the mounted data/ volume) — see the routing in serve.py. They are
-  // config-file defaults only (there's no ⚙ panel control): change them only if you serve
+  // Where the app fetches its content from. This is a URL PATH that tools/serve.py maps
+  // to its DATA_DIR (the mounted data/ volume) — see the routing in serve.py. It is a
+  // config-file default only (there's no ⚙ panel control): change it only if you serve
   // the app under a different path layout (e.g. behind a reverse proxy on a sub-path). Keep
-  // them absolute ("/…") so they resolve from the site root, not the current page.
+  // it absolute ("/…") so it resolves from the site root, not the current page. (The song
+  // list is /song-catalog.json and the songs are /song/<filename>: see catalog.js.)
   data: {
-    catalogUrl:      "/catalog.json",       // MIDI/KAR song catalog
-    videoCatalogUrl: "/catalog-video.json", // video-karaoke catalog (optional; may be absent)
-    audioCatalogUrl: "/catalog-audio.json", // audio+lyrics catalog (optional; may be absent)
     soundfontUrl:    "/soundfont.sf2",      // General MIDI SoundFont (~31 MB)
   },
 

@@ -26,7 +26,7 @@
  *
  * A dictionary index counts only when it is an integer inside its array and names a string (an
  * index such as "length" or 1.5 is "unknown"). `code` keeps the type the row gives it (a number, as
- * catalog.json stores it, or a string); anything else becomes "". Names that are not strings are
+ * song-catalog.json stores it, or a string); anything else becomes "". Names that are not strings are
  * stringified, as the server does.
  */
 export function decodeCompact(body) {

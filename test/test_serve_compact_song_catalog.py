@@ -245,9 +245,10 @@ class TestHttp(CompactTest):
             self.assertEqual(h3["etag"], h2["etag"])
 
     def test_a_missing_or_unreadable_catalog_is_the_empty_body_of_before(self):
-        # Today's answer with no old catalogues at all: 200 and no rows (catalog.js then shows the
-        # host's own state; the phone an empty list).
-        empty = serve._compact_rows([], [], [])
+        # The answer the route gave before song packs with no catalogues at all: 200 and no rows
+        # (catalog.js then shows the host's own state; the phone an empty list).
+        empty = {"v": 1, "sources": ["", "SBA", "SBB", "SBC", "MIDI"], "kinds": KINDS,
+                 "langs": [""], "cols": ["code", "name", "artist", "source", "kind", "lang"], "rows": []}
         status, h, body = self.compact()
         self.assertEqual(status, 200)
         rev = body.pop("rev")
@@ -263,18 +264,16 @@ class TestHttp(CompactTest):
             self.assertEqual(h2["etag"], h["etag"], "the same empty body")
 
     def test_the_old_catalogue_files_are_not_read(self):
+        # Copies of the catalogues from before song packs, left in the data dir: never read.
         old = [{"code": 5, "name": "Old Song", "artistName": "A", "langName": "", "type": "MIDI",
                 "file": "kar_raw/5.mid"}]
         for name in ("catalog.json", "catalog-video.json", "catalog-audio.json"):
             with open(os.path.join(self.data_dir, name), "w", encoding="utf-8") as fh:
                 json.dump(old, fh)
-        with mock.patch.object(serve, "CATALOG_PATH", os.path.join(self.data_dir, "catalog.json")), \
-                mock.patch.object(serve, "VIDEO_CATALOG_PATH", os.path.join(self.data_dir, "catalog-video.json")), \
-                mock.patch.object(serve, "AUDIO_CATALOG_PATH", os.path.join(self.data_dir, "catalog-audio.json")):
-            self.assertEqual(self.compact()[2]["rows"], [])
-            doc = self.build()
-            self.bump_mtime()
-            self.assertEqual(len(self.compact()[2]["rows"]), len(doc["files"]))
+        self.assertEqual(self.compact()[2]["rows"], [])
+        doc = self.build()
+        self.bump_mtime()
+        self.assertEqual(len(self.compact()[2]["rows"]), len(doc["files"]))
 
 
 if __name__ == "__main__":

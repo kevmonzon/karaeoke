@@ -52,7 +52,7 @@ TYPES = {
     ".srt": "text/plain; charset=utf-8", ".txt": "text/plain; charset=utf-8",
 }
 APP_JS = b"export const app = 1;\n"
-CATALOG = b'{"songs": []}\n'
+SOUNDFONT = b"RIFF\x00\x00\x00\x00sfbk"   # not a real one: only its bytes are compared
 
 
 def q(name):
@@ -114,8 +114,8 @@ class SongServerTest(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.data_dir = self._tmp.name
         self.expected = sl.build_data_dir(self.data_dir)
-        with open(os.path.join(self.data_dir, "catalog.json"), "wb") as fh:
-            fh.write(CATALOG)                                    # a real data route, for contrast
+        with open(os.path.join(self.data_dir, "soundfont.sf2"), "wb") as fh:
+            fh.write(SOUNDFONT)                                  # a real data route, for contrast
         self.extra_setup()
         self.index = si.SongIndex(self.data_dir).scan()
         self.server = SongServer(self, self.data_dir, self.index)
@@ -397,11 +397,11 @@ class TestSongRefusals(SongServerTest):
         for listing in ("/song_packs/", "/songs/", "/songs/sub1/", "/song/", "/song"):
             self.assert_404(listing)
         # the data dir itself is live (so the 404s above are the routes, not a dead DATA_DIR)
-        self.assertEqual(self.get("/catalog.json")[0], 200)
+        self.assertEqual(self.get("/soundfont.sf2")[0], 200)
 
     def test_paths_and_separators_in_the_name(self):
-        for path in ("/song/..%2Fcatalog.json", "/song/../catalog.json", "/song/%2E%2E%2Fcatalog.json",
-                     "/song/..%5Ccatalog.json", "/song/sub1%2FDup%20-%20Song.mp3",
+        for path in ("/song/..%2Fsoundfont.sf2", "/song/../soundfont.sf2", "/song/%2E%2E%2Fsoundfont.sf2",
+                     "/song/..%5Csoundfont.sf2", "/song/sub1%2FDup%20-%20Song.mp3",
                      "/song/sub1/Dup%20-%20Song.mp3", "/song/video/" + urllib.parse.quote(sl.BIG_MP4),
                      "/song/%2Fetc%2Fpasswd", "/song/%5Cwindows%5Cwin.ini", "/song/%FF%FE.mid",
                      q(si.PACK_MANIFEST), q(".DS_Store"), q("Thumbs.db"), q("no such song.mid")):
@@ -478,22 +478,53 @@ class TestExistingRoutes(SongServerTest):
         self.assertEqual((status, headers["content-type"], body), (200, "text/javascript", APP_JS))
         status, headers, body = self.get("/app.js", method="HEAD")
         self.assertEqual((status, int(headers["content-length"]), body), (200, len(APP_JS), b""))
-        status, headers, body = self.get("/catalog.json")
-        self.assertEqual((status, headers["content-type"], body), (200, "application/json", CATALOG))
-        status, headers, body = self.get("/catalog.json", headers={"Range": "bytes=0-1"})
-        self.assertEqual((status, headers["content-range"], body), (206, "bytes 0-1/%d" % len(CATALOG), b'{"'))
+        status, headers, body = self.get("/soundfont.sf2")
+        self.assertEqual((status, headers["content-type"], body), (200, "application/octet-stream", SOUNDFONT))
+        status, headers, body = self.get("/soundfont.sf2", headers={"Range": "bytes=0-1"})
+        self.assertEqual((status, headers["content-range"], body), (206, "bytes 0-1/%d" % len(SOUNDFONT), b"RI"))
         self.assertEqual(self.get("/no-such-file.js")[0], 404)
 
     def test_data_url_lists_did_not_grow(self):
-        self.assertEqual(serve.DATA_URL_PREFIXES, ("/kar_raw/", "/videos/", "/audio_lyrics/", "/bgv/", "/bgphoto/"))
-        self.assertEqual(serve.DATA_URL_FILES, ("/catalog.json", "/catalog-video.json", "/catalog-audio.json",
-                                                "/soundfont.sf2"))
+        # Songs are /song/ only; the stage backgrounds and the soundfont are the data routes left
+        # (song packs M6 retired the old song folders' and catalogues' routes).
+        self.assertEqual(serve.DATA_URL_PREFIXES, ("/bgv/", "/bgphoto/"))
+        self.assertEqual(serve.DATA_URL_FILES, ("/soundfont.sf2",))
+
+    def test_a_leftover_old_library_in_the_data_dir_is_not_served(self):
+        # A copy of the folders and catalogues from before song packs, still on disk: never served
+        # (the URLs fall through to the app tree, which has no such files).
+        for rel in ("kar_raw/1 - A - B - SBA.kar", "videos/clip.mp4", "audio_lyrics/a.mp3",
+                    "catalog.json", "catalog-video.json", "catalog-audio.json"):
+            path = os.path.join(self.data_dir, *rel.split("/"))
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as fh:
+                fh.write(b"[]")
+            url = "/" + urllib.parse.quote(rel)
+            self.assertEqual(self.get(url)[0], 404, rel)
+            self.assertEqual(self.get(url, headers={"Range": "bytes=0-1"})[0], 404, rel)
 
     def test_extensions_map_unchanged_for_song_types(self):
         # /song/ has its own text types; the static map keeps exactly what the stdlib gives it
         for ext in serve.SONG_TYPES:
+            if ext == ".ogg":
+                continue                    # the static map's own video/ogg (for /bgv/ clips) stays
             self.assertEqual(serve.Handler.extensions_map.get(ext),
                              serve.http.server.SimpleHTTPRequestHandler.extensions_map.get(ext), ext)
+        self.assertEqual(serve.Handler.extensions_map[".ogg"], "video/ogg")
+
+
+class TestSongOgg(SongServerTest):
+    OGG = "Ogg Artist - Ogg Song.ogg"
+
+    def extra_setup(self):
+        with open(os.path.join(self.data_dir, si.SONGS_DIR, self.OGG), "wb") as fh:
+            fh.write(b"OggS" + bytes(60))
+
+    def test_an_ogg_song_is_sent_as_audio(self):
+        # song_files pairs .ogg as audio; a video type would mislabel an audio song
+        status, headers, body = self.get(q(self.OGG))
+        self.assertEqual((status, headers["content-type"]), (200, "audio/ogg"))
+        self.assertEqual(body, b"OggS" + bytes(60))
 
 
 # ---------------------------------------------------------------- the index on first use

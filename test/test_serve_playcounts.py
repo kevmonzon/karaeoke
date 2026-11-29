@@ -40,14 +40,18 @@ FIXED_NOW = 1795003200.0            # 2026-11-18T12:00:00Z
 FIXED_ISO = "2026-11-18T12:00:00Z"
 
 VALID_IDS = (
-    "midi:123",
-    "midi:kar_raw/00099 - Bosom Buddies - SBA.mid",
-    "video:videos/clip.mp4",
-    "audio:audio_lyrics/9700 - Adele - Hello - International - AUDIO.mp3",
+    "midi:123",                                             # an id saved before ids had filenames
+    "midi:00099 - Bosom Buddies - SBA.mid",                  # today's: kind + ":" + the filename
+    "video:clip.mp4",
+    "audio:9700 - Adele - Hello - International - AUDIO.mp3",
     "youtube:dQw4w9WgXcQ",
-    "midi:kar_raw/1 - 아이유 - 좋은 날 - KPOP - MIDI.mid",   # a real library is not all ASCII
+    "midi:1 - 아이유 - 좋은 날 - KPOP - MIDI.mid",           # a real library is not all ASCII
     "midi:a:b",                                             # a ':' inside the rest is fine
     "midi:" + "x" * (serve.PLAYCOUNTS_ID_MAX - len("midi:")),   # exactly the length cap
+    # Saved before song packs (a file path after the kind): playcounts.json may still hold them,
+    # and the server keeps counting whatever it is sent, so the old shape stays valid.
+    "midi:kar_raw/00099 - Bosom Buddies - SBA.mid",
+    "video:videos/clip.mp4",
 )
 INVALID_IDS = (
     None, 123, 1.5, True, ["midi:1"], {"id": "midi:1"},
@@ -162,13 +166,13 @@ class TestCounting(PlayCountsCase):
 
     def test_counts_survive_a_restart(self):
         self.fixed_clock()
-        for sid in ("midi:5", "midi:5", "video:videos/clip.mp4", VALID_IDS[5]):
+        for sid in ("midi:5", "midi:5", "video:clip.mp4", VALID_IDS[5]):
             serve._record_play(sid)
         self.assertFalse(os.path.exists(self.path), "debounced: nothing written yet")
         self.assertTrue(serve._flush_playcounts())
         expected = {"v": 1, "songs": {
             "midi:5": {"n": 2, "last": FIXED_ISO},
-            "video:videos/clip.mp4": {"n": 1, "last": FIXED_ISO},
+            "video:clip.mp4": {"n": 1, "last": FIXED_ISO},
             VALID_IDS[5]: {"n": 1, "last": FIXED_ISO},
         }}
         self.assertEqual(self.read_file(), expected, "the file has the documented shape")

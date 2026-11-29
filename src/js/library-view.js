@@ -36,7 +36,7 @@ const $ = (id) => document.getElementById(id);
 
 export const EMPTY_LIBRARY = {
   title: "No songs in the library yet",
-  hint: "Drop .kar/.mid files into data/kar_raw/ (or videos into data/videos/), then ⚙ → Rebuild Catalog.",
+  hint: "Put song packs in data/song_packs/ and your own song files in data/songs/, then Settings → 📚 Library → Rebuild.",
 };
 
 /** Pure: local hits first, live YouTube results appended after them (never interleaved, so a
@@ -534,8 +534,8 @@ export function createLibraryView({
     },
     renderCatalogError() {
       show([], {
-        title: "Couldn't load the song catalog",
-        hint: "Is the server running? Start it with: python tools/serve.py",
+        title: "Couldn't load the song list",
+        hint: "Is the server running? Start it with: python3 tools/serve.py. Song packs go in data/song_packs/, your own song files in data/songs/; then Settings → 📚 Library → Rebuild.",
       });
     },
 

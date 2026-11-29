@@ -100,11 +100,12 @@ On the **first** run it automatically (only downloading what's missing):
 - ⬇️ vendors the **SpessaSynth engine** + `pako` + the **QR encoder** into `src/vendor/`
   *(these are already committed; this is just a fallback)*
 - ⬇️ fetches a free **General MIDI SoundFont** (GeneralUser GS, ~31 MB) → `data/soundfont.sf2`
-- 🗂️ builds **`catalog.json`** from whatever songs are in `data/kar_raw/`
-- 🗂️ creates `data/videos/` + `data/audio_lyrics/` and builds **`catalog-video.json`** / **`catalog-audio.json`** (empty if you have none yet)
+- 🗂️ creates the two song folders, **`data/song_packs/`** and **`data/songs/`** (see [§5](#5-adding-songs--backgrounds))
+- 🗂️ builds the song list, **`data/song-catalog.json`**, in the background when there is none yet
+  (empty if you have no songs yet)
 
 (The background folders `data/bgv/` and `data/bgphoto/` are not created for you — make them
-when you want backgrounds; see [§5.6](#56-backgrounds--databgv-and-databgphoto).)
+when you want backgrounds; see [§5.5](#55-backgrounds--databgv-and-databgphoto).)
 
 **3. Your browser opens automatically** at:
 
@@ -148,10 +149,10 @@ docker compose up --build          # then open http://localhost:52723/
 ```
 
 `docker-compose.yml` publishes port **52723** (the server's default, inside and out) and mounts
-the host's `./data` directory into the container, so the same song library, soundfont, and
-catalogs are used. The image stays small and immutable — add songs by dropping them in
-`./data/kar_raw` (or `./data/videos`, `./data/audio_lyrics`) on the host and rebuilding the
-catalog; backgrounds go in `./data/bgv` and `./data/bgphoto`. Override the data location with the
+the host's `./data` directory into the container, so the same songs, soundfont and song list
+are used. The image stays small and immutable — add songs by dropping packs in
+`./data/song_packs` (or your own files in `./data/songs`) on the host and rebuilding the song
+list; backgrounds go in `./data/bgv` and `./data/bgphoto`. Override the data location with the
 **`KARAEOKE_DATA_DIR`** env var.
 
 > On first boot the container fills any missing pieces into `/data` (the soundfont download
@@ -162,85 +163,85 @@ catalog; backgrounds go in `./data/bgv` and `./data/bgphoto`. Override the data 
 
 ## 5. Adding songs & backgrounds
 
-### 5.1 MIDI / KAR songs → `data/kar_raw/`
+This project ships **no song content** — bring your own. Songs live in two folders under `data/`,
+and both are read **in place** (nothing is copied or unpacked):
 
-Drop `.mid` / `.midi` / `.kar` files into the **`data/kar_raw/`** folder using this filename grammar:
+| Folder | What goes in it |
+|---|---|
+| **`data/song_packs/`** | **Song packs** — ordinary `.zip` files of songs, made with `tools/pack.py` ([§5.3](#53-song-packs--datasong_packs)) |
+| **`data/songs/`** | **Your own song files**, loose, in any sub-folders you like |
 
-```
-{code} - {artist} - {title} - {language} - {songbook}.mid
-```
-
-Example: `1 - Bryan Chong - Tahan - International - MIDI.mid`
-
-- `code` is the videoke **dial number**. It is not unique: the same number can exist in several
-  songbooks, and a number search lists them all (§6).
-- `songbook` is one of **SBA**, **SBB**, **SBC** or **MIDI** — a number search lists the
-  songbooks in that order, and typing a songbook's name finds its songs. SBA and SBB files carry
-  no language field:
-  `{code} - {artist} - {title} - SBA.kar`. A file with no songbook tag still catalogs (it just has
-  no songbook).
-- These payloads may be **raw-DEFLATE-compressed MIDI**; the app inflates them
-  automatically. Real uncompressed `MThd…` MIDI files work too.
-
-Then **rebuild the catalog** (see 5.4).
-
-> 🔁 **Upgrading from an older version?** Rebuild the catalog once (⚙ → Application → Library →
-> ↻ Rebuild Catalog). Older catalogs have no songbooks (so a number search can't order them by
-> songbook) until you do — and some SBA / SBB songs listed with "SBA" or "SBB" as their title
-> get their real titles back.
-
-### 5.2 Video karaoke → `data/videos/`
-
-Drop `.mp4` / `.webm` / `.ogg` / `.mov` / `.m4v` files into **`data/videos/`**, same filename
-grammar (shorter forms like `{code} - {title}` also work; files with no leading code are
-kept too, using the filename as the title). They appear in the same list marked **🎞️**.
-
-### 5.3 Audio + lyrics → `data/audio_lyrics/`
-
-Have a recorded track and a lyric file? Drop **two files that share the same name** into
-**`data/audio_lyrics/`** — the audio (`.mp3` / `.wav` / `.flac` / `.m4a` / `.opus` / …) and a
-matching lyric **sidecar**:
-
-- lyric formats: **`.lrc`** (synced; supports per-word timing for the wipe), a **lyrics-only
-  `.kar` / `.mid`**, **`.vtt` / `.srt`** subtitles, or plain **`.txt`**.
-- e.g. `9700 - Adele - Hello - International - AUDIO.mp3` **+** `9700 - Adele - Hello - International - AUDIO.lrc`
-
-They appear marked **🎵** and play full-stage **with lyrics**. The **Key** control
-pitch-shifts the audio in real time (in stereo), and volume can go past 100%. (An audio file with
-no sidecar still plays — just without lyrics.)
-
-### 5.4 Rebuild the catalog
-
-Two ways — both scan `kar_raw/`, `videos/` **and** `audio_lyrics/` and refresh the library:
-
-- **In the app:** ⚙ → **Application → Library → ↻ Rebuild Catalog**. The list reloads live.
-- **From the command line:**
-  ```bash
-  python tools/build-catalog.py          # rebuild catalog.json from kar_raw/
-  python tools/build-video-catalog.py    # rebuild catalog-video.json from videos/
-  python tools/build-audio-catalog.py    # rebuild catalog-audio.json from audio_lyrics/
-  ```
-  Each scans its folder offline and rewrites the catalog in place.
-
-### 5.5 Bring your own songs
-
-This project ships **no song content**. Drop your own karaoke files into the data
-folders and rebuild:
-
-- **MIDI/KAR** → `data/kar_raw/` (filename grammar:
-  `"{code} - {artist} - {title} - {lang} - {songbook}.mid"`), then
-  `python tools/build-catalog.py`.
-- **Video** → `data/videos/` (`.mp4`/`.webm`/…), then `python tools/build-video-catalog.py`.
-- **Audio + lyrics** → `data/audio_lyrics/` (an audio file + a matching-name `.lrc`/`.kar`/`.vtt`/
-  `.txt` sidecar), then `python tools/build-audio-catalog.py`.
-
-`catalog.json` is regenerated locally and is intentionally **git-ignored** — it is a
-compilation of your own library, not something the repo distributes.
+After adding or removing songs, **rebuild the song list** ([§5.4](#54-rebuild-the-song-list)).
 
 > 🎤 The song row's **icon** tells you the kind at a glance: **🎤** = MIDI, **🎵** = audio + lyrics,
 > **🎞️** = video, **🌐** = YouTube.
 
-### 5.6 Backgrounds → `data/bgv/` and `data/bgphoto/`
+### 5.1 Kinds of song
+
+- **MIDI / KAR** — `.mid` / `.midi` / `.kar`; the lyrics come from the file itself.
+  Raw-DEFLATE-compressed MIDI is inflated automatically; plain `MThd…` MIDI works too.
+- **Audio + lyrics** — an audio file (`.mp3` / `.m4a` / `.aac` / `.wav` / `.flac` / `.ogg` / `.oga` /
+  `.opus` / `.weba`) and a lyrics file with **the same name** beside it: **`.lrc`** (synced; per-word
+  timing for the wipe), a lyrics-only **`.mid` / `.kar`**, **`.vtt` / `.srt`** subtitles, or plain
+  **`.txt`** — e.g. `Ben&Ben - Leaves.mp3` **+** `Ben&Ben - Leaves.lrc`. With several, `.lrc` wins,
+  then `.kar`/`.mid`, then `.vtt`/`.srt`, then `.txt`. The **Key** control pitch-shifts the audio in
+  real time, and volume can go past 100%. No lyrics file → it plays without lyrics.
+- **Video** — `.mp4` / `.m4v` / `.webm` / `.mov` / `.ogv`, full-stage, with key change too.
+
+Files pair only inside one folder. A file that is not a song (lyrics with no song, `.wma`, `.avi`,
+…) is listed under Settings → 📚 Library as a problem, never dropped silently.
+
+### 5.2 Naming a song file
+
+```
+[number - ]Artist - Title[ (Version)][ - genre - SONGBOOK].ext
+```
+
+Examples: `05973 - Police - Roxanne - SBA.kar` · `1 - Bryan Chong - Tahan - International - MIDI.mid`
+· `Ben&Ben - Leaves.mp3`
+
+- The separator is exactly **` - `** (space, hyphen, space); a hyphen without spaces is part of the
+  name (`Jay-Z`, `Gloc-9`).
+- **number** (optional) is the videoke **dial number** — a leading all-digit field followed by at least
+  two more fields (`311 - Amber` is artist *311*). It is not unique: the same number can exist in
+  several songbooks, and a number search lists them all (§6).
+- **SONGBOOK** (optional) is the last field, in exact capitals: **SBA**, **SBB**, **SBC**,
+  **MIDI** or **MY**. A number search lists the songbooks in order, and typing a songbook's name
+  finds its songs. Only SBC and MIDI names carry a **genre** before it (`… - OPM - MIDI`).
+
+### 5.3 Song packs → `data/song_packs/`
+
+A pack is an ordinary `.zip`: song files with their names unchanged and no sub-folders, plus a song
+list (`karaeoke-pack.json`). Make one from a folder of songs, check it, list it:
+
+```bash
+python3 tools/pack.py build SRC --out data/song_packs/NAME.zip   # make a pack from folder SRC
+python3 tools/pack.py verify data/song_packs/NAME.zip --against SRC   # byte for byte against SRC
+python3 tools/pack.py export data/song_packs/NAME.zip --out NAME.csv   # one row per song, a sheet
+```
+
+`build` refuses (and writes nothing) when two files would clash in the flat zip or a file would not
+be used; it verifies each pack before moving it into place. `--songbook SB` keeps one songbook,
+`--split BYTES` splits a big pack into `NAME-1.zip`, `NAME-2.zip`, … (default 2 GB) and `--dry-run`
+only checks. The same filename in several places plays from `data/songs/` first, then the newest
+pack; Settings → 📚 Library notes every copy that lost.
+
+### 5.4 Rebuild the song list
+
+The song list, **`data/song-catalog.json`**, is built from both folders when the server starts and
+there is none yet. After that, **Settings → 📚 Library → ↻ Rebuild the song list**, then **Reload**
+when it says *Song list rebuilt.* The section also says when your songs changed since the last
+build, and lists the problems and notes the build found.
+
+The Rebuild button shows only **on the computer running the server** (a page at `localhost`). From
+anywhere else — a phone, a TV box, Docker's published port — stop the server, delete
+`data/song-catalog.json`, and start it again: it builds a new one at start.
+
+`data/song-catalog.json` and `data/review-answers.csv` (your answers to the song-grouping review,
+read by the build) are **generated or local, never committed** (git-ignored) — like your songs,
+they describe your own library, not something the repo distributes.
+
+### 5.5 Backgrounds → `data/bgv/` and `data/bgphoto/`
 
 Behind the lyrics the stage can show your own looping videos, a photo slideshow, or the live
 camera (⚙ → Display → Background, see [§6](#6-using-the-app--full-walkthrough)). Nothing shows
@@ -251,13 +252,13 @@ until you create the folders:
 - **Photos** → `data/bgphoto/` — `.jpg` / `.jpeg`, `.png` or `.webp`.
 - **One level of sub-folders = a category** (e.g. `data/bgv/beach/`, `data/bgv/city/`), picked
   under ⚙ → Display → Background → Category. Files directly in the folder show under **All**.
-- No catalog rebuild is needed — the app lists the folders when it loads, so **reload the page**
+- No song-list rebuild is needed — the app lists the folders when it loads, so **reload the page**
   after adding files.
 
 > 💡 For TV boxes and other small devices, use **720p** clips — decoding a large clip behind the
 > lyrics is hard work for a small box.
 >
-> ⚠️ Like `videos/`, these folders are **readable by anyone who can reach the server** on your
+> ⚠️ Like the songs, these folders are **readable by anyone who can reach the server** on your
 > network (that is how the screens fetch them) — don't put private photos there.
 
 ---
@@ -496,7 +497,7 @@ mixer off — or loading a new song — hands the mix back. **MIDI-only**; per-c
 reset per song.
 
 ### 🖼️ Backgrounds
-Put your own clips in `data/bgv/` and photos in `data/bgphoto/` ([§5.6](#56-backgrounds--databgv-and-databgphoto)),
+Put your own clips in `data/bgv/` and photos in `data/bgphoto/` ([§5.5](#55-backgrounds--databgv-and-databgphoto)),
 then pick what shows behind the lyrics under ⚙ → **Display → Background**:
 - **Background** — **Auto** (default: videos if there are any, else photos, else nothing — never
   the camera), **Off**, **Videos**, **Photos** or **Camera**. **Category** picks one sub-folder,
@@ -645,8 +646,8 @@ from **`src/config.js`** — edit that file to change built-in defaults, then cl
 defaults** in the panel to adopt them.
 
 Settings is a panel on the right (the ⚙ panel button), organized into **collapsible
-categories** (🎬 Display · 🎤 Lyrics · 🎵 Music · 🎙️ Singing · 🔎 Songs & search · 📱 Phones & party ·
-⌨️ Keyboard shortcuts · ⚙️ Application) with a
+categories** (📚 Library · 🎬 Display · 🎤 Lyrics · 🎵 Music · 🎙️ Singing · 🔎 Songs & search ·
+📱 Phones & party · ⌨️ Keyboard shortcuts · ⚙️ Application) with a
 **search box** at the top — start typing to filter every control across all categories at once (it
 matches labels, section names, and synonyms like "latency" → Offset or "transpose" → Key; "reset"
 and "erase" find Reset to defaults, Erase all app data and Reset offset). `Esc` or ✕ clears it. Volume, Tempo, Key, Melody and Offset are also on the status line (and remembered).
@@ -655,6 +656,7 @@ Defaults are in *italics*.
 
 | Category → section | Controls |
 |---|---|
+| 📚 **Library → Song list** | What the song list holds (songs · files · sources · when it was built) · a hint when your songs changed since the last build · ↻ Rebuild the song list (on the server's own computer only; [§5.4](#54-rebuild-the-song-list)) · the problems and notes the build found · the Songs panel's song count · this browser's offline cache |
 | 🎬 **Display → Screen** | Theme (*Auto* / Dark / Light) · Font size (Extra small / Small / *Medium* / Large) · Overscan (*0* – 5%) · Show key hints (*on*) |
 | 🎬 **Display → Footer** | Auto-hide while a song plays (*on*) · Hide after (1 – 15 s, *3 s*) |
 | 🎬 **Display → Background** | Background (*Auto* / Off / Videos / Photos / Camera) · Category (*All* + your sub-folders) · Dim (0 – 80%, *35%*) · Next background on each song (*on*) · Each photo (3 – 60 s, *8 s*) · Photo animation (None / *Fade* / Slide / Zoom) · Which camera (*Back* / Front) · Mirror (*Auto — front camera* / On / Off) |
@@ -676,7 +678,7 @@ Defaults are in *italics*.
 | 📱 **Phones & party → Queue** | Fair play (*off*) · Max reservations per guest (*off*, 1 – 6) |
 | 📱 **Phones & party → Reactions** | Let phones send reactions (*on*) · Play applause (*on*) |
 | ⌨️ **Keyboard shortcuts** | Every rebindable action with its keys — select a key to change it, ＋ to add one, Reset shortcuts (see [§8](#8-keyboard-shortcuts)) |
-| ⚙️ **Application** | Library: the live song count · ↻ Rebuild Catalog · Backup: ⭳ Export app data / ⭱ Import app data… (every setting and library list as one JSON file) · Reset to defaults (asks first; also resets custom shortcuts, the mic latency and the EQ) · Erase all app data |
+| ⚙️ **Application** | Backup: ⭳ Export app data / ⭱ Import app data… (every setting and library list as one JSON file) · Reset to defaults (asks first; also resets custom shortcuts, the mic latency and the EQ) · Erase all app data |
 
 ---
 
@@ -814,7 +816,7 @@ already ships Python 3, and the synth engine is vendored). Great as a party rig:
 TV and hosts a Wi-Fi hotspot; guests connect and control it from their phones.
 
 1. **Bake a portable copy** (on a machine with internet): run `python tools/serve.py` once so `data/`
-   holds `soundfont.sf2` + the catalogs + your songs, then copy the whole project folder to the
+   holds `soundfont.sf2` + `song-catalog.json` + your songs, then copy the whole project folder to the
    drive. Format the drive **ext4** (preserves the executable bit); on exFAT/FAT, launch with
    `bash tools/serve-lan.sh` instead of `./`.
 2. **On the Deck** (Desktop Mode): start a Wi-Fi **hotspot** yourself (KDE network menu), plug into
@@ -870,21 +872,21 @@ karaoke-clone/
 ├── tools/                    ← all ops scripts (run from the project root)
 │   ├── serve.py              ← the local server + first-run setup   ← START HERE
 │   ├── serve-lan.sh          ← LAN launcher (+ Steam Deck kiosk mode)
-│   ├── build-catalog.py      ← (re)build catalog.json from data/kar_raw/
-│   ├── build-video-catalog.py← (re)build catalog-video.json from data/videos/
-│   ├── build-audio-catalog.py← (re)build catalog-audio.json from data/audio_lyrics/
-│   └── catalog_common.py     ← the filename grammar (incl. the songbook tag) the three builders share
+│   ├── pack.py               ← make, verify and list song packs (§5.3)
+│   ├── song_files.py         ← how a file name becomes a song: naming + pairing (§5.2)
+│   ├── song_index.py         ← every song file in data/song_packs/ + data/songs/, read in place
+│   ├── song_catalog.py       ← builds data/song-catalog.json (Settings → 📚 Library → Rebuild)
+│   ├── song_groups.py        ← groups the files into songs and artists for the song list
+│   └── check-library-groups.py ← a local check of the grouping on a real library (never in CI)
 │
 ├── test/                     ← *.test.js (Node: node --test) + test_*.py (Python: unittest)
 ├── .github/workflows/test.yml← CI: both suites + a syntax check
 │
 ├── data/                     ← ALL your content — the mounted volume in Docker
-│   ├── catalog.json          ← MIDI song library (rebuilt locally)        [git-ignored]
-│   ├── catalog-video.json    ← video song library (rebuilt locally)      [git-ignored]
-│   ├── catalog-audio.json    ← audio+lyrics song library (rebuilt locally) [git-ignored]
-│   ├── kar_raw/              ← MIDI/KAR song files (compressed MIDI)   [git-ignored]
-│   ├── videos/               ← video-karaoke files                     [git-ignored]
-│   ├── audio_lyrics/         ← audio files + matching lyric sidecars    [git-ignored]
+│   ├── song_packs/           ← song packs (.zip, read in place)        [git-ignored]
+│   ├── songs/                ← your own song files, any sub-folders    [git-ignored]
+│   ├── song-catalog.json     ← the song list, built from both          [git-ignored]
+│   ├── review-answers.csv    ← your song-grouping review answers (local) [git-ignored]
 │   ├── bgv/                  ← background videos (you create it; sub-folders = categories)
 │   ├── bgphoto/              ← background photos (you create it; sub-folders = categories)
 │   ├── playcounts.json       ← how often each song was played (written by the server) [git-ignored]
@@ -936,10 +938,9 @@ karaoke-clone/
 |---|---|
 | **Blank page / "SharedArrayBuffer is not defined"** | You opened `index.html` as a `file://`. Launch via `python tools/serve.py` instead. |
 | **No sound when a MIDI song plays** | The first play loads the 31 MB soundfont — wait a few seconds. If still silent, check `data/soundfont.sf2` exists (re-run setup) and that your OS volume/output is right. |
-| **"Invalid MIDI Header! Expected 'MThd'…"** | A song file isn't valid MIDI. The app handles compressed MIDI automatically; a truly corrupt file should be removed from `kar_raw/`. |
-| **Search is empty / song missing** | Rebuild the catalog (⚙ → Application → Library → ↻ Rebuild Catalog, or `python tools/build-catalog.py`). |
-| **The status line says "No catalogue"** | The song list failed to load (the error note says so for 6 s). Start the app with `python tools/serve.py` from the project root, check `data/catalog.json` exists (rebuild it as above), and reload. |
-| **A number search doesn't list songbooks in order / songs titled "SBA" or "SBB"** | The catalog predates songbooks — rebuild it once (as above). |
+| **"Invalid MIDI Header! Expected 'MThd'…"** | A song file isn't valid MIDI. The app handles compressed MIDI automatically; a truly corrupt file should be removed from `data/songs/`, or its pack made again without it. |
+| **Search is empty / song missing** | Check the song is in `data/song_packs/` or `data/songs/` and named as in [§5.2](#52-naming-a-song-file), then rebuild the song list ([§5.4](#54-rebuild-the-song-list)). Settings → 📚 Library lists the files the build could not use. |
+| **The status line says "No catalogue"** | The song list failed to load (the error note says so for 6 s). Start the app with `python tools/serve.py` from the project root, let the first build finish (Settings → 📚 Library shows it), rebuild it if it failed ([§5.4](#54-rebuild-the-song-list)), and reload. |
 | **A double-click doesn't play the song any more** | By design: a click or tap opens the song's action sheet, and **Play now** is one tap there. |
 | **Browser zoom doesn't make the stage bigger** | The stage sizes itself from the screen. Use ⚙ → Display → **Font size** (and **Lyrics size** for the lyrics alone). |
 | **The TV cuts off the edges** | ⚙ → Display → **Overscan** moves the stage in from the edges. |
@@ -954,22 +955,22 @@ karaoke-clone/
 | **A guest's Play now / Play next is missing or "not allowed by the host"** | ⚙ → Phones & party → Remote: **Guests can play a song now** is off by default; **Guests can jump the queue** is refused while **Fair play** is on. |
 | **QR code doesn't render** | The QR needs `src/vendor/qrcode.min.js` — re-run `python tools/serve.py` once to fetch it. The URL text is always shown even without the image. |
 | **First-run downloads fail** | You need internet on the first run only. Re-run, or manually place a General MIDI `.sf2` at `data/soundfont.sf2`. |
-| **Run the tests** | `npm test` runs both suites — `npm run test:js` (Node, `test/*.test.js`) and `npm run test:py` (Python 3, `test/test_*.py`: the catalog grammar + server). Needs Node.js for the JS half. |
+| **Run the tests** | `npm test` runs both suites — `npm run test:js` (Node, `test/*.test.js`) and `npm run test:py` (Python 3, `test/test_*.py`: the song rules, packs, the song list + server). Needs Node.js for the JS half. |
 
 ---
 
 ## 12. How it works
 
 ```
-catalog.json + catalog-video.json + catalog-audio.json ──► one merged list
-        │                                                   └─► search: number → exact → ≈ close (a worker)
+data/song_packs/*.zip + data/songs/ ──► song-catalog.json ──► one list
+        │                                                     └─► search: number → exact → ≈ close (a worker)
    pick a song ──► dispatch on kind
         │
-   ── MIDI ──►  fetch /kar_raw/<file> ──► inflate (pako) ──► SpessaSynth synth ─────┐
+   ── MIDI ──►  fetch /song/<file> ──► inflate (pako) ──► SpessaSynth synth ────────┐
         │                                                    └─► lyrics parsed from the same bytes
-   ── AUDIO ─►  fetch /audio_lyrics/<file> + its lyric sidecar ──► key shift ───────┤
+   ── AUDIO ─►  fetch /song/<file> + its lyric sidecar ──► key shift ───────────────┤
         │                                                                           ├─► EQ ─► loudness ─► limiter ─► speakers
-   ── VIDEO ─►  fetch /videos/<file> (HTTP Range 206) ──► <video> picture           │
+   ── VIDEO ─►  fetch /song/<file> (HTTP Range 206) ──► <video> picture             │
         │                                           └──► offset-shifted sound ──────┘
    ── YOUTUBE ► official YouTube IFrame embed in a credentialless iframe (Chromium; online)
         │
@@ -982,8 +983,9 @@ catalog.json + catalog-video.json + catalog-audio.json ──► one merged list
 Local **MIDI/audio/video** playback is **same-origin and works offline** after setup; the optional
 **YouTube search** is the one online, cross-origin feature. The server (`tools/serve.py`) sends
 the cross-origin-isolation headers the synth needs, serves HTTP Range requests so video seeking
-works, and exposes a few endpoints — `POST /api/rebuild-catalog` (⚙ rebuild button),
-`/api/youtube-search` + `/api/youtube-block` (the keyless YouTube search), `/api/backgrounds` (the
+works, and exposes a few endpoints — `GET /song/<filename>` (a song file from a pack or
+`data/songs/`, by name), `GET /song-catalog.json` + `/api/library/*` (the song list, its status and
+Settings → 📚 Library's Rebuild), `/api/youtube-search` + `/api/youtube-block` (the keyless YouTube search), `/api/backgrounds` (the
 `bgv/` + `bgphoto/` listing), `/api/catalog/compact` (the phones' compact songbook),
 `POST /api/played` + `GET /api/playcounts` (how many times each song was played — a song counts once
 after 30 s of playback or at its natural end; kept in `data/playcounts.json`, not shown yet) and the

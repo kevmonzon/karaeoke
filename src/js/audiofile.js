@@ -65,7 +65,7 @@ export class AudioFileEngine extends MediaEngineBase {
   // --- loading --------------------------------------------------------------
   /** Load the whole file into an in-memory BLOB URL and point the element at it, rather
    *  than letting the element stream over HTTP. Goes through `cachedArrayBuffer` so the
-   *  file is stored in Cache Storage (same cache as the SoundFont + kar_raw MIDI) — a
+   *  file is stored in Cache Storage (same cache as the SoundFont + the MIDI songs) — a
    *  repeat play is instant + offline. Karaoke audio files are small, and the blob also
    *  makes loading + seeking reliable regardless of the server's HTTP range/keep-alive
    *  behavior. Falls back to direct streaming if the fetch fails. */

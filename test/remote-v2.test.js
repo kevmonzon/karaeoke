@@ -358,7 +358,7 @@ const SONGS = [
   { code: 100, name: "Tahan", artistName: "Bryan", source: "SBA" },
   { code: 123, name: "Beer", artistName: "Itchyworms", source: "SBB" },
   { code: 123, name: "Barcelona", artistName: "George Ezra", source: "SBA" },
-  { code: "", name: "Untitled clip", kind: "video", file: "videos/a.mp4" },
+  { code: "", name: "Untitled clip", kind: "video", file: "song/a.mp4" },
 ];
 
 test("queue items carry ref when the song is in the catalogue", () => {

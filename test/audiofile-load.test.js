@@ -53,12 +53,12 @@ test("a load that finishes after a newer one leaves the element to the newer one
   try {
     const el = fakeEl();
     const eng = new AudioFileEngine(el, {});
-    const a = eng.load("/audio_lyrics/a.mp3");   // slow
-    const b = eng.load("/audio_lyrics/b.mp3");   // quick
-    f.release("/audio_lyrics/b.mp3");
+    const a = eng.load("/song/a.mp3");   // slow
+    const b = eng.load("/song/b.mp3");   // quick
+    f.release("/song/b.mp3");
     await b;
     assert.equal(el.src, "blob:test/1", "B owns the element");
-    f.release("/audio_lyrics/a.mp3");
+    f.release("/song/a.mp3");
     await a;
     await tick();
     assert.equal(el.src, "blob:test/1", "A's late file did not take the element back");
@@ -79,9 +79,9 @@ test("unload() while a file is on its way: the late file does not reattach itsel
   try {
     const el = fakeEl();
     const eng = new AudioFileEngine(el, {});
-    const a = eng.load("/audio_lyrics/a.mp3");
+    const a = eng.load("/song/a.mp3");
     eng.unload();                                // switching to a MIDI / video song
-    f.release("/audio_lyrics/a.mp3");
+    f.release("/song/a.mp3");
     await a;
     await tick();
     assert.equal(el.src, "", "the element stays empty");
@@ -100,13 +100,13 @@ test("a single load still points the element at its blob, and the next load free
   try {
     const el = fakeEl();
     const eng = new AudioFileEngine(el, {});
-    const a = eng.load("/audio_lyrics/a.mp3");
-    f.release("/audio_lyrics/a.mp3");
+    const a = eng.load("/song/a.mp3");
+    f.release("/song/a.mp3");
     await a;
     assert.equal(el.src, "blob:test/1");
-    const b = eng.load("/audio_lyrics/b.mp3");
+    const b = eng.load("/song/b.mp3");
     assert.deepEqual(u.revoked, ["blob:test/1"], "the old blob is freed as the next load starts");
-    f.release("/audio_lyrics/b.mp3");
+    f.release("/song/b.mp3");
     await b;
     assert.equal(el.src, "blob:test/2");
   } finally {

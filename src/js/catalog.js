@@ -18,7 +18,8 @@
 // queries — the ones ranking actually helps — are well under this.
 const SEARCH_RANK_CAP = 2000;
 
-/** The songbooks a record's `source` can name (tools/catalog_common.py SOURCE_TAGS). */
+/** The songbooks a record's `source` can name: tools/song_files.py SONGBOOK_TAGS, without "MY"
+ *  (your own songs), which joins this list in M8. */
 export const SOURCES = ["SBA", "SBB", "SBC", "MIDI"];
 
 /** A typed dial number → the form `String(song.code)` takes: digits only, leading zeros

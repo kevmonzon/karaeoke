@@ -5,9 +5,11 @@ serve.py — run the offline Ka-Rae-oke karaoke player locally.
 What it does
 ------------
 1. First-run setup (only downloads what's missing):
-     - vendors the SpessaSynth engine (3 files) into src/vendor/
+     - vendors the SpessaSynth engine (ENGINE_FILES) into src/vendor/
      - fetches a free General MIDI SoundFont into data/soundfont.sf2
-     - builds catalog.json from kar_raw/ if it isn't there yet
+     - creates data/song_packs/ and data/songs/ (where the songs go) if they are missing
+   and, setup or not, builds data/song-catalog.json in the background when there is none yet
+   (tools/song_catalog.py; Settings → Library rebuilds it later).
 2. Serves the app (src/) at the site root "/" over HTTP with:
      - Cross-Origin-Isolation headers (COOP/COEP) so SpessaSynth's
        AudioWorklet + SharedArrayBuffer path works
@@ -42,20 +44,20 @@ import os
 import re
 import select
 import signal
-import subprocess
 import socket
 import socketserver
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
 import urllib.request
 import webbrowser
 
-# A sibling module in tools/, imported the way the catalog builders import it: `python
-# tools/serve.py` (from any cwd) puts the script's own directory first on sys.path, and the
-# tests put tools/ there themselves. Top-level on purpose — main() chdirs into src/ later.
-from catalog_common import IGNORE_NAMES, write_json_atomic
+# Sibling modules in tools/: `python tools/serve.py` (from any cwd) puts the script's own
+# directory first on sys.path, and the tests put tools/ there themselves. Top-level on purpose —
+# main() chdirs into src/ later.
+from song_files import IGNORE_NAMES
 import song_index
 import song_catalog
 
@@ -68,12 +70,6 @@ VENDOR = os.path.join(SRC, "vendor")
 # All mutable/user data lives under DATA_DIR — mount this as a volume in Docker.
 # Defaults to <project>/data; override with KARAEOKE_DATA_DIR (e.g. /data in a container).
 DATA_DIR = os.path.abspath(os.environ.get("KARAEOKE_DATA_DIR") or os.path.join(APP_DIR, "data"))
-VIDEOS_DIR = os.path.join(DATA_DIR, "videos")        # karaoke VIDEO songs (parallel to kar_raw/)
-AUDIO_DIR = os.path.join(DATA_DIR, "audio_lyrics")   # AUDIO songs: audio file + a lyrics sidecar
-DOWNLOADS_DIR = os.path.join(DATA_DIR, "kar_raw")  # compressed-MIDI song payloads
-CATALOG_PATH = os.path.join(DATA_DIR, "catalog.json")
-VIDEO_CATALOG_PATH = os.path.join(DATA_DIR, "catalog-video.json")
-AUDIO_CATALOG_PATH = os.path.join(DATA_DIR, "catalog-audio.json")
 # Shared blocklist of YouTube videoIds that can't be embedded (owner-disabled / removed). Clients
 # report them via POST /api/youtube-block; /api/youtube-search filters them out for EVERY user.
 YOUTUBE_BLOCKLIST_PATH = os.path.join(DATA_DIR, "youtube-blocklist.json")
@@ -144,8 +140,9 @@ def _is_local_request(peer, headers) -> bool:
 
 # URL paths the server maps to DATA_DIR instead of the app tree (see Handler.translate_path).
 # /bgv/ and /bgphoto/ are the stage backgrounds (M11): looping clips and a photo slideshow.
-DATA_URL_PREFIXES = ("/kar_raw/", "/videos/", "/audio_lyrics/", "/bgv/", "/bgphoto/")
-DATA_URL_FILES = ("/catalog.json", "/catalog-video.json", "/catalog-audio.json", "/soundfont.sf2")
+# Songs are not here: GET /song/<filename> serves them from the song index, by name.
+DATA_URL_PREFIXES = ("/bgv/", "/bgphoto/")
+DATA_URL_FILES = ("/soundfont.sf2",)
 
 # Stage background media, listed by GET /api/backgrounds (see _list_backgrounds): the files
 # directly in DATA_DIR/bgv and DATA_DIR/bgphoto, plus one level of sub-folders (= categories).
@@ -231,25 +228,13 @@ def _valid_soundfont(path: str) -> bool:
         return False
 
 
-def _run_builder(builder: str, *args: str) -> None:
-    """Run a catalog builder as a subprocess (not os.system — no shell parsing, so paths with
-    spaces/quotes are safe on every platform) and surface failures instead of swallowing them."""
-    try:
-        subprocess.run([sys.executable, builder, *args],
-                       cwd=APP_DIR, timeout=180, capture_output=True, check=True)
-    except subprocess.CalledProcessError as exc:
-        err = (exc.stderr or b"").decode("utf-8", "replace").strip()[:400]
-        print(f"  ! builder failed ({os.path.basename(builder)}): {err or exc}")
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        print(f"  ! builder could not run ({os.path.basename(builder)}): {exc}")
-
-
 def setup() -> None:
     os.makedirs(VENDOR, exist_ok=True)
     os.makedirs(DATA_DIR, exist_ok=True)
-    os.makedirs(DOWNLOADS_DIR, exist_ok=True)  # kar_raw/
-    os.makedirs(VIDEOS_DIR, exist_ok=True)
-    os.makedirs(AUDIO_DIR, exist_ok=True)      # audio_lyrics/
+    # Where the songs go: song packs (read in place) and your own files. A missing folder reads
+    # as an empty one (song_index), so this only shows where to put them.
+    os.makedirs(os.path.join(DATA_DIR, song_index.PACK_DIR), exist_ok=True)    # song_packs/
+    os.makedirs(os.path.join(DATA_DIR, song_index.SONGS_DIR), exist_ok=True)   # songs/
 
     # 1) engine files (vendored + committed; warn if a checkout is somehow missing them)
     missing = [f for f in ENGINE_FILES if not os.path.exists(os.path.join(VENDOR, f))]
@@ -286,39 +271,6 @@ def setup() -> None:
                 f"       {SOUNDFONT_PATH}\n"
                 "    (playback will be silent until a soundfont is present)."
             )
-
-    # 3) catalog.json (MIDI)
-    if not os.path.exists(CATALOG_PATH):
-        builder = os.path.join(HERE, "build-catalog.py")
-        if os.path.exists(builder):
-            print("Building catalog.json from kar_raw/ …")
-            _run_builder(builder, "--downloads-dir", DOWNLOADS_DIR, "--out", CATALOG_PATH)
-        else:
-            print("catalog.json missing and builder script not found — search will be empty.")
-    else:
-        print("catalog.json: present ✓")
-
-    # 4) catalog-video.json (VIDEO) — parallel catalog for drop-in karaoke videos.
-    if not os.path.exists(VIDEO_CATALOG_PATH):
-        vbuilder = os.path.join(HERE, "build-video-catalog.py")
-        if os.path.exists(vbuilder):
-            print("Building catalog-video.json from videos/ …")
-            _run_builder(vbuilder, "--videos-dir", VIDEOS_DIR, "--out", VIDEO_CATALOG_PATH)
-        else:
-            print("catalog-video.json missing and video builder not found — no videos listed.")
-    else:
-        print("catalog-video.json: present ✓")
-
-    # 5) catalog-audio.json (AUDIO) — parallel catalog for drop-in audio+lyrics songs.
-    if not os.path.exists(AUDIO_CATALOG_PATH):
-        abuilder = os.path.join(HERE, "build-audio-catalog.py")
-        if os.path.exists(abuilder):
-            print("Building catalog-audio.json from audio_lyrics/ …")
-            _run_builder(abuilder, "--audio-dir", AUDIO_DIR, "--out", AUDIO_CATALOG_PATH)
-        else:
-            print("catalog-audio.json missing and audio builder not found — no audio songs listed.")
-    else:
-        print("catalog-audio.json: present ✓")
     print()
 
 
@@ -477,11 +429,6 @@ def _youtube_search(query: str, max_results: int = 20):
 # server is a keyed relay: the code is the routing key AND a soft gate (a wrong code
 # hits no live room → rejected). In-memory only; a room vanishes when its host stops
 # pushing (ROOM_TTL). Multiple hosts on one server each get their own room.
-# Serializes /api/rebuild-catalog so a burst of requests can't spawn concurrent builder
-# subprocesses (unauthenticated endpoint → cheap CPU/process-DoS guard). non-blocking:
-# a request that finds a build already running is rejected with 409 rather than queued.
-_rebuild_lock = threading.Lock()
-
 _remote_lock = threading.Lock()
 # The push channel's wake-up. It wraps _remote_lock itself, so `with _remote_lock:` and
 # `with _remote_cond:` are the same critical section; every write to a room (host sync,
@@ -864,53 +811,12 @@ def _sse_serve(slot, code, role, write, peer_closed=lambda: False) -> None:
 
 # The compact phone catalogue: one row per song in the host's catalog.songs order, the
 # repeated strings (source tag, kind, language) as dictionary indices, gzip on the wire.
-# Since song packs M5 it is made from DATA_DIR/song-catalog.json (_compact_song_rows); the old
-# three-catalogue _compact_rows and _load_catalog_list stay unused until M6 removes the old
-# builders with them.
+# Made from DATA_DIR/song-catalog.json (_compact_song_rows, song packs M5).
 _COMPACT_SOURCES = ("", "SBA", "SBB", "SBC", "MIDI")
 _COMPACT_KINDS = ("midi", "video", "audio")
 _COMPACT_COLS = ("code", "name", "artist", "source", "kind", "lang")
 _compact_lock = threading.Lock()   # one build at a time: two phones must not both parse 24 MB
 _compact_cache = None              # (file key, identity body, gzip body, etag)
-
-
-def _compact_rows(midi, video, audio) -> dict:
-    """Pure: the compact body without "rev". Row i is the host's catalog.songs[i] (catalog.js
-    concatenates the three arrays in this order and keeps every element), so a non-list
-    catalogue contributes nothing and a non-dict element still gets a placeholder row."""
-    sources = list(_COMPACT_SOURCES)
-    src_ix = {s: i for i, s in enumerate(sources)}
-    langs = [""]
-    lang_ix = {"": 0}
-    rows = []
-    for kind_i, records in enumerate((midi, video, audio)):
-        if not isinstance(records, list):
-            continue
-        for rec in records:
-            if not isinstance(rec, dict):
-                rows.append(["", "", "", 0, kind_i, 0])
-                continue
-            src = rec.get("source")
-            src = src if isinstance(src, str) else ""
-            si = src_ix.get(src)
-            if si is None:            # a tag this server does not know yet: keep it, append it
-                si = src_ix[src] = len(sources)
-                sources.append(src)
-            lang = rec.get("langName")
-            lang = lang if isinstance(lang, str) else ""
-            li = lang_ix.get(lang)
-            if li is None:
-                li = lang_ix[lang] = len(langs)
-                langs.append(lang)
-            code = rec.get("code")
-            name = rec.get("name")
-            artist = rec.get("artistName")
-            rows.append(["" if code is None else code,
-                         "" if name is None else str(name),
-                         "" if artist is None else str(artist),
-                         si, kind_i, li])
-    return {"v": 1, "sources": sources, "kinds": list(_COMPACT_KINDS), "langs": langs,
-            "cols": list(_COMPACT_COLS), "rows": rows}
 
 
 def _compact_song_file(f) -> bool:
@@ -974,16 +880,6 @@ def _compact_file_key(path):
     except OSError:
         return (path, None, None)
     return (path, st.st_mtime_ns, st.st_size)
-
-
-def _load_catalog_list(path) -> list:
-    """A catalogue file as a list; absent or invalid → [] (catalog.js does the same)."""
-    try:
-        with open(path, "rb") as fh:
-            data = json.loads(fh.read())
-    except (OSError, ValueError):
-        return []
-    return data if isinstance(data, list) else []
 
 
 def _compact_catalog() -> tuple:
@@ -1159,8 +1055,9 @@ PLAYCOUNTS_VERSION = 1
 PLAYCOUNTS_MAX_IDS = 500_000      # distinct ids kept (the library is ~124k); a new id past it → 507
 PLAYCOUNTS_ID_MAX = 300           # characters in one song id
 PLAYCOUNTS_FLUSH_SEC = 2.0        # debounce between a play and the write that keeps it
-# "<kind>:<rest>": midi:123, midi:kar_raw/<file>, video:videos/<file>, audio:audio_lyrics/<file>,
-# youtube:<videoId>. The kind is checked for SHAPE, not against a list, so a new kind of song
+# "<kind>:<rest>": midi:<filename>, video:<filename>, audio:<filename> (the kind and the song
+# file's normalised name, src/js/catalog.js), youtube:<videoId> — and any id saved before song
+# packs, kept as it was. The kind is checked for SHAPE, not against a list, so a new kind of song
 # needs no server change.
 _SONG_ID_RE = re.compile(r"[a-z][a-z0-9_-]{0,23}:.+", re.DOTALL)
 # Control characters (C0, DEL, C1) and lone surrogates. json.loads happily returns "\ud800", and
@@ -1260,6 +1157,20 @@ def _playcounts_doc() -> dict:
     return {"v": PLAYCOUNTS_VERSION, "songs": songs}
 
 
+def write_json_atomic(path: str, data, *, prefix: str = ".catalog-") -> None:
+    """Write `data` as JSON to `path` atomically (temp file in the same dir + os.replace),
+    so a reader never sees a half-written catalog."""
+    d = os.path.dirname(os.path.abspath(path)) or "."
+    fd, tmp = tempfile.mkstemp(prefix=prefix, suffix=".tmp", dir=d)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, ensure_ascii=False, indent=1)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
 def _flush_playcounts() -> bool:
     """Write the table now if a play changed it (the debounce timer, shutdown, tests).
 
@@ -1309,6 +1220,9 @@ SONG_TYPES = {                    # /song/-only types; everything else comes fro
     ".vtt": "text/vtt; charset=utf-8",
     ".srt": "text/plain; charset=utf-8",
     ".txt": "text/plain; charset=utf-8",
+    # song_files reads .ogg as AUDIO (an Ogg video song is .ogv); the static map's video/ogg
+    # stays for /bgv/ clips.
+    ".ogg": "audio/ogg",
 }
 _SONG_RAW_EXTS = (".mid", ".midi", ".kar")   # deflated MIDI goes out raw: the browser inflates it
 
@@ -1582,15 +1496,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         ".sf3": "application/octet-stream",
         ".wasm": "application/wasm",
         ".css": "text/css",
-        # video karaoke payloads (served from videos/)
+        # video songs (/song/) and background clips (/bgv/)
         ".mp4": "video/mp4",
         ".m4v": "video/mp4",
         ".webm": "video/webm",
         ".mov": "video/quicktime",
         ".ogg": "video/ogg",
         ".ogv": "video/ogg",
-        # audio karaoke payloads (served from audio_lyrics/). NOTE: .ogg is claimed
-        # above for video — use .oga/.opus for audio-only Ogg.
+        # audio songs (/song/; an .ogg song is sent as audio/ogg, see SONG_TYPES)
         ".mp3": "audio/mpeg",
         ".wav": "audio/wav",
         ".flac": "audio/flac",
@@ -1943,9 +1856,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self._send_json({"ok": True, **listing})
 
     def translate_path(self, path):
-        # Route data URLs (songs, videos, catalogs, soundfont) to DATA_DIR; every
+        # Route data URLs (the stage backgrounds, the soundfont) to DATA_DIR; every
         # other URL falls through to the app tree (APP_DIR). _serve_range() calls this too,
-        # so video Range/206 seeking inherits the routing. Reuses the stdlib path sanitizer
+        # so a background clip's Range/206 seeking inherits the routing. Reuses the stdlib path sanitizer
         # (which blocks '..' escapes) by temporarily swapping the base directory.
         clean = path.split("?", 1)[0].split("#", 1)[0]
         if clean.startswith(DATA_URL_PREFIXES) or clean in DATA_URL_FILES:
@@ -2033,7 +1946,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
         Every mutating endpoint here is unauthenticated, and the README recommends exposing
         this server on a LAN or through a tunnel, so a page on any other site could otherwise
-        POST to /api/rebuild-catalog or /api/remote/command using the victim's browser as a
+        POST to /api/library/rebuild or /api/remote/command using the victim's browser as a
         confused deputy. Browsers always attach Origin to a fetch POST and Sec-Fetch-Site to
         every request; non-browser clients (curl, a scripted host) send neither, and those are
         still allowed — this closes the browser vector, not the same-LAN trust model.
@@ -2092,45 +2005,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self._send_json({"ok": False, "error": "cross-origin request refused"}, 403)
             return
 
-        if path == "/api/rebuild-catalog":
-            if not _rebuild_lock.acquire(blocking=False):
-                self._send_json({"ok": False, "error": "rebuild already in progress"}, 409)
-                return
-            builder = os.path.join(HERE, "build-catalog.py")
-            vbuilder = os.path.join(HERE, "build-video-catalog.py")
-            abuilder = os.path.join(HERE, "build-audio-catalog.py")
-            try:
-                subprocess.run([sys.executable, builder,
-                                "--downloads-dir", DOWNLOADS_DIR, "--out", CATALOG_PATH],
-                               cwd=APP_DIR, timeout=180, capture_output=True, check=True)
-                if os.path.exists(vbuilder):
-                    subprocess.run([sys.executable, vbuilder,
-                                    "--videos-dir", VIDEOS_DIR, "--out", VIDEO_CATALOG_PATH],
-                                   cwd=APP_DIR, timeout=180, capture_output=True, check=True)
-                if os.path.exists(abuilder):
-                    subprocess.run([sys.executable, abuilder,
-                                    "--audio-dir", AUDIO_DIR, "--out", AUDIO_CATALOG_PATH],
-                                   cwd=APP_DIR, timeout=180, capture_output=True, check=True)
-                with open(CATALOG_PATH, encoding="utf-8") as fh:
-                    n = len(json.load(fh))
-                vn = 0
-                try:
-                    with open(VIDEO_CATALOG_PATH, encoding="utf-8") as fh:
-                        vn = len(json.load(fh))
-                except (FileNotFoundError, json.JSONDecodeError):
-                    pass
-                an = 0
-                try:
-                    with open(AUDIO_CATALOG_PATH, encoding="utf-8") as fh:
-                        an = len(json.load(fh))
-                except (FileNotFoundError, json.JSONDecodeError):
-                    pass
-                self._send_json({"ok": True, "records": n, "videoRecords": vn, "audioRecords": an})
-            except Exception as exc:  # noqa: BLE001
-                self._send_json({"ok": False, "error": str(exc)[:200]}, 500)
-            finally:
-                _rebuild_lock.release()
-            return
         if path == "/api/remote/host":
             # Host pushes its room's snapshot + drains that room's commands. Body:
             # {room, now, queue, settings, ackSeq} → {ok, rev, commands:[…]}.

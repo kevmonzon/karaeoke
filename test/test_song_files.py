@@ -7,8 +7,8 @@ Run with:  python3 -m unittest discover -s test -p 'test_*.py' -t test   (or `np
 Song packs and data/songs/ read files by one set of rules, so a folder of songs behaves the same
 before and after it is packed. These tests pin each NAMING rule, each PAIRING rule, every notice
 text, norm_name (the form ids will use), the MP4 track check, and the made-up sample library in
-test/sample_library.py end to end. Whether the rules read today's real library the way today's
-builders do is the job of tools/check-library-names.py, run by hand — never here.
+test/sample_library.py end to end. That the rules read the real library as the catalog builders
+before song packs read it was proven on the real library, by hand, in song packs M2 — never here.
 
 Stdlib unittest only. Python 3.7+.
 """
@@ -28,7 +28,6 @@ sys.path.insert(0, HERE)
 
 import song_files as sf  # noqa: E402
 import sample_library as sl  # noqa: E402
-from catalog_common import parse_filename  # noqa: E402
 from sample_library import box, full_box, mp4_file, trak  # noqa: E402
 
 
@@ -227,10 +226,10 @@ class TestParseName(unittest.TestCase):
         self.assertEqual(sf.parse_name("12  - A - B.mid"), reading(None, "12", "A - B"))
 
     def test_digits_are_the_same_set_todays_parser_used(self):
-        # str.isdecimal() == the \d of today's regex: fullwidth digits are a dial number for both
+        # str.isdecimal(), the \d of the regex the builders before song packs used: fullwidth
+        # digits are a dial number
         r = sf.parse_name("１２ - A - B - SBA.kar")
         self.assertEqual(r["code"], 12)
-        self.assertEqual(parse_filename("１２ - A - B - SBA.kar")["code"], 12)
         self.assertIsNone(sf.parse_name("² - A - B - SBA.kar")["code"])   # superscript: not decimal
 
     # -- genre and title
@@ -266,31 +265,6 @@ class TestParseName(unittest.TestCase):
     def test_names_are_read_as_given_not_normalised(self):
         self.assertEqual(sf.parse_name("Beyoncé - Café.mp3"), reading(None, "Beyoncé", "Café"))
         self.assertEqual(sf.parse_name("Ctrl\x81Char - Song.mp3")["artistName"], "Ctrl\x81Char")
-
-    def test_agrees_with_todays_parser_on_every_tagged_shape(self):
-        # Every name in today's library has a dial number and a songbook tag; on that shape the
-        # new rules and catalog_common.parse_filename must agree field for field.
-        names = [
-            "00099 - Bosom Buddies - SBA.kar",
-            "05973 - Police - Roxanne - SBA.kar",
-            "00001 - 112 - Crazy Over You - SBA.kar",
-            "12345 - Some - Long - Title - SBA.kar",
-            "00005 - Whitney Houston - I Wanna Dance With Somebody - SBB.mp3",
-            "7 - Title Only - SBB.mid",
-            "1 - Bryan Chong - Tahan - International - MIDI.mid",
-            "28744 - Barry Manilow - Copacabana (Spanish Version) - International - MIDI.mid",
-            "42 - Artist - Some - Long - Title - OPM - MIDI.mid",
-            "000400 - Stephen Speaks - Passenger Seat - AD - SBC.mid",
-            "29160 - Rockstar 2 - O Bakit Ba - SBC.mid",
-            "8 - Title Only - SBC.mid",
-            "9 - A -  B  - C - MIDI.mid",
-            "05085 - Paul Anka - You\x92re Having-My Baby - SBA.kar",
-            "10968 - Ariana Grande - Yes Andï¹– - International - MIDI.mid",
-        ]
-        for filename in names:
-            old = parse_filename(filename)
-            del old["type"]
-            self.assertEqual(sf.parse_name(filename), old, filename)
 
 
 # ---------------------------------------------------------------- pair_files

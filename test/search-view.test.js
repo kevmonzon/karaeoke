@@ -30,25 +30,25 @@ function stubFetch(map) {
 // Number 123 in three songbooks, deliberately NOT in songbook order in the file, plus a record
 // from an old catalogue (no source) and two longer numbers that start with 123.
 const MIDI = [
-  { code: 12, name: "Twelve", artistName: "N", langName: "", type: "MIDI", source: "SBA", file: "kar_raw/12.kar" },
-  { code: 123, name: "Midi One Two Three", artistName: "M", langName: "", type: "MIDI", source: "MIDI", file: "kar_raw/123-midi.mid" },
-  { code: 1234, name: "Prefix Song", artistName: "P", langName: "", type: "MIDI", source: "SBA", file: "kar_raw/1234.kar" },
-  { code: 123, name: "Sbb One Two Three", artistName: "P", langName: "", type: "MIDI", source: "SBB", file: "kar_raw/123-sbb.kar" },
-  { code: 123, name: "Sba One Two Three", artistName: "S", langName: "", type: "MIDI", source: "SBA", file: "kar_raw/123-sba.kar" },
-  { code: 12345, name: "Longer Prefix", artistName: "P", langName: "", type: "MIDI", source: "SBC", file: "kar_raw/12345.mid" },
-  { code: 5, name: "Sbc Five", artistName: "T", langName: "", type: "MIDI", source: "SBC", file: "kar_raw/5.mid" },
-  { code: 55, name: "Fifty Five", artistName: "T", langName: "", type: "MIDI", source: "SBC", file: "kar_raw/55.mid" },
-  { code: 900, name: "Barcelona", artistName: "Freddie Mercury", langName: "International", type: "MIDI", source: "SBA", file: "kar_raw/900.kar" },
-  { code: 901, name: "Barcelona Nights", artistName: "Someone", langName: "International", type: "MIDI", source: "SBB", file: "kar_raw/901.kar" },
-  { code: 902, name: "Bohemian Rhapsody", artistName: "Queen", langName: "International", type: "MIDI", source: "MIDI", file: "kar_raw/902.mid" },
-  { code: 903, name: "Halo", artistName: "Beyonce", langName: "International", type: "MIDI", source: "SBA", file: "kar_raw/903.kar" },
+  { code: 12, name: "Twelve", artistName: "N", langName: "", type: "MIDI", source: "SBA", file: "song/12.kar" },
+  { code: 123, name: "Midi One Two Three", artistName: "M", langName: "", type: "MIDI", source: "MIDI", file: "song/123-midi.mid" },
+  { code: 1234, name: "Prefix Song", artistName: "P", langName: "", type: "MIDI", source: "SBA", file: "song/1234.kar" },
+  { code: 123, name: "Sbb One Two Three", artistName: "P", langName: "", type: "MIDI", source: "SBB", file: "song/123-sbb.kar" },
+  { code: 123, name: "Sba One Two Three", artistName: "S", langName: "", type: "MIDI", source: "SBA", file: "song/123-sba.kar" },
+  { code: 12345, name: "Longer Prefix", artistName: "P", langName: "", type: "MIDI", source: "SBC", file: "song/12345.mid" },
+  { code: 5, name: "Sbc Five", artistName: "T", langName: "", type: "MIDI", source: "SBC", file: "song/5.mid" },
+  { code: 55, name: "Fifty Five", artistName: "T", langName: "", type: "MIDI", source: "SBC", file: "song/55.mid" },
+  { code: 900, name: "Barcelona", artistName: "Freddie Mercury", langName: "International", type: "MIDI", source: "SBA", file: "song/900.kar" },
+  { code: 901, name: "Barcelona Nights", artistName: "Someone", langName: "International", type: "MIDI", source: "SBB", file: "song/901.kar" },
+  { code: 902, name: "Bohemian Rhapsody", artistName: "Queen", langName: "International", type: "MIDI", source: "MIDI", file: "song/902.mid" },
+  { code: 903, name: "Halo", artistName: "Beyonce", langName: "International", type: "MIDI", source: "SBA", file: "song/903.kar" },
 ];
 const VIDEO = [
-  { code: 5, name: "Sbc Five Video", artistName: "T", langName: "", type: "VIDEO", source: "SBC", file: "videos/5.mp4" },
+  { code: 5, name: "Sbc Five Video", artistName: "T", langName: "", type: "VIDEO", source: "SBC", file: "song/5.mp4" },
 ];
 const AUDIO = [
-  { code: 123, name: "Old Catalogue 123", artistName: "O", langName: "", type: "AUDIO", file: "audio_lyrics/123.mp3" },
-  { code: 5, name: "Sbc Five Recorded", artistName: "T", langName: "", type: "AUDIO", source: "SBC", file: "audio_lyrics/5.mp3" },
+  { code: 123, name: "Old Catalogue 123", artistName: "O", langName: "", type: "AUDIO", file: "song/123.mp3" },
+  { code: 5, name: "Sbc Five Recorded", artistName: "T", langName: "", type: "AUDIO", source: "SBC", file: "song/5.mp3" },
 ];
 // The catalogue as data/song-catalog.json holds it (song packs M5): one "files" entry per record,
 // in the order given (kind from `type`, filename = the base name of `file`).

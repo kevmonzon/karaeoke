@@ -47,14 +47,14 @@ async function loadCatalogs(...lists) {
 
 // One dial number (5) in four songbooks and two kinds, plus a same-source collision.
 const MIDI = [
-  { code: 5, name: "Sba Five", artistName: "A", langName: "", type: "MIDI", source: "SBA", file: "kar_raw/5 - A - Sba Five - SBA.kar" },
-  { code: 5, name: "Midi Five", artistName: "B", langName: "OPM", type: "MIDI", source: "MIDI", file: "kar_raw/5 - B - Midi Five - OPM - MIDI.mid" },
-  { code: 5, name: "Sbc Five", artistName: "C", langName: "AB", type: "MIDI", source: "SBC", file: "kar_raw/5 - C - Sbc Five - AB - SBC.mid" },
-  { code: 7, name: "Sbb Seven", artistName: "", langName: "", type: "MIDI", source: "SBB", file: "kar_raw/7 - Sbb Seven - SBB.mid" },
-  { code: 7, name: "Sbb Seven Again", artistName: "", langName: "", type: "MIDI", source: "SBB", file: "kar_raw/7 - Sbb Seven Again - SBB.mid" },
+  { code: 5, name: "Sba Five", artistName: "A", langName: "", type: "MIDI", source: "SBA", file: "song/5 - A - Sba Five - SBA.kar" },
+  { code: 5, name: "Midi Five", artistName: "B", langName: "OPM", type: "MIDI", source: "MIDI", file: "song/5 - B - Midi Five - OPM - MIDI.mid" },
+  { code: 5, name: "Sbc Five", artistName: "C", langName: "AB", type: "MIDI", source: "SBC", file: "song/5 - C - Sbc Five - AB - SBC.mid" },
+  { code: 7, name: "Sbb Seven", artistName: "", langName: "", type: "MIDI", source: "SBB", file: "song/7 - Sbb Seven - SBB.mid" },
+  { code: 7, name: "Sbb Seven Again", artistName: "", langName: "", type: "MIDI", source: "SBB", file: "song/7 - Sbb Seven Again - SBB.mid" },
 ];
 const AUDIO = [
-  { code: 5, name: "Sbc Five Recorded", artistName: "C", langName: "AB", type: "AUDIO", source: "SBC", file: "audio_lyrics/5.mp3" },
+  { code: 5, name: "Sbc Five Recorded", artistName: "C", langName: "AB", type: "AUDIO", source: "SBC", file: "song/5.mp3" },
 ];
 
 const stripSource = (list) => list.map(({ source, ...rest }) => rest);
@@ -72,12 +72,16 @@ test("normalizeCode strips zeros", () => {
   assert.equal(normalizeCode("abc"), "");
 });
 
-test("SOURCES matches the builders' SOURCE_TAGS", () => {
+test("SOURCES matches the song rules' SONGBOOK_TAGS", () => {
   assert.deepEqual(SOURCES, ["SBA", "SBB", "SBC", "MIDI"]);
-  const py = readFileSync(new URL("../tools/catalog_common.py", import.meta.url), "utf8");
-  const m = py.match(/^SOURCE_TAGS = \(([^)]*)\)/m);
-  assert.ok(m, "SOURCE_TAGS not found in tools/catalog_common.py");
-  assert.deepEqual([...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]), SOURCES);
+  const py = readFileSync(new URL("../tools/song_files.py", import.meta.url), "utf8");
+  const m = py.match(/^SONGBOOK_TAGS = \(([^)]*)\)/m);
+  assert.ok(m, "SONGBOOK_TAGS not found in tools/song_files.py");
+  // "MY" (your own songs) is a tag of the song rules the client's SOURCES gains only in M8; until
+  // then the two lists are the same without it, in the same order.
+  const tags = [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]);
+  assert.ok(tags.includes("MY"), "the song rules know MY");
+  assert.deepEqual(tags.filter((t) => t !== "MY"), SOURCES);
 });
 
 test("lookupCode all returns every source in order", async () => {
@@ -155,7 +159,7 @@ test("ids are unchanged by the new field", async () => {
 test("adopt rebuilds every index", async () => {
   const c = await loadCatalogs(MIDI, AUDIO);
   const keep = c.songs.filter((s) => s.code === 7);   // already tagged by load()
-  const fresh = { code: 9, name: "Fresh Nine", artistName: "D", langName: "", type: "VIDEO", source: "SBA", kind: "video", file: "videos/9.mp4" };
+  const fresh = { code: 9, name: "Fresh Nine", artistName: "D", langName: "", type: "VIDEO", source: "SBA", kind: "video", file: "song/9.mp4" };
   const n = c.adopt([...keep, fresh]);
   assert.equal(n, 3);
   assert.deepEqual(c.songs.map((s) => s.name), ["Sbb Seven", "Sbb Seven Again", "Fresh Nine"]);
@@ -204,14 +208,14 @@ test("adopt does not re-tag records that have an id", () => {
     // ids and haystacks as the host computed them; re-tagging would turn the second id
     // back into "midi:5" and overwrite both haystacks
     { code: 5, name: "First", source: "SBA", kind: "midi", id: "midi:5", _search: "host haystack one" },
-    { code: 5, name: "Second", source: "SBA", kind: "midi", id: "midi:kar_raw/second.mid", _search: "host haystack two" },
+    { code: 5, name: "Second", source: "SBA", kind: "midi", id: "midi:second.mid", _search: "host haystack two" },
     // no id yet: tagged as load() would, kind defaulting to midi, collision → name
     { code: 5, name: "Third", source: "SBC" },
   ];
   c.adopt(prepared);
   assert.equal(c.songs[0], prepared[0]);                     // same objects, not copies
   assert.equal(prepared[0].id, "midi:5");
-  assert.equal(prepared[1].id, "midi:kar_raw/second.mid");
+  assert.equal(prepared[1].id, "midi:second.mid");
   assert.equal(prepared[0]._search, "host haystack one");
   assert.equal(prepared[1]._search, "host haystack two");
   assert.equal(prepared[2].kind, "midi");

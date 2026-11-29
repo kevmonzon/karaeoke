@@ -328,15 +328,15 @@ import { UNKNOWN_ARTIST } from "../src/js/library-browse.js";
 
 const REC = (code, name, artistName, source, file) => ({ code, name, artistName, langName: "", type: "MIDI", source, file });
 const MIDI = [
-  REC(10, "Barcelona", "Freddie Mercury", "SBA", "kar_raw/10.kar"),
-  REC(11, "Barcelona Nights", "Someone", "SBB", "kar_raw/11.kar"),
-  REC(12, "Love Me Do", "The Beatles", "SBC", "kar_raw/12.mid"),
-  REC(13, "All You Need Is Love", "the beatles", "SBA", "kar_raw/13.kar"),
-  REC(14, "Halo", "Beyonce", "SBA", "kar_raw/14.kar"),
-  REC(15, "Anonymous Song", "", "SBB", "kar_raw/15.kar"),
-  REC(16, "Lovely Day", "Bill Withers", "SBC", "kar_raw/16.mid"),
+  REC(10, "Barcelona", "Freddie Mercury", "SBA", "song/10.kar"),
+  REC(11, "Barcelona Nights", "Someone", "SBB", "song/11.kar"),
+  REC(12, "Love Me Do", "The Beatles", "SBC", "song/12.mid"),
+  REC(13, "All You Need Is Love", "the beatles", "SBA", "song/13.kar"),
+  REC(14, "Halo", "Beyonce", "SBA", "song/14.kar"),
+  REC(15, "Anonymous Song", "", "SBB", "song/15.kar"),
+  REC(16, "Lovely Day", "Bill Withers", "SBC", "song/16.mid"),
 ];
-const AUDIO = [{ code: 20, name: "Love Story", artistName: "Taylor Swift", langName: "", type: "AUDIO", source: "MIDI", file: "audio_lyrics/20.mp3" }];
+const AUDIO = [{ code: 20, name: "Love Story", artistName: "Taylor Swift", langName: "", type: "AUDIO", source: "MIDI", file: "song/20.mp3" }];
 // The catalogue as data/song-catalog.json holds it (song packs M5): one "files" entry per record,
 // in the order given (kind from `type`, filename = the base name of `file`).
 function songCatalog(...lists) {

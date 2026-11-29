@@ -1,6 +1,6 @@
 /*
  * asset-cache.js — page-side Cache Storage for the two heavy, immutable binaries:
- * the SoundFont (~32 MB) and the song files (kar_raw/*.mid). This deliberately runs
+ * the SoundFont (~32 MB) and the song files (/song/<filename>). This deliberately runs
  * from the PAGE, not a service worker: the app never caches its own HTML / JS /
  * catalog, so it can never serve stale, mismatched app code (the failure that made
  * us pull the old caching service worker). Only these fixed binaries are stored, and

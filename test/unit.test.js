@@ -181,14 +181,14 @@ test("matchesQuery: all tokens must be present (AND), else miss", () => {
 
 // --- Catalog.fileUrl --------------------------------------------------------
 test("Catalog.fileUrl: percent-encodes each path segment", () => {
-  assert.equal(Catalog.fileUrl({ file: "kar_raw/1 - A & B.mid" }), "/kar_raw/1%20-%20A%20%26%20B.mid");
+  assert.equal(Catalog.fileUrl({ file: "song/1 - A & B.mid" }), "/song/1%20-%20A%20%26%20B.mid");
   assert.equal(Catalog.fileUrl({ file: null }), null);
 });
 
-test("Catalog.fileUrl: a videos/ path encodes the same way", () => {
+test("Catalog.fileUrl: a video's song/ path encodes the same way", () => {
   assert.equal(
-    Catalog.fileUrl({ file: "videos/9001 - A - B - International - VIDEO.mp4" }),
-    "/videos/9001%20-%20A%20-%20B%20-%20International%20-%20VIDEO.mp4",
+    Catalog.fileUrl({ file: "song/9001 - A - B - International - VIDEO.mp4" }),
+    "/song/9001%20-%20A%20-%20B%20-%20International%20-%20VIDEO.mp4",
   );
 });
 
@@ -220,8 +220,8 @@ function stubFetch(map) {
 test("Catalog.load: MIDI + video files, tagged kind/id (collision-safe)", async () => {
   const restore = stubFetch({
     "/song-catalog.json": songCatalog([
-      { code: 1, name: "A", artistName: "X", langName: "OPM", type: "MIDI", file: "kar_raw/1.mid" },
-      { code: 1, name: "V", artistName: "Y", langName: "Intl", type: "VIDEO", file: "videos/1.mp4" },
+      { code: 1, name: "A", artistName: "X", langName: "OPM", type: "MIDI", file: "song/1.mid" },
+      { code: 1, name: "V", artistName: "Y", langName: "Intl", type: "VIDEO", file: "song/1.mp4" },
     ]),
   });
   const c = new Catalog();
@@ -238,8 +238,8 @@ test("Catalog.load: MIDI + video files, tagged kind/id (collision-safe)", async 
 test("Catalog.load: blank-code videos get distinct file-based ids (no clobber)", async () => {
   const restore = stubFetch({
     "/song-catalog.json": songCatalog([
-      { code: "", name: "Clip A", artistName: "", langName: "", type: "VIDEO", file: "videos/Clip A.mp4" },
-      { code: "", name: "Clip B", artistName: "", langName: "", type: "VIDEO", file: "videos/Clip B.mp4" },
+      { code: "", name: "Clip A", artistName: "", langName: "", type: "VIDEO", file: "song/Clip A.mp4" },
+      { code: "", name: "Clip B", artistName: "", langName: "", type: "VIDEO", file: "song/Clip B.mp4" },
     ]),
   });
   const c = new Catalog();
@@ -255,8 +255,8 @@ test("Catalog.load: blank-code videos get distinct file-based ids (no clobber)",
 test("Catalog.load: songs that SHARE a dial code are all kept, with distinct ids", async () => {
   const restore = stubFetch({
     "/song-catalog.json": songCatalog([
-      { code: 5, name: "A", type: "MIDI", file: "kar_raw/5 - X - A.mid" },
-      { code: 5, name: "B", type: "MIDI", file: "kar_raw/5 - Y - B.mid" },
+      { code: 5, name: "A", type: "MIDI", file: "song/5 - X - A.mid" },
+      { code: 5, name: "B", type: "MIDI", file: "song/5 - Y - B.mid" },
     ]),
   });
   const c = new Catalog();
@@ -281,9 +281,9 @@ async function loadCatalog(songs) {
 
 test("Catalog.search: token-AND matches across fields, order-independent (beer itchyworms)", async () => {
   const c = await loadCatalog([
-    { code: 10, name: "Beer", artistName: "The Itchyworms", langName: "OPM", type: "MIDI", file: "kar_raw/10.mid" },
-    { code: 11, name: "Pariwara", artistName: "The Itchyworms", langName: "OPM", type: "MIDI", file: "kar_raw/11.mid" },
-    { code: 12, name: "Beer Belly", artistName: "Someone Else", langName: "Intl", type: "MIDI", file: "kar_raw/12.mid" },
+    { code: 10, name: "Beer", artistName: "The Itchyworms", langName: "OPM", type: "MIDI", file: "song/10.mid" },
+    { code: 11, name: "Pariwara", artistName: "The Itchyworms", langName: "OPM", type: "MIDI", file: "song/11.mid" },
+    { code: 12, name: "Beer Belly", artistName: "Someone Else", langName: "Intl", type: "MIDI", file: "song/12.mid" },
   ]);
   assert.equal(c.search("beer itchyworms").length, 1);          // spans title + artist
   assert.equal(c.search("beer itchyworms")[0].name, "Beer");
@@ -295,9 +295,9 @@ test("Catalog.search: token-AND matches across fields, order-independent (beer i
 
 test("Catalog.search: ranks exact/prefix title above looser matches", async () => {
   const c = await loadCatalog([
-    { code: 1, name: "Better Days", artistName: "X", type: "MIDI", file: "kar_raw/1.mid" },
-    { code: 2, name: "Bet", artistName: "Y", type: "MIDI", file: "kar_raw/2.mid" },
-    { code: 3, name: "You Bet Your Life", artistName: "Z", type: "MIDI", file: "kar_raw/3.mid" },
+    { code: 1, name: "Better Days", artistName: "X", type: "MIDI", file: "song/1.mid" },
+    { code: 2, name: "Bet", artistName: "Y", type: "MIDI", file: "song/2.mid" },
+    { code: 3, name: "You Bet Your Life", artistName: "Z", type: "MIDI", file: "song/3.mid" },
   ]);
   const r = c.search("bet");
   assert.equal(r.length, 3);          // all contain "bet"
@@ -306,8 +306,8 @@ test("Catalog.search: ranks exact/prefix title above looser matches", async () =
 
 test("Catalog.search: numeric query is a dial-code prefix; empty → all", async () => {
   const c = await loadCatalog([
-    { code: 5, name: "Five", artistName: "A", type: "MIDI", file: "kar_raw/5.mid" },
-    { code: 51, name: "FiftyOne", artistName: "B", type: "MIDI", file: "kar_raw/51.mid" },
+    { code: 5, name: "Five", artistName: "A", type: "MIDI", file: "song/5.mid" },
+    { code: 51, name: "FiftyOne", artistName: "B", type: "MIDI", file: "song/51.mid" },
   ]);
   assert.equal(c.search("5").length, 2);              // prefix 5 → 5 and 51
   assert.equal(c.search("51")[0].name, "FiftyOne");
@@ -317,7 +317,7 @@ test("Catalog.search: numeric query is a dial-code prefix; empty → all", async
 test("Catalog.load: a library of one kind loads; a missing song catalog throws a 404", async () => {
   // (M5: the three catalogues, two of them optional, are one required document now.)
   let restore = stubFetch({
-    "/song-catalog.json": songCatalog([{ code: 5, name: "Solo", type: "MIDI", file: "kar_raw/5.mid" }]),
+    "/song-catalog.json": songCatalog([{ code: 5, name: "Solo", type: "MIDI", file: "song/5.mid" }]),
   }); // no video or audio files
   const c = new Catalog();
   const n = await c.load();
@@ -570,10 +570,10 @@ test("clampRemoteSetting: every allowlisted path is actually validatable", () =>
 // --- Catalog.lyricsUrl (AUDIO sidecar) --------------------------------------
 test("Catalog.lyricsUrl: percent-encodes the sidecar path; null when absent", () => {
   assert.equal(
-    Catalog.lyricsUrl({ lyrics: "audio_lyrics/9700 - Adele - Hello.lrc" }),
-    "/audio_lyrics/9700%20-%20Adele%20-%20Hello.lrc",
+    Catalog.lyricsUrl({ lyrics: "song/9700 - Adele - Hello.lrc" }),
+    "/song/9700%20-%20Adele%20-%20Hello.lrc",
   );
-  assert.equal(Catalog.lyricsUrl({ file: "audio_lyrics/x.mp3" }), null); // no lyrics field
+  assert.equal(Catalog.lyricsUrl({ file: "song/x.mp3" }), null); // no lyrics field
   assert.equal(Catalog.lyricsUrl({ lyrics: null }), null);
 });
 
@@ -581,8 +581,8 @@ test("Catalog.lyricsUrl: percent-encodes the sidecar path; null when absent", ()
 test("Catalog.load: audio files, tagged kind/id audio:<filename>, keep their lyrics", async () => {
   const restore = stubFetch({
     "/song-catalog.json": songCatalog([
-      { code: 1, name: "M", type: "MIDI", file: "kar_raw/1.mid" },
-      { code: 1, name: "A", type: "AUDIO", file: "audio_lyrics/1.mp3", lyrics: "audio_lyrics/1.lrc" },
+      { code: 1, name: "M", type: "MIDI", file: "song/1.mid" },
+      { code: 1, name: "A", type: "AUDIO", file: "song/1.mp3", lyrics: "song/1.lrc" },
     ]),
   });
   const c = new Catalog();

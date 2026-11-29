@@ -7,8 +7,9 @@ Run with:  python3 -m unittest discover -s test -p 'test_*.py' -t test   (or `np
 
 Three layers, cheapest first:
 
-  * PURE relay logic (_room_poll, _heavy_key, the song document, _compact_rows), driven by a
-    monkeypatched time.time exactly like test_serve.py — no threads, no sockets.
+  * PURE relay logic (_room_poll, _heavy_key, the song document, the compact catalogue's cache),
+    driven by a monkeypatched time.time exactly like test_serve.py — no threads, no sockets.
+    (The compact rows themselves: test_serve_compact_song_catalog.py.)
 
   * The STREAM LOOP (_sse_serve) in a thread against a fake writer, with SSE_HEARTBEAT and
     SSE_MAX_AGE patched down to fractions of a second. The lost-wake-up test lives here.
@@ -16,7 +17,7 @@ Three layers, cheapest first:
   * A real http.server on an ephemeral 127.0.0.1 port (loopback only) for what only HTTP can
     show: status codes, headers, gzip negotiation, 304, and a stream read off a real socket.
 
-Nothing here reads or writes the real data/ directory: catalogue tests point serve's paths at a
+Nothing here reads or writes the real data/ directory: catalogue tests point serve.DATA_DIR at a
 temporary directory.
 """
 
@@ -112,8 +113,7 @@ class PushTestCase(unittest.TestCase):
     """Clean relay tables, a controllable clock, and every patched module name restored."""
 
     PATCHED = ("SSE_HEARTBEAT", "SSE_MAX_AGE", "SSE_MAX_PER_ROOM", "SSE_MAX_TOTAL", "SSE_PEER_CHECK",
-               "_room_poll", "_compact_rows", "_lan_ip",
-               "DATA_DIR", "CATALOG_PATH", "VIDEO_CATALOG_PATH", "AUDIO_CATALOG_PATH")
+               "_room_poll", "_lan_ip", "DATA_DIR")
 
     def setUp(self):
         self._saved = {n: getattr(serve, n) for n in self.PATCHED}
@@ -161,37 +161,31 @@ class PushTestCase(unittest.TestCase):
         self._threads.append(t)
         return slot, sink, t
 
-    def use_catalog_dir(self, midi, video, audio):
+    def use_data_dir(self):
+        """serve.DATA_DIR → a new empty temporary directory (its song-catalog.json is the compact
+        route's source); returns its path."""
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
         serve.DATA_DIR = d.name
-        serve.CATALOG_PATH = os.path.join(d.name, "catalog.json")
-        serve.VIDEO_CATALOG_PATH = os.path.join(d.name, "catalog-video.json")
-        serve.AUDIO_CATALOG_PATH = os.path.join(d.name, "catalog-audio.json")
-        for path, recs in ((serve.CATALOG_PATH, midi), (serve.VIDEO_CATALOG_PATH, video),
-                           (serve.AUDIO_CATALOG_PATH, audio)):
-            if recs is not None:
-                with open(path, "w", encoding="utf-8") as fh:
-                    json.dump(recs, fh)
         return d.name
 
 
 MIDI = [
     {"code": 5, "name": "Title A", "artistName": "Artist A", "langName": "OPM",
-     "type": "MIDI", "source": "SBA", "file": "kar_raw/5 - Artist A - Title A - SBA.kar"},
+     "type": "MIDI", "source": "SBA", "filename": "5 - Artist A - Title A - SBA.kar"},
     {"code": 147, "name": "Title B", "artistName": "Artist B", "langName": "AB",
-     "type": "MIDI", "source": "SBC", "file": "kar_raw/147 - x - SBC.mid"},
+     "type": "MIDI", "source": "SBC", "filename": "147 - x - SBC.mid"},
 ]
 VIDEO = [{"code": "", "name": "Untitled clip", "artistName": "", "langName": "",
-          "type": "VIDEO", "file": "videos/clip.mp4"}]
+          "type": "VIDEO", "filename": "clip.mp4"}]
 AUDIO = [{"code": 9700, "name": "Hello", "artistName": "Adele", "langName": "International",
-          "type": "AUDIO", "source": "", "file": "audio_lyrics/9700.mp3"}]
+          "type": "AUDIO", "source": "", "filename": "9700.mp3"}]
 
 
 def write_song_catalog(path, records):
     """A song-catalog.json (song packs M5) whose "files" are `records` in that order, written with
     a new mtime each time, as song_catalog.build() would: the compact route's source since M5."""
-    files = [{"kind": r["type"].lower(), "filename": os.path.basename(r["file"]), "from": 0,
+    files = [{"kind": r["type"].lower(), "filename": r["filename"], "from": 0,
               "rev": "r%d" % i, "code": None if r["code"] == "" else r["code"], "name": r["name"],
               "artistName": r["artistName"], "langName": r["langName"],
               "source": r.get("source", ""), "song": None} for i, r in enumerate(records)]
@@ -411,51 +405,10 @@ class TestSongDocument(PushTestCase):
 # ---------------------------------------------------------------------------------------
 # Pure: the compact catalogue
 # ---------------------------------------------------------------------------------------
-class TestCompactRows(PushTestCase):
-    def test_compact_rows_shape_and_order(self):
-        body = serve._compact_rows(MIDI, VIDEO, AUDIO)
-        self.assertNotIn("rev", body)
-        self.assertEqual(body["v"], 1)
-        self.assertEqual(body["cols"], ["code", "name", "artist", "source", "kind", "lang"])
-        self.assertEqual(body["kinds"], ["midi", "video", "audio"])
-        self.assertEqual(body["sources"], ["", "SBA", "SBB", "SBC", "MIDI"])
-        rows = body["rows"]
-        # midi → video → audio, each in file order: row i is the host's catalog.songs[i].
-        self.assertEqual([(r[0], r[1]) for r in rows],
-                         [(5, "Title A"), (147, "Title B"), ("", "Untitled clip"), (9700, "Hello")])
-        self.assertEqual([body["kinds"][r[4]] for r in rows], ["midi", "midi", "video", "audio"])
-        self.assertEqual([body["sources"][r[3]] for r in rows], ["SBA", "SBC", "", ""])
-        self.assertEqual(rows[0][2], "Artist A")
-        json.dumps(body)   # serialisable as is
-
-    def test_compact_rows_tolerate_records_without_source(self):
-        body = serve._compact_rows([{"code": 1, "name": "Old record"}], None, {"not": "a list"})
-        self.assertEqual(body["rows"], [[1, "Old record", "", 0, 0, 0]])
-        # A non-dict element keeps its place (catalog.js maps every element); an unknown
-        # tag is kept by extending the dictionary rather than being folded into "".
-        body = serve._compact_rows([{"code": 1, "name": "A", "source": "SBA"}, 7,
-                                    {"code": 2, "name": "B", "source": "NEWTAG"}], [], [])
-        self.assertEqual(len(body["rows"]), 3)
-        self.assertEqual(body["rows"][1], ["", "", "", 0, 0, 0])
-        self.assertEqual(body["sources"][body["rows"][2][3]], "NEWTAG")
-        self.assertEqual(body["sources"][:5], ["", "SBA", "SBB", "SBC", "MIDI"])
-        self.assertEqual(serve._compact_rows([], [], [])["rows"], [])
-
-    def test_compact_rows_carry_a_lang_dictionary(self):
-        recs = MIDI + [{"code": 6, "name": "C", "langName": "OPM"},
-                       {"code": 8, "name": "D", "langName": None}]
-        body = serve._compact_rows(recs, VIDEO, AUDIO)
-        self.assertEqual(body["langs"][0], "")
-        self.assertEqual(len(body["langs"]), len(set(body["langs"])))   # each value once
-        expected = [r.get("langName") or "" for r in recs + VIDEO + AUDIO]
-        self.assertEqual([body["langs"][row[5]] for row in body["rows"]], expected)
-        self.assertEqual(body["langs"], ["", "OPM", "AB", "International"])
-
-
 class TestCompactCatalogCache(PushTestCase):
     def test_compact_catalog_is_built_once_until_a_file_changes(self):
         # Since song packs M5 the route reads DATA_DIR/song-catalog.json: the same four songs.
-        path = os.path.join(self.use_catalog_dir(None, None, None), "song-catalog.json")
+        path = os.path.join(self.use_data_dir(), "song-catalog.json")
         write_song_catalog(path, MIDI + VIDEO + AUDIO)
         real_rows, builds = serve._compact_song_rows, []
 
@@ -489,7 +442,7 @@ class TestCompactCatalogCache(PushTestCase):
         self.assertEqual(len(json.loads(identity2)["rows"]), 5)
 
     def test_missing_catalogues_build_an_empty_body(self):
-        self.use_catalog_dir(None, None, None)
+        self.use_data_dir()
         identity, _, _ = serve._compact_catalog()
         self.assertEqual(json.loads(identity)["rows"], [])
 
@@ -914,7 +867,7 @@ class TestSongHttp(LoopbackTestCase):
 
 class TestCompactHttp(LoopbackTestCase):
     def test_compact_endpoint_etag_gzip_and_304(self):
-        write_song_catalog(os.path.join(self.use_catalog_dir(None, None, None), "song-catalog.json"),
+        write_song_catalog(os.path.join(self.use_data_dir(), "song-catalog.json"),
                            MIDI + VIDEO + AUDIO)
         self.quiet_stderr()                    # 304s are logged (existing non-200 policy)
         status, headers, raw = self.call("GET", "/api/catalog/compact",
