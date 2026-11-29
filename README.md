@@ -180,7 +180,7 @@ first what the app will make of new files, **check** them ([§5.5](#55-check-fil
 
 > 📖 **[ADDING-SONGS.md](ADDING-SONGS.md)** is the guide for your own songs: where they go, the naming
 > rules with examples, what the app tidies up when it shows a name (the repairs), what makes two files
-> one song, your review answers, the check, Pack my songs and the trash.
+> one song, your review answers (they travel inside the packs), the check, Pack my songs and the trash.
 
 > 🎤 The song row's **icon** tells you the kind at a glance: **🎤** = MIDI, **🎵** = audio + lyrics,
 > **🎞️** = video, **🌐** = YouTube.
@@ -223,13 +223,25 @@ Examples: `05973 - Police - Roxanne - SBA.kar` · `1 - Bryan Chong - Tahan - Int
 ### 5.3 Song packs → `data/song_packs/`
 
 A pack is an ordinary `.zip`: song files with their names unchanged and no sub-folders, plus a song
-list (`karaeoke-pack.json`). Make one from a folder of songs, check it, list it:
+list (`karaeoke-pack.json`) and, when you give it your grouping-review answers, the ones about its
+songs (`karaeoke-answers.csv`). Make one from a folder of songs, check it, list it:
 
 ```bash
 python3 tools/pack.py build SRC --out data/song_packs/NAME.zip   # make a pack from folder SRC
+python3 tools/pack.py build SRC --out data/song_packs/NAME.zip --answers review-answers.csv   # … with the answers
 python3 tools/pack.py verify data/song_packs/NAME.zip --against SRC   # byte for byte against SRC
 python3 tools/pack.py export data/song_packs/NAME.zip --out NAME.csv   # one row per song, a sheet
+python3 tools/pack.py add-answers data/song_packs/*.zip --answers review-answers.csv --out NEW_DIR
 ```
+
+**Review answers travel inside the packs.** Each pack carries every answer keyed by artist names,
+every answer about one of its own files and the few that name no file at all, so the song list
+groups the library exactly as you reviewed it with no other file. `add-answers` puts them into
+packs you already have: a new pack of the same name per zip, in `NEW_DIR`, with the same songs byte
+for byte (checked before it is put in place) plus the answers; move the new packs over the old
+ones, then rebuild ([§5.4](#54-rebuild-the-song-list)). It refuses to replace a file without
+`--force`, and writes into the packs' own folder only when `--out` is that folder and you add
+`--force`. See [ADDING-SONGS.md](ADDING-SONGS.md#your-review-answers).
 
 `build` refuses (and writes nothing) when two files would clash in the flat zip or a file would not
 be used; it verifies each pack before moving it into place. `--songbook SB` keeps one songbook,
@@ -249,9 +261,12 @@ anywhere else — a phone, a TV box, Docker's published port — stop the server
 `data/song-catalog.json`, and start it again: it builds a new one at start. Under Docker, rebuild
 with `docker compose exec` instead ([§5.7](#57-under-docker-rebuild-check-pack)).
 
-`data/song-catalog.json` and `data/review-answers.csv` (your answers to the song-grouping review,
-read by the build) are **generated or local, never committed** (git-ignored) — like your songs,
-they describe your own library, not something the repo distributes.
+`data/song-catalog.json` and `data/review-answers.csv` (optional: your own later fixes to the
+grouping-review answers the packs carry; the build reads it after the packs, and its row wins over a
+pack's with the same *Answer id*) are **generated or local, never committed** (git-ignored) — like
+your songs, they describe your own library, not something the repo distributes. A pack's answers or
+a `data/review-answers.csv` that cannot be read is listed as a problem; the build goes on without
+them.
 
 ### 5.5 Check files first
 
@@ -961,7 +976,7 @@ karaoke-clone/
 │   ├── song_packs/           ← song packs (.zip, read in place)        [git-ignored]
 │   ├── songs/                ← your own song files, any sub-folders    [git-ignored]
 │   ├── song-catalog.json     ← the song list, built from both          [git-ignored]
-│   ├── review-answers.csv    ← your song-grouping review answers (local) [git-ignored]
+│   ├── review-answers.csv    ← optional: your own fixes to the review answers the packs carry [git-ignored]
 │   ├── bgv/                  ← background videos (you create it; sub-folders = categories)
 │   ├── bgphoto/              ← background photos (you create it; sub-folders = categories)
 │   ├── playcounts.json       ← how often each song was played (written by the server) [git-ignored]

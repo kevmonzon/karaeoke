@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
 song_groups.py — which files are copies of one song, and which spellings are one artist. From
-FILENAMES ONLY, plus Rae's review answers (data/review-answers.csv, keyed by filename).
+FILENAMES ONLY, plus Rae's review answers (keyed by filename; song_catalog.library_answers()
+gathers them from the song packs' karaeoke-answers.csv and data/review-answers.csv).
 
 A port of the reviewed masterlist grouping (2026-11-28-build-filename-groups-v2.py, the rules Rae
 reviewed in eight answer rounds). The rules are unchanged; only the input changes, from masterlist
@@ -33,6 +34,7 @@ Stdlib only, Python 3.7+. Author: Elaina, the Ashen Engineer
 from __future__ import annotations
 
 import csv
+import io
 import os
 import re
 import unicodedata
@@ -48,33 +50,49 @@ ANSWERS_SEP = "\n"          # several filenames in one review-answers.csv cell, 
 ANSWER_COLS = (("Kind", "kind"), ("Read as", "action"), ("A", "a"), ("B", "b"), ("Artist", "artist"),
                ("How", "how"), ("Check id (28 Nov)", "check_id"), ("Your answer", "answer"),
                ("Your note", "note"), ("Proposal", "proposal"), ("From file", "file"))
+ANSWER_ID = "Answer id"     # the column that says which answer a row is (answer key "id")
 UNKNOWN_ARTIST = "Unknown Artist"
 _DIGITS = re.compile(r"[0-9]+")
 _STEPS = 8                  # progress() steps of one group() run
 
 
 def read_review_answers(path: str) -> list:
-    """data/review-answers.csv -> answers, in file order. Each answer is a dict with the CSV's
-    columns under these keys: kind, action ("Read as"), a, b, artist, how, check_id, answer, note,
-    proposal, file ("From file"), plus files_a / files_b: lists of filenames when the row's
-    "Keyed by" is "files" (split on ANSWERS_SEP, empty cells -> []), else both None.
-    Extra columns (e.g. "Changed since review") are ignored. A missing file -> []."""
+    """data/review-answers.csv -> answers, in file order: parse_review_answers() of its text (read
+    as UTF-8, a BOM dropped). A missing file -> []. A file that cannot be read raises (OSError,
+    UnicodeDecodeError, csv.Error); song_catalog.library_answers() turns that into a notice."""
     if not os.path.isfile(path):
         return []
+    with open(path, encoding="utf-8-sig", newline="") as fh:
+        return parse_review_answers(fh.read())
+
+
+def parse_review_answers(text: str) -> list:
+    """The text of a review-answers CSV (data/review-answers.csv, or a song pack's
+    karaeoke-answers.csv: the same header and columns) -> answers, in row order. Pure: no files.
+    Each answer is a dict with the CSV's columns under these keys: kind, action ("Read as"), a, b,
+    artist, how, check_id, answer, note, proposal, file ("From file"), plus files_a / files_b:
+    lists of filenames when the row's "Keyed by" is "files" (split on ANSWERS_SEP, empty cells ->
+    []), else both None, plus id: the "Answer id" cell (surrounding spaces dropped; "" when the
+    column or the cell is empty). group() never reads id: it only says which answer a row is, so
+    song_catalog can merge the answers of several packs. Extra columns (e.g. "Changed since
+    review") are ignored. A leading BOM is dropped. Raises csv.Error on a CSV the csv module
+    cannot read."""
+    if text.startswith("\ufeff"):
+        text = text[1:]
     old_limit = csv.field_size_limit()
     csv.field_size_limit(max(old_limit, 10 ** 8))    # a cell may list hundreds of filenames
     try:
-        with open(path, encoding="utf-8-sig", newline="") as fh:
-            out = []
-            for c in csv.DictReader(fh):
-                r = {k: (c.get(h) or "") for h, k in ANSWER_COLS}
-                if (c.get("Keyed by") or "").strip() == "files":
-                    r["files_a"] = _split_cell(c.get("Files A"))
-                    r["files_b"] = _split_cell(c.get("Files B"))
-                else:
-                    r["files_a"] = r["files_b"] = None
-                out.append(r)
-            return out
+        out = []
+        for c in csv.DictReader(io.StringIO(text, newline="")):
+            r = {k: (c.get(h) or "") for h, k in ANSWER_COLS}
+            if (c.get("Keyed by") or "").strip() == "files":
+                r["files_a"] = _split_cell(c.get("Files A"))
+                r["files_b"] = _split_cell(c.get("Files B"))
+            else:
+                r["files_a"] = r["files_b"] = None
+            r["id"] = (c.get(ANSWER_ID) or "").strip()
+            out.append(r)
+        return out
     finally:
         csv.field_size_limit(old_limit)
 

@@ -15,9 +15,14 @@ On sample_library.pack_source() folders and small hand-made ones, in temporary d
   * writing: the hidden temp file, gone after success and after a failure; --force; --dry-run;
   * facts from a masterlist CSV; content_hash (raw-deflated MIDI = the hash of its inflated bytes);
   * verify: a changed byte, a missing source file, an extra source song, a renamed entry;
-  * export: the columns and one row per song.
+  * export: the columns and one row per song;
+  * --answers (M9): karaeoke-answers.csv after the song list, the rows each pack or part carries
+    (by names, by its song or lyrics files, naming no file), the manifest's "answers", the part
+    plan counting them, refusals; verify / export never read it as a song, verify reports a
+    malformed or miscounted one; song_index reads it.
 """
 
+import base64
 import contextlib
 import csv
 import hashlib
@@ -42,6 +47,7 @@ import sample_library as sl  # noqa: E402
 import song_catalog as sc  # noqa: E402
 import song_files as sf  # noqa: E402
 import song_index as si  # noqa: E402
+import test_pack_answers as tpa  # noqa: E402  (M9: the review-answers helpers)
 
 VERSION = "2026-11-29"
 MANIFEST_KEYS = ["format", "id", "title", "version", "songbook", "part", "parts", "made_by", "files"]
@@ -1054,6 +1060,236 @@ class TestExport(PackCase):
         self.assertEqual(pack.export([one], sheet, force=True, out_stream=io.StringIO()), 0)
         self.assertEqual(len(self.read_sheet(sheet)[1]), 21)
         self.assertEqual(sorted(n for n in os.listdir(self.root) if n.startswith(".")), [])
+
+
+# ---------------------------------------------------------------- --answers (M9)
+
+class TestBuildAnswers(PackCase):
+    """build --answers: karaeoke-answers.csv per pack / part, the manifest's "answers"."""
+
+    def setUp(self):
+        super().setUp()
+        self.csv = os.path.join(self.root, "answers.csv")
+        tpa.write_answers(self.csv, [r for r, _ in tpa.SAMPLE_ROWS])
+        self.carried = [r for r, ok in tpa.SAMPLE_ROWS if ok]
+
+    def test_the_answers_entry_and_the_manifest(self):
+        path, report = self.packed(answers=self.csv)
+        names = entry_names(path)
+        self.assertEqual(names[:2], [pack.MANIFEST, pack.ANSWERS], "right after the song list")
+        self.assertEqual(names[2:], sorted(self.sample["files"]))
+        with zipfile.ZipFile(path) as zf:
+            info = zf.getinfo(pack.ANSWERS)
+            self.assertEqual(info.compress_type, zipfile.ZIP_DEFLATED)
+            self.assertEqual(info.date_time, (2026, 11, 29, 0, 0, 0))
+            self.assertEqual(info.external_attr, 0o100644 << 16)
+            data = zf.read(pack.ANSWERS)
+        self.assertEqual(data, tpa.csv_bytes(self.carried), "the source's BOM, header, columns, "
+                                                            "quoting and line ends; source order")
+        doc = manifest_of(path)
+        self.assertEqual(list(doc), ["format", "id", "title", "version", "part", "made_by",
+                                     "answers", "files"])
+        self.assertEqual(doc["answers"], len(self.carried))
+        self.assertEqual(sc._manifest_facts(doc), sc._manifest_facts(
+            {k: v for k, v in doc.items() if k != "answers"}), "_manifest_facts ignores it")
+        self.assertIn("answers %s: 10 rows (2 by names · 8 by files)" % self.csv, report)
+        self.assertIn("21 songs · 32 entries", report)
+        self.assertIn("8 answers (2 by names · 6 by files)", report)
+        code, text = verify(path, self.src)
+        self.assertEqual(code, 0, text)
+        self.assertIn("entries checked: 30 · zip songs: 21", text, "the answers are not an entry")
+
+    def test_which_rows(self):
+        path, _ = self.packed(answers=self.csv)
+        ids = tpa.answer_ids(tpa.answers_in(path))
+        self.assertEqual(ids, ["RA00001", "RA00002", "RA00004", "RA00005", "RA00006", "RA00007",
+                               "RA00008", "RA00009"])
+        # RA00001 / RA00007 by names; RA00002 a song file; RA00004 names no file; RA00005 a .mid
+        # sidecar (a lyrics file); RA00006 an NFD name spelled NFC; RA00008 a .LRC in a CRLF
+        # cell; RA00009 a MIDI song. RA00003 / RA00010 name no file of this pack.
+        lyrics_only = os.path.join(self.root, "lyrics.csv")
+        tpa.write_answers(lyrics_only, [tpa.answer("RA1", "files", (), ["Ben&Ben - Leaves.lrc"])])
+        other = os.path.join(self.out, "lyrics.zip")
+        code, report = build(self.src, other, answers=lyrics_only)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(tpa.answer_ids(tpa.answers_in(other)), ["RA1"], "a lyrics file's name")
+
+    def test_no_rows_no_entry(self):
+        none = os.path.join(self.root, "none.csv")
+        tpa.write_answers(none, [tpa.answer("RA1", "files", ["Elsewhere - Song.mp3"])])
+        path, _ = self.packed(answers=none)
+        self.assertNotIn(pack.ANSWERS, entry_names(path))
+        self.assertNotIn("answers", manifest_of(path))
+        plain = os.path.join(self.out, "plain.zip")
+        self.assertEqual(build(self.src, plain, pack_id="2026-11-29-sample")[0], 0)
+        self.assertEqual(read(path), read(plain), "the pack built without --answers")
+
+    def test_parts_carry_their_own_rows(self):
+        src = os.path.join(self.root, "six")
+        for i in range(6):
+            write(src, "Artist %d - Song.mp3" % i, mp3("artist %d" % i, 10_000))
+        write(src, "Artist 3 - Song.lrc", sl.LRC_BYTES)
+        answers = os.path.join(self.root, "six.csv")
+        tpa.write_answers(answers, [
+            tpa.answer("RA1", "names", a="Artist 1", b="Artist One"),
+            tpa.answer("RA2", "files", ["Artist 0 - Song.mp3"]),
+            tpa.answer("RA3", "files", ["Artist 1 - Song.mp3"], ["Artist 5 - Song.mp3"]),
+            tpa.answer("RA4", "files", ["Artist 3 - Song.lrc"]),
+            tpa.answer("RA5", "files"),
+            tpa.answer("RA6", "files", ["Nobody - Song.mp3"])])
+        code, report = build(src, os.path.join(self.out, "six.zip"), split=25_000, answers=answers)
+        self.assertEqual(code, 0, report)
+        want = [["RA1", "RA2", "RA3", "RA5"], ["RA1", "RA4", "RA5"], ["RA1", "RA3", "RA5"]]
+        for n, ids in enumerate(want, 1):
+            path = os.path.join(self.out, "six-%d.zip" % n)
+            self.assertLessEqual(os.path.getsize(path), 25_000)
+            self.assertEqual(tpa.answer_ids(tpa.answers_in(path)), ids, path)
+            doc = manifest_of(path)
+            self.assertEqual((doc["part"], doc["parts"], doc["answers"]), (n, 3, len(ids)))
+            self.assertEqual(list(doc), ["format", "id", "title", "version", "part", "parts",
+                                         "made_by", "answers", "files"])
+        self.assertEqual(verify([os.path.join(self.out, "six-%d.zip" % n) for n in (1, 2, 3)],
+                                src)[0], 0, "no \"names in more than one zip\" for the answers")
+
+    def test_the_part_plan_counts_the_answers(self):
+        # answers that barely deflate (~6.5 kB in every part): two songs and them pass 25,000
+        # bytes, so a plan that left them out would write parts past --split
+        src = os.path.join(self.root, "six")
+        for i in range(6):
+            write(src, "Artist %d - Song.mp3" % i, mp3("artist %d" % i, 10_000))
+        noise = base64.b64encode(b"".join(hashlib.sha512(b"%d" % i).digest()
+                                          for i in range(100))).decode("ascii")
+        answers = os.path.join(self.root, "noisy.csv")
+        tpa.write_answers(answers, [tpa.answer("RA1", "names", note=noise),
+                                    tpa.answer("RA2", "files", ["Artist 2 - Song.mp3"])])
+        out = os.path.join(self.out, "noisy.zip")
+        code, dry = build(src, out, split=25_000, answers=answers, dry_run=True)
+        self.assertEqual(code, 0, dry)
+        code, report = build(src, out, split=25_000, answers=answers)
+        self.assertEqual(code, 0, report)
+        parts = sorted(os.listdir(self.out))
+        self.assertGreater(len(parts), 3, "the answers take room in every part")
+        for name in parts:
+            self.assertLessEqual(os.path.getsize(os.path.join(self.out, name)), 25_000, name)
+            self.assertIn(name, dry, "the dry run plans the same parts")
+        self.assertIn("1 answer (1 by names · 0 by files)", dry)
+
+    def test_answers_the_library_could_not_read_are_refused(self):
+        with mock.patch.object(si, "INFLATE_CAP", 500):
+            code, report = build(self.src, os.path.join(self.out, "p.zip"), answers=self.csv)
+        self.assertEqual(code, 1, report)
+        self.assertIn(pack.R_ANSWERS_TOO_BIG, report)
+        self.assertEqual(os.listdir(self.out), [])
+
+    def test_a_csv_that_cannot_be_used_is_exit_2(self):
+        bad = os.path.join(self.root, "bad.csv")
+        for column in pack.ANSWER_COLUMNS:
+            tpa.write_answers(bad, [], header=[c for c in tpa.HEADER if c != column])
+            code, report = build(self.src, os.path.join(self.out, "p.zip"), answers=bad)
+            self.assertEqual(code, 2, report)
+            self.assertIn('no "%s" column' % column, report)
+        with open(bad, "wb") as fh:
+            fh.write(b"Answer id,Keyed by,Files A,Files B\r\n\xff\xfe\r\n")
+        code, report = build(self.src, os.path.join(self.out, "p.zip"), answers=bad)
+        self.assertEqual(code, 2, report)
+        code, report = build(self.src, os.path.join(self.out, "p.zip"),
+                             answers=os.path.join(self.root, "missing.csv"))
+        self.assertEqual(code, 2, report)
+        self.assertEqual(os.listdir(self.out), [])
+
+    def test_the_answers_written_are_checked_before_the_rename(self):
+        real = pack._write_part
+
+        def other(tmp, manifest, version_time, files, force, done, created, answers=None):
+            return real(tmp, manifest, version_time, files, force, done, created,
+                        answers=answers.replace(b"RA00009", b"RA00099"))
+        with mock.patch.object(pack, "_write_part", side_effect=other):
+            code, report = build(self.src, os.path.join(self.out, "p.zip"), answers=self.csv)
+        self.assertEqual(code, 1, report)
+        self.assertIn(pack.V_ANSWERS_WRITTEN, report)
+        self.assertEqual(os.listdir(self.out), [])
+
+    def test_a_karaeoke_answers_csv_in_src_is_never_a_song(self):
+        write(self.src, pack.ANSWERS, tpa.csv_bytes([]))
+        path, report = self.packed()
+        self.assertNotIn(pack.ANSWERS, entry_names(path))
+        self.assertIn("listed: 30 files", report)
+
+    def test_the_command_line(self):
+        out = os.path.join(self.out, "cli.zip")
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(pack.main(["build", self.src, "--out", out, "--version", VERSION,
+                                        "--answers", self.csv]), 0)
+        self.assertEqual(manifest_of(out)["answers"], len(self.carried))
+
+
+class TestVerifyAnswers(PackCase):
+    """verify reads a pack's karaeoke-answers.csv: never an entry, reported when malformed."""
+
+    def setUp(self):
+        super().setUp()
+        self.csv = os.path.join(self.root, "answers.csv")
+        tpa.write_answers(self.csv, [r for r, _ in tpa.SAMPLE_ROWS])
+        self.zip, _ = self.packed(answers=self.csv)
+
+    def rewritten(self, answers=b"", doc=None, drop_answers=False):
+        """A copy of the pack with other answers bytes and / or another song list."""
+        path = os.path.join(self.out, "changed.zip")
+        with zipfile.ZipFile(self.zip) as src, zipfile.ZipFile(path, "w") as dst:
+            for info in src.infolist():
+                data = src.read(info)
+                if info.filename == pack.ANSWERS:
+                    if drop_answers:
+                        continue
+                    data = answers if answers != b"" else data
+                if info.filename == pack.MANIFEST and doc is not None:
+                    data = json.dumps(doc).encode("utf-8")
+                dst.writestr(info, data)
+        return path
+
+    def malformed(self, path, text):
+        code, report = verify(path, self.src)
+        self.assertEqual(code, 1, report)
+        self.assertIn(pack.V_BAD_ANSWERS, report)
+        self.assertIn(text, report)
+
+    def test_equal(self):
+        code, report = verify(self.zip, self.src)
+        self.assertEqual(code, 0, report)
+
+    def test_malformed_answers(self):
+        self.malformed(self.rewritten(answers=b"\xff\xfe not utf-8"), "karaeoke-answers.csv: ")
+        self.malformed(self.rewritten(answers=b"Answer id,Kind\r\nRA1,x\r\n"),
+                       'no "Keyed by", "Files A", "Files B" column')
+        doc = manifest_of(self.zip)
+        doc["answers"] = 3
+        self.malformed(self.rewritten(doc=doc), "the song list says 3 answers; "
+                                                "karaeoke-answers.csv has 8 rows")
+        self.malformed(self.rewritten(drop_answers=True), "the song list says 8 answers; "
+                                                          "there is no karaeoke-answers.csv")
+        del doc["answers"]
+        self.malformed(self.rewritten(doc=doc), "karaeoke-answers.csv has 8 rows; the song list "
+                                                "gives no \"answers\"")
+        doc["answers"] = "8"
+        self.malformed(self.rewritten(doc=doc), "the song list's \"answers\" is not a count: '8'")
+
+    def test_export_ignores_them(self):
+        sheet = os.path.join(self.root, "sheet.csv")
+        self.assertEqual(pack.export([self.zip], sheet, out_stream=io.StringIO()), 0)
+        with open(sheet, encoding="utf-8-sig", newline="") as fh:
+            rows = list(csv.DictReader(fh))
+        self.assertEqual(len(rows), 21)
+        self.assertNotIn(pack.ANSWERS, {r["filename"] for r in rows})
+
+    def test_song_index_reads_it(self):
+        data_dir = os.path.join(self.root, "data")
+        os.makedirs(os.path.join(data_dir, si.PACK_DIR))
+        os.rename(self.zip, os.path.join(data_dir, si.PACK_DIR, "p.zip"))
+        index = si.SongIndex(data_dir).scan()
+        self.assertEqual(index.notices, [])
+        self.assertEqual({e.filename for e in index.entries()}, set(self.sample["files"]))
+        self.assertEqual(index.read_answers(1), tpa.csv_bytes([r for r, ok in tpa.SAMPLE_ROWS
+                                                                if ok]))
 
 
 if __name__ == "__main__":

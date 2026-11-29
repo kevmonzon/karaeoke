@@ -17,11 +17,13 @@ Stdlib unittest only. Python 3.7+.
 
 import copy
 import csv
+import io
 import os
 import random
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "tools"))
@@ -333,8 +335,9 @@ class ReadReviewAnswers(unittest.TestCase):
             "kind": "song: no-artist lyrics check", "action": "same song", "a": "S1 Affirmation (no artist)",
             "b": "S2 Take That – Affirmation", "artist": "", "how": "", "check_id": "C0007", "answer": "Y", "note": "",
             "proposal": "merge into Take That – Affirmation", "file": "check.csv",
-            "files_a": AFFIRMATION[:2], "files_b": AFFIRMATION[2:]})
+            "files_a": AFFIRMATION[:2], "files_b": AFFIRMATION[2:], "id": "RA00001"})
         self.assertEqual((got[1]["action"], got[1]["note"], got[1]["files_a"], got[1]["files_b"]), ("merge", "typo", None, None))
+        self.assertEqual([a["id"] for a in got], ["RA00001", "RA00002", "RA00003"])
         self.assertEqual((got[2]["artist"], got[2]["how"], got[2]["files_a"], got[2]["files_b"]),
                          ("Unknown Artist", 'blank = "Unknown Artist"', AFFIRMATION[:1], []))
 
@@ -346,11 +349,78 @@ class ReadReviewAnswers(unittest.TestCase):
     def test_a_missing_file_reads_as_no_answers(self):
         self.assertEqual(sg.read_review_answers(os.path.join(tempfile.gettempdir(), "no-such-answers-file.csv")), [])
 
+    def test_the_id_is_the_answer_id_cell(self):
+        # M9: song_catalog merges the answers of several packs by it; "" when there is none
+        path = self.write([[" RA00007 ", "artist: one letter apart", "merge", "A", "B"] + [""] * 11,
+                           ["", "artist: one letter apart", "merge", "C", "D"] + [""] * 11])
+        self.assertEqual([a["id"] for a in sg.read_review_answers(path)], ["RA00007", ""])
+        path = self.write([["artist: one letter apart", "merge", "A", "B", "names", "", ""]],
+                          header=["Kind", "Read as", "A", "B", "Keyed by", "Files A", "Files B"])
+        got = sg.read_review_answers(path)
+        self.assertEqual((got[0]["id"], got[0]["action"], got[0]["files_a"]), ("", "merge", None),
+                         "a file without the column (ADDING-SONGS.md's example) reads as before")
+
+    def test_the_id_never_reaches_the_rules(self):
+        plain = [answer("song: no-artist lyrics check", "same song", files_a=AFFIRMATION[:2], files_b=AFFIRMATION[2:])]
+        with_id = [dict(plain[0], id="RA00001")]
+        self.assertEqual(run(AFFIRMATION, with_id)[0], run(AFFIRMATION, plain)[0])
+
     def test_read_answers_drive_group(self):
         path = self.write([["RA1", "song: no-artist lyrics check", "same song", "", "", "", "", "", "Y", "", "", "",
                             "files", "\n".join(AFFIRMATION[:2]), AFFIRMATION[2], ""]])
         res, files = run(AFFIRMATION, sg.read_review_answers(path))
         self.assertEqual(song_files_of(res, files), {("Take That", "Affirmation", ""): AFFIRMATION})
+
+
+class ParseReviewAnswers(unittest.TestCase):
+    """parse_review_answers(text): the reader without the file (M9: a song pack's
+    karaeoke-answers.csv is read from inside the zip, then parsed)."""
+
+    def csv_text(self, rows, header=ReadReviewAnswers.HEADER, newline="\r\n"):
+        buf = io.StringIO(newline="")
+        w = csv.writer(buf, lineterminator=newline)
+        w.writerow(header)
+        w.writerows(rows)
+        return buf.getvalue()
+
+    ROWS = [["RA00001", "song: no-artist lyrics check", "same song", "", "", "", "", "C0007", "Y", "", "", "x.csv",
+             "files", AFFIRMATION[0] + "\n" + AFFIRMATION[1], AFFIRMATION[2], ""],
+            ["RA00002", "artist: one letter apart", "merge", "Taylor Swifft", "Taylor Swift", "", "", "", "", "",
+             "", "", "names", "", "", ""]]
+
+    def test_the_same_rows_as_read_review_answers(self):
+        text = self.csv_text(self.ROWS)
+        fd, path = tempfile.mkstemp(suffix=".csv")
+        os.close(fd)
+        self.addCleanup(os.remove, path)
+        with open(path, "w", encoding="utf-8-sig", newline="") as fh:
+            fh.write(text)
+        got = sg.parse_review_answers(text)
+        self.assertEqual(got, sg.read_review_answers(path))
+        self.assertEqual([(a["id"], a["files_a"], a["files_b"]) for a in got],
+                         [("RA00001", AFFIRMATION[:2], AFFIRMATION[2:]), ("RA00002", None, None)])
+
+    def test_a_bom_and_lf_line_ends(self):
+        plain = sg.parse_review_answers(self.csv_text(self.ROWS))
+        self.assertEqual(sg.parse_review_answers("\ufeff" + self.csv_text(self.ROWS)), plain)
+        self.assertEqual(sg.parse_review_answers(self.csv_text(self.ROWS, newline="\n")), plain)
+
+    def test_empty_text_and_a_header_alone(self):
+        self.assertEqual(sg.parse_review_answers(""), [])
+        self.assertEqual(sg.parse_review_answers(self.csv_text([])), [])
+
+    def test_long_cells_and_the_field_limit_restored(self):
+        many = ["%05d - Some Artist - Song %d - SBA.kar" % (i, i) for i in range(20000)]   # > 131,072 chars
+        row = ["RA9", "song: lyrics check of near-same titles", "same song"] + [""] * 9 + \
+              ["files", "\n".join(many), many[0], ""]
+        before = csv.field_size_limit()
+        self.assertEqual(sg.parse_review_answers(self.csv_text([row]))[0]["files_a"], many)
+        self.assertEqual(csv.field_size_limit(), before)
+
+    def test_pure(self):
+        text = self.csv_text(self.ROWS)
+        with mock.patch("builtins.open", side_effect=AssertionError("opened a file")):
+            self.assertEqual(len(sg.parse_review_answers(text)), 2)
 
 
 class Determinism(unittest.TestCase):

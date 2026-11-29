@@ -12,6 +12,8 @@ pack.py computes it (C1 keeps the two equal).
   * the REPORT: its keys, every row's read / shown names, kind, lyrics, folder; problems;
   * joins: a copy of a song already there, a new song by a known artist, a new artist; review
     answers in DIR are read; a file that replaces a library file of the same name;
+  * (M9) the grouping takes its answers from song_catalog.library_answers (mocked here: the
+    library's packs and DIR's file, as the catalog build reads them), never from the file itself;
   * repairs, as sentences; exact copies by contents (a raw-deflated MIDI too), never grouping;
   * phase 1, no catalog, an unreadable one, a grouping that fails: joins left out, said so;
   * a .zip by the pack rules: entry names are names, unsafe ones are problems;
@@ -296,6 +298,40 @@ class TestFolder(AddCase):
                          "the answer joins it to Bruno Mars' song (one copy each: the shorter "
                          "names show, by the rules' tie-break)")
 
+    def test_the_answers_come_from_library_answers(self):
+        self.add("Someone Else - Totally Different.mp3")
+        joining = {"kind": "song: lyrics check of near-same titles", "action": "same song",
+                   "a": "", "b": "", "artist": "", "how": "", "check_id": "C1", "answer": "Y",
+                   "note": "", "proposal": "", "file": "check.csv", "id": "RA00001",
+                   "files_a": [BRUNO], "files_b": ["Someone Else - Totally Different.mp3"]}
+        real_group = sc._group
+        with mock.patch.object(pack.song_catalog, "library_answers",
+                               return_value=[joining]) as answers, \
+                mock.patch.object(pack.song_catalog, "_group", wraps=real_group) as group:
+            f = self.check()["files"][0]
+        self.assertEqual((f["song"]["copies"], f["song"]["new"]), (2, False),
+                         "the answer library_answers gives joins it to Bruno Mars' song")
+        answers.assert_called_once()
+        index, data_dir = answers.call_args[0][:2]
+        self.assertIsInstance(index, si.SongIndex)
+        self.assertEqual(data_dir, os.path.abspath(self.data))
+        self.assertEqual({e.filename for e in index.entries()},
+                         set(PACKED) | {os.path.basename(r) for r in OWN},
+                         "a scanned index of the library")
+        self.assertEqual(group.call_args[1]["answers"], [joining], "grouped with exactly those")
+
+    def test_the_data_folders_file_is_not_read_by_the_check(self):
+        self.add("Someone Else - Totally Different.mp3")
+        data = os.path.join(temp_dir(self), "data")
+        shutil.copytree(self.data, data)
+        write_answers(data, [["RA1", "song: lyrics check of near-same titles", "same song", "", "",
+                              "", "", "C1", "Y", "", "", "check.csv", "files", BRUNO,
+                              "Someone Else - Totally Different.mp3"]])
+        with mock.patch.object(pack.song_catalog, "library_answers", return_value=[]) as answers:
+            f = self.check(data=data)["files"][0]
+        self.assertEqual(f["song"]["new"], True, "only what library_answers gives is used")
+        self.assertEqual(answers.call_args[0][1], os.path.abspath(data))
+
     def test_replaces_and_exact_copies(self):
         self.add(ROXANNE, ROXANNE_BYTES)                       # the same name and bytes
         self.add("Copy - Roxanne.kar", ROXANNE_BYTES)           # another name, the same bytes
@@ -414,6 +450,10 @@ class TestNotGrouped(AddCase):
     def test_a_grouping_that_fails(self):
         self.add("101 - BEN&BEN - Leaves - SBA.kar", sl.midi_with_text("x"))
         with mock.patch.object(pack.song_catalog, "_group", side_effect=RuntimeError("bad rows")):
+            report = self.check()
+        self.assertIn(pack.NOTE_GROUPING_FAILED.format(why="bad rows"), report["files"][0]["notes"])
+        with mock.patch.object(pack.song_catalog, "library_answers",
+                               side_effect=RuntimeError("bad rows")):
             report = self.check()
         f = report["files"][0]
         self.assertEqual((report["phase"], f["song"], f["artist_new"]), (2, None, None))

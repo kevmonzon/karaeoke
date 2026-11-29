@@ -17,7 +17,9 @@ flags, unknown methods, unsafe names and bad CRCs can all be made on purpose):
   * the safety rules: unsafe names, encrypted entries, unsupported methods, non-zips, links;
   * re-stat before every read: a pack replaced or removed, a data/songs/ file edited or deleted;
   * INFLATE_CAP (declared and actual) and the CRC check;
-  * concurrent lookups and reads while scan() and pack re-scans swap the tables.
+  * concurrent lookups and reads while scan() and pack re-scans swap the tables;
+  * karaeoke-answers.csv (M9): never an entry nor a notice, a digest line, and read_answers():
+    the bytes as packed, None, IndexError and every refusal (read_manifest's checks).
 """
 
 import hashlib
@@ -1034,6 +1036,175 @@ class TestConcurrency(unittest.TestCase):
         index.scan()
         final = index.lookup("a.mid")
         self.assertEqual(index.inflate(final), sl.midi_with_text("old" * 30))   # i = 40 wrote versions[0]
+
+
+# ---------------------------------------------------------------- M9: karaeoke-answers.csv
+
+ANSWERS_CSV = ("﻿Answer id,Kind,Read as,A,B,Keyed by,Files A,Files B\r\n"
+               "RA00001,artist: one letter apart,merge,Taylor Swifft,Taylor Swift,names,,\r\n").encode("utf-8")
+
+
+class TestPackAnswers(unittest.TestCase):
+    """PACK_ANSWERS: never an entry (packs and data/songs/, any folder), never a notice of its own,
+    a line of its source's digest; SongIndex.read_answers() reads a pack's top-level one in place."""
+
+    def answers_of(self, *members):
+        lib = Lib(self)
+        lib.pack_bytes("p.zip", raw_zip(list(members) + [member("x.mid", sl.MIDI_BYTES)]))
+        return lib.index().read_answers(1)
+
+    def test_never_an_entry_in_a_pack(self):
+        lib = Lib(self)
+        lib.pack_bytes("p.zip", raw_zip([
+            member(si.PACK_ANSWERS, ANSWERS_CSV), member("sub/" + si.PACK_ANSWERS, ANSWERS_CSV),
+            member(si.PACK_MANIFEST, b"{}"), member("x.mid", b"MThd"),
+        ]))
+        index = lib.index()
+        self.assertEqual((index.notices, [e.filename for e in index.entries()]), ([], ["x.mid"]))
+        self.assertEqual(index.sources[1]["files"], 1)
+        self.assertIsNone(index.lookup(si.PACK_ANSWERS))
+
+    def test_never_a_notice_even_when_unreadable(self):
+        # a broken answers file is the catalog's to report (song_catalog.library_answers), once
+        lib = Lib(self)
+        lib.pack_bytes("p.zip", raw_zip([member(si.PACK_ANSWERS, ANSWERS_CSV, flags=0x1),
+                                         member("sub/" + si.PACK_ANSWERS, b"x", method=12, raw=b"BZh9"),
+                                         member("x.mid", b"MThd")]))
+        index = lib.index()
+        self.assertEqual((index.notices, [e.filename for e in index.entries()]), ([], ["x.mid"]))
+
+    def test_never_an_entry_in_data_songs(self):
+        lib = Lib(self)
+        lib.song(si.PACK_ANSWERS, ANSWERS_CSV)
+        lib.song("mine/" + si.PACK_ANSWERS, ANSWERS_CSV)
+        lib.song("mine/x.mp3", sl.MP3_BYTES)
+        index = lib.index()
+        self.assertIsNone(index.lookup(si.PACK_ANSWERS))
+        self.assertEqual([e.filename for e in index.entries()], ["x.mp3"])
+        self.assertEqual((index.notices, index.sources[0]["files"]), ([], 1))
+        self.assertIsNone(index.read_answers(0), "data/songs/ answers are never read")
+
+    def test_counts_in_the_digest(self):
+        def digest(lib):
+            return {s["path"]: s["digest"] for s in lib.index().sources}
+
+        lib = Lib(self)
+        song = member("x.mid", b"MThd")
+        lib.pack_bytes("p.zip", raw_zip([song]), BASE_MTIME)
+        bare = digest(lib)["song_packs/p.zip"]
+        lib.pack_bytes("p.zip", raw_zip([song, member(si.PACK_ANSWERS, ANSWERS_CSV)]), BASE_MTIME)
+        one = digest(lib)["song_packs/p.zip"]
+        lib.pack_bytes("p.zip", raw_zip([song, member(si.PACK_ANSWERS, ANSWERS_CSV + b"RA00002,x\r\n")]),
+                       BASE_MTIME)
+        two = digest(lib)["song_packs/p.zip"]
+        self.assertEqual(len({bare, one, two}), 3, "added answers and changed answers both change it")
+        crc = lambda d: "%08x" % (zlib.crc32(d) & 0xFFFFFFFF)     # noqa: E731
+        self.assertEqual(one, TestDigest.sha(["x.mid\0004\000%s\n" % crc(b"MThd"),
+                                              "%s\000%d\000%s\n" % (si.PACK_ANSWERS, len(ANSWERS_CSV),
+                                                                    crc(ANSWERS_CSV))]))
+        lib.song("x.mp3", sl.MP3_BYTES, BASE_MTIME)
+        before = digest(lib)["songs"]
+        lib.song(si.PACK_ANSWERS, ANSWERS_CSV, BASE_MTIME)
+        self.assertNotEqual(digest(lib)["songs"], before, "in data/songs/ too")
+
+    def test_the_bytes_exactly_stored_or_deflated_and_the_first_of_two(self):
+        self.assertEqual(self.answers_of(member(si.PACK_ANSWERS, ANSWERS_CSV)), ANSWERS_CSV)
+        self.assertEqual(self.answers_of(member(si.PACK_ANSWERS, ANSWERS_CSV, method=0)), ANSWERS_CSV)
+        self.assertTrue(ANSWERS_CSV.startswith(b"\xef\xbb\xbf"), "the BOM is the caller's to drop")
+        self.assertEqual(self.answers_of(member(si.PACK_ANSWERS, ANSWERS_CSV),
+                                         member(si.PACK_ANSWERS, b"second")), ANSWERS_CSV)
+        self.assertEqual(self.answers_of(member(si.PACK_ANSWERS, b"")), b"", "empty is the caller's")
+
+    def test_none_without_one_and_only_the_top_level_counts(self):
+        self.assertIsNone(self.answers_of())
+        self.assertIsNone(self.answers_of(member("sub/" + si.PACK_ANSWERS, ANSWERS_CSV)))
+        self.assertIsNone(self.answers_of(member(si.PACK_ANSWERS.upper(), ANSWERS_CSV)), "exact name")
+        lib = Lib(self)
+        lib.pack_bytes("p.zip", raw_zip([member(si.PACK_MANIFEST, b'{"format": 1}')]))
+        index = lib.index()
+        self.assertIsNone(index.read_answers(1))
+        self.assertEqual(index.read_manifest(1), {"format": 1}, "the manifest reader is unchanged")
+        for bad in (-1, 2):
+            with self.assertRaises(IndexError):
+                index.read_answers(bad)
+
+    def test_unreadable_is_a_value_error(self):
+        cases = {
+            "encrypted": member(si.PACK_ANSWERS, ANSWERS_CSV, flags=0x1),
+            "bzip2": member(si.PACK_ANSWERS, ANSWERS_CSV, method=12, raw=b"BZh9"),
+            "crc": member(si.PACK_ANSWERS, ANSWERS_CSV, crc=0x12345678),
+            "size": member(si.PACK_ANSWERS, ANSWERS_CSV, size=99),
+            "a corrupt deflate stream": member(si.PACK_ANSWERS, ANSWERS_CSV, raw=b"\xff" * 20),
+            "a truncated deflate stream": member(si.PACK_ANSWERS, ANSWERS_CSV, raw=deflate(ANSWERS_CSV)[:-4]),
+        }
+        for label, m in cases.items():
+            with self.subTest(label):
+                with self.assertRaises(ValueError):
+                    self.answers_of(m)
+
+    def test_the_inflate_cap(self):
+        lib = Lib(self)
+        body = ANSWERS_CSV + b"x" * 500
+        lib.pack_bytes("p.zip", raw_zip([member(si.PACK_ANSWERS, body)]))
+        index = lib.index()
+        with mock.patch.object(si, "INFLATE_CAP", 100):
+            with self.assertRaises(ValueError) as caught:
+                index.read_answers(1)
+        self.assertIn("INFLATE_CAP", str(caught.exception))
+        bomb = ANSWERS_CSV + b"x" * 5000
+        lib.pack_bytes("p.zip", raw_zip([member(si.PACK_ANSWERS, bomb, size=10, crc=0)]))
+        index = lib.index()
+        with mock.patch.object(si, "INFLATE_CAP", 1000):
+            with self.assertRaises(ValueError):
+                index.read_answers(1)
+
+    def test_a_pack_changed_or_gone_since_the_scan(self):
+        lib = Lib(self)
+        path = lib.pack_bytes("p.zip", raw_zip([member(si.PACK_ANSWERS, ANSWERS_CSV)]), BASE_MTIME)
+        index = lib.index()
+        changed = ANSWERS_CSV + b"RA00002,artist: one letter apart,keep apart,A,B,names,,\r\n"
+        lib.pack_bytes("p.zip", raw_zip([member(si.PACK_ANSWERS, changed)]), BASE_MTIME)
+        with self.assertRaises(ValueError):
+            index.read_answers(1)
+        self.assertEqual(lib.index().read_answers(1), changed)
+        index = lib.index()
+        os.remove(path)
+        with self.assertRaises(ValueError):
+            index.read_answers(1)
+        lib.pack_bytes("p.zip", b"not a zip any more")
+        with self.assertRaises(ValueError):
+            index.read_answers(1)
+
+    def test_a_pack_grown_since_the_scan_is_not_read_even_when_the_entry_still_reads(self):
+        # the answers' bytes are where the scan found them, but the pack is not the one scanned
+        lib = Lib(self)
+        body = raw_zip([member(si.PACK_ANSWERS, ANSWERS_CSV)])
+        lib.pack_bytes("p.zip", body, BASE_MTIME)
+        index = lib.index()
+        lib.pack_bytes("p.zip", body + b"\0" * 16, BASE_MTIME)
+        with self.assertRaises(ValueError) as caught:
+            index.read_answers(1)
+        self.assertIn("changed since the scan", str(caught.exception))
+        self.assertEqual(lib.index().read_answers(1), ANSWERS_CSV)
+
+    def test_a_pack_without_one_is_not_opened(self):
+        lib = Lib(self)
+        lib.pack_bytes("p.zip", raw_zip([member("x.mid", b"MThd")]))
+        index = lib.index()
+        with mock.patch.object(si, "_open_regular", side_effect=AssertionError("opened")):
+            self.assertIsNone(index.read_answers(1))
+            self.assertIsNone(index.read_manifest(1))
+
+    def test_reads_in_place(self):
+        lib = Lib(self)
+        lib.pack_bytes("p.zip", raw_zip([member(si.PACK_ANSWERS, ANSWERS_CSV),
+                                         member(si.PACK_MANIFEST, b'{"format": 1}')], zip64=True,
+                                        prefix=b"stub " * 7))
+        index = lib.index()
+        with mock.patch("zipfile.ZipFile.open", side_effect=AssertionError("zipfile.open")):
+            self.assertEqual(index.read_answers(1), ANSWERS_CSV)
+            self.assertEqual(index.read_manifest(1), {"format": 1})
+        self.assertEqual(sorted(os.listdir(lib.packs)), ["p.zip"])
 
 
 if __name__ == "__main__":

@@ -139,17 +139,39 @@ before one without; the lowest number.
 
 ## Your review answers
 
-`data/review-answers.csv` holds your answers to the grouping review. It is your own file, never
-committed, and every rebuild reads it. Answers name files by their **file name**, so they keep
-working when a file moves into a pack. The columns that matter for the lines below are *Kind*,
-*Read as*, *A*, *B*, *Keyed by*, *Files A* and *Files B*; any other column may stay empty.
+Your answers to the grouping review travel **inside the song packs**. Each pack carries, in a file
+`karaeoke-answers.csv` beside its song list, every answer keyed by artist names, every answer about
+one of its own files, and the few that name no file at all. Every rebuild reads them, so the song
+list groups your library exactly as you reviewed it, and a pack copied to another computer groups
+the same way there. Answers name files by their **file name**, so they keep working whichever pack
+or folder a file is in.
+
+To put your answers into packs you already have:
+
+```bash
+python3 tools/pack.py add-answers data/song_packs/*.zip --answers ~/review-answers.csv --out ~/new-packs
+```
+
+It writes a new pack of the same name for each zip into `~/new-packs`: the same songs, byte for byte
+(it checks that before each pack is put in place), plus the answers about it. Move the new packs over
+the old ones in `data/song_packs/`, then Rebuild. It refuses to replace a file without `--force`, and
+it writes into the packs' own folder only when `--out` is that folder and you add `--force`. A new
+pack gets them with `python3 tools/pack.py build … --answers ~/review-answers.csv`.
+
+**`data/review-answers.csv` is optional**: your own later fixes. It is your own file, never
+committed, and every rebuild reads it after the packs. A row with the same *Answer id* as an answer
+a pack carries replaces that answer; a row with a new id, or with no id, is added. The columns that
+matter for the lines below are *Answer id*, *Kind*, *Read as*, *A*, *B*, *Keyed by*, *Files A* and
+*Files B*; any other column may stay empty, and *Answer id* may be left out.
 
 ```csv
-Kind,Read as,A,B,Keyed by,Files A,Files B
-artist: one letter apart,keep apart,Vince Gill,Vince Hill,names,,
-artist: one letter apart,merge,Taylor Swifft,Taylor Swift,names,,
-song: lyrics check of near-same titles,same song,,,files,Rolling Stones - Satisfaction.mid,Rolling Stones - I Can't Get No Satisfaction.mid
+Answer id,Kind,Read as,A,B,Keyed by,Files A,Files B
+RA00012,artist: one letter apart,keep apart,Vince Gill,Vince Hill,names,,
+,artist: one letter apart,merge,Taylor Swifft,Taylor Swift,names,,
+,song: lyrics check of near-same titles,same song,,,files,Rolling Stones - Satisfaction.mid,Rolling Stones - I Can't Get No Satisfaction.mid
 ```
+
+Here `RA00012` changes the packs' answer of that id; the other two lines are new answers.
 
 - An **artist** line (*Kind* starts with `artist:`) names two spellings in *A* and *B*.
   `keep apart` keeps them two artists; `merge` makes them one.
@@ -157,6 +179,10 @@ song: lyrics check of near-same titles,same song,,,files,Rolling Stones - Satisf
   *Files B*, one per line inside the cell. `same song` makes them one song. `keep as two songs`
   answers the review's "the same song?" so it is not asked again. It cannot split files whose names
   already make them one song. For that, rename one of them (add a version in brackets, as above).
+
+A pack whose answers cannot be read, or a `data/review-answers.csv` that cannot be read, shows as a
+**problem** in Settings → Library. The songs still play, and the song list is grouped without those
+answers.
 
 ## Check files first
 
@@ -204,7 +230,8 @@ The app asks before it starts. Then it does this:
 
 1. It builds **`data/song_packs/<date>-my-songs.zip`** from everything in `data/songs/`
    (`-2`, `-3` … are added when that name is taken). In the pack the songs keep their songbook, My
-   songs.
+   songs, and the pack carries the answers in `data/review-answers.csv` about them (and those keyed
+   by artist names); `data/review-answers.csv` itself stays as it is.
 2. It checks the new pack **byte for byte** against your files.
 3. It moves the whole `data/songs/` folder in one step to **`data/.trash/<date>/songs`** (`songs-2`
    … when that is taken), and makes a new, empty `data/songs/`.

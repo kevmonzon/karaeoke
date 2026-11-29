@@ -5,7 +5,7 @@ song_catalog.py — builds data/song-catalog.json: the one catalog of song packs
 Never committed, never edited by hand; rebuilt on first server start when missing and from
 Settings → Library. Two phases, each written atomically (temp file + os.replace):
   phase 1  sources, files, notices — seconds; enough to play any song by /song/<filename>
-  phase 2  songs and artists from song_groups.group() with data/review-answers.csv — ~15-20 s
+  phase 2  songs and artists from song_groups.group() with the review answers — ~15-20 s
 
 DOCUMENT (format 1; compact JSON: no indentation, separators (",", ":"), ensure_ascii=False)
   {"format": 1, "built": "<ISO 8601 local time>", "phase": 1 | 2,
@@ -28,6 +28,7 @@ DOCUMENT (format 1; compact JSON: no indentation, separators (",", ":"), ensure_
                                                # (M7): copies[0] == plays_first
    "artists": [{"key", "name", "spellings"}] | null,
    "notices": [{"level": "problem" | "note", "path": str, "text": str}]}  # index + pairing + mp4
+                                                                           # + answers (M9)
 
 FILES come from SongIndex.entries(), paired per (source, folder) with song_files.pair_files();
 lyrics files paired to a song are not "files" of their own. MP4_FAMILY entries that are stored are
@@ -61,6 +62,15 @@ docstring for the whole shape):
   "songbook" (M8) is the source of the pack's UNTAGGED files: a packed "My songs" file
   (tools/pack.py my-songs writes "MY") keeps source "MY". A songbook tag in a filename still wins.
   It must be one of song_files.SONGBOOK_TAGS ("" or absent: none); anything else is malformed.
+  "answers" (M9: how many rows the pack's karaeoke-answers.csv holds) is one of the keys ignored
+  here; the answers themselves are read from that file (REVIEW ANSWERS).
+
+REVIEW ANSWERS (M9): the rows song_groups.group() gets are library_answers(): the answers every
+pack carries (karaeoke-answers.csv at its top level, written by tools/pack.py) merged with
+data/review-answers.csv when there is one (your own later fixes: its row wins over a pack's with
+the same Answer id; new ids are added). build() reads them once, before phase 1, with its own
+index; a pack's malformed answers (or a data file that cannot be read) -> one problem at that
+file's path, NOTICE_BAD_ANSWERS, in both phases, and the build goes on without those rows.
 
 Filled in (M4, lane B):
   * Notices are sorted by path, then text (as SongIndex.notices). The bad-manifest problem's path
@@ -85,10 +95,13 @@ Stdlib only, Python 3.7+. Author: Elaina, the Ashen Engineer
 
 from __future__ import annotations
 
+import csv
 import datetime
+import io
 import json
 import math
 import os
+import re
 import tempfile
 
 import song_facts
@@ -102,6 +115,10 @@ ANSWERS_NAME = "review-answers.csv"
 FORMAT = 1
 SONGBOOK_ORDER = ("MY", "SBA", "MIDI", "SBB", "SBC")
 NOTICE_BAD_MANIFEST = "the pack's song list cannot be read; facts left out"
+NOTICE_BAD_ANSWERS = "the review answers cannot be read; not used for grouping"   # M9
+# M9: a pack's karaeoke-answers.csv must have these columns (tools/pack.py writes the review file's
+# whole header); without one the pack's answers are malformed (library_answers).
+PACK_ANSWER_COLUMNS = (song_groups.ANSWER_ID, "Keyed by", "Files A", "Files B")
 
 # ---------------------------------------------------------------- private constants
 
@@ -110,6 +127,70 @@ _PROGRESS_EVERY = 2000                      # phase 1 reports about every this m
 _FACTS_PROGRESS_EVERY = 100                 # … and every this many data/songs/ files it reads (M8)
 _HEALTH = ("ok", "check", "broken")
 _SONGBOOK_RANK = {tag: i for i, tag in enumerate(SONGBOOK_ORDER)}
+_DIGIT_RUN = re.compile(r"([0-9]+)")
+
+
+def library_answers(index, data_dir: str, report=None) -> list:
+    """The review answers the library carries, as song_groups.read_review_answers() rows (plus
+    "id": the "Answer id" cell): every pack's karaeoke-answers.csv (song_index.PACK_ANSWERS), then
+    data_dir/review-answers.csv when present; ONE row per Answer id — the data file's row wins
+    over a pack's, among packs the first in the index's winning order wins; rows without an id are
+    all kept; the result ordered by Answer id (natural order: RA00002 < RA00010), rows without an
+    id after them in the order read. Unreadable or malformed answers are a "problem" notice
+    through report(notice) (when given), never an exception. Grouping with these rows reproduces
+    the review exactly.
+    (M9, lane B.) `index` is a scanned song_index.SongIndex, read in place
+    (SongIndex.read_answers). Inside one file the first row of an id counts. A pack's answers are
+    read whole or not at all: bytes that cannot be read, text that is not UTF-8, a CSV the csv
+    module cannot read, or a header without PACK_ANSWER_COLUMNS -> one notice at
+    "<pack path>/karaeoke-answers.csv" and none of that pack's rows. The data file is your own and
+    may be shorter (ADDING-SONGS.md: no "Answer id" column at all is fine); only one that cannot be
+    read is a notice, at "review-answers.csv". Notices: {"level": "problem", "path": str,
+    "text": NOTICE_BAD_ANSWERS}."""
+    def problem(path):
+        if report is not None:
+            report(_notice("problem", path, NOTICE_BAD_ANSWERS))
+
+    packs = []                              # each pack's rows, in the index's winning order
+    for i, row in enumerate(index.sources):
+        try:
+            raw = index.read_answers(i)
+            if raw is not None:
+                packs.append(_pack_answers(raw))
+        except (OSError, ValueError, IndexError, csv.Error):
+            problem(row["path"] + "/" + song_index.PACK_ANSWERS)
+    own = []
+    path = os.path.join(os.path.abspath(data_dir), ANSWERS_NAME)
+    if os.path.isfile(path):
+        try:
+            own = song_groups.read_review_answers(path)
+        except (OSError, ValueError, csv.Error):
+            problem(ANSWERS_NAME)
+    by_id = {}
+    for rows in [own] + packs:              # who wins an id: the data file, then the packs in order
+        for r in rows:
+            if r.get("id"):
+                by_id.setdefault(r["id"], r)
+    loose = [r for rows in packs + [own] for r in rows if not r.get("id")]   # the order read
+    return sorted(by_id.values(), key=lambda r: _natural(r["id"])) + loose
+
+
+def _pack_answers(raw: bytes) -> list:
+    """A pack's karaeoke-answers.csv bytes -> song_groups.parse_review_answers() rows; ValueError
+    (or csv.Error) when it is not UTF-8 or its header lacks one of PACK_ANSWER_COLUMNS."""
+    text = raw.decode("utf-8-sig")
+    header = next(csv.reader(io.StringIO(text, newline="")), None)
+    missing = [c for c in PACK_ANSWER_COLUMNS if header is None or c not in header]
+    if missing:
+        raise ValueError("pack answers without the column(s) %s" % ", ".join(missing))
+    return song_groups.parse_review_answers(text)
+
+
+def _natural(answer_id: str) -> tuple:
+    """Natural order of Answer ids: digit runs compare as numbers (RA00002 < RA9 < RA00010), the
+    text itself breaks a tie (RA2 / RA02)."""
+    parts = _DIGIT_RUN.split(answer_id)
+    return tuple(int(p) if i % 2 else p for i, p in enumerate(parts)), answer_id
 
 
 def build(data_dir: str, *, index=None, progress=None, phase2: bool = True) -> dict:
@@ -128,14 +209,20 @@ def build(data_dir: str, *, index=None, progress=None, phase2: bool = True) -> d
 
     own = any(row["path"] == song_index.SONGS_DIR and row["files"] for row in index.sources)
     cache = _previous_facts(path) if own else {}        # the facts of data/songs/ files, by file
+    # The answers first, like the manifests, before any read below can make the index re-scan a
+    # pack; their notices are the library's, so both phases list them.
+    answer_notices = []
+    answers = library_answers(index, data_dir, answer_notices.append)
     sources, files, notices = _read_files(index, report, cache=cache)
+    if answer_notices:
+        notices = sorted(notices + answer_notices, key=lambda n: (n["path"], n["text"], n["level"]))
     doc = _document(built, 1, sources, files, None, None, notices)
     _write_atomic(path, doc)
     if not phase2:
         return doc
 
     report(2, 0, len(files))                # the phase-1 file is on disk from here on
-    songs, artists = _group(data_dir, files, report)
+    songs, artists = _group(data_dir, files, report, answers=answers)
     doc = _document(built, 2, sources, files, songs, artists, notices)
     _write_atomic(path, doc)
     report.finish(2)
@@ -429,10 +516,13 @@ def _facts_of(row) -> dict:
 # ---------------------------------------------------------------- phase 2: songs and artists
 
 
-def _group(data_dir, files, report) -> tuple:
-    """(songs, artists) from song_groups.group() over `files`; sets each file's "song"."""
-    answers_path = os.path.join(data_dir, ANSWERS_NAME)
-    answers = song_groups.read_review_answers(answers_path) if os.path.exists(answers_path) else []
+def _group(data_dir, files, report, answers=None) -> tuple:
+    """(songs, artists) from song_groups.group() over `files`; sets each file's "song".
+    answers: the review answers to group with, used exactly as given (nothing is read); None reads
+    the library's own: library_answers(song_index.SongIndex(data_dir).scan(), data_dir), its
+    notices dropped (build() reads them once, with its own index, and keeps the notices)."""
+    if answers is None:
+        answers = library_answers(song_index.SongIndex(data_dir).scan(), data_dir)
     # The label is the file's place in ONE fixed order, MIDI by filename, then audio, then video,
     # whatever packs or folders hold them. group() reads files in label order and ties between
     # equally common spellings follow it, so shown names never move when packs are rearranged.

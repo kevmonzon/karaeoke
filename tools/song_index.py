@@ -4,7 +4,8 @@ song_index.py — every song file the server may serve, found by filename, read 
 
 Two kinds of source, both under DATA_DIR:
   data/songs/            your own files, any sub-folders; walked, never changed
-  data/song_packs/*.zip  ordinary zips (song files + an optional karaeoke-pack.json); NEVER extracted
+  data/song_packs/*.zip  ordinary zips (song files + an optional karaeoke-pack.json and
+                         karaeoke-answers.csv); NEVER extracted
 
 The index maps a filename (compared by song_files.norm_name) to exactly one Entry. The same name in
 several places follows one order: data/songs/ first, then the packs newest first (by modified time,
@@ -25,6 +26,9 @@ Safety (the server relies on these):
     data/songs/ that vanished or changed is re-stat-ed the same way. Reads go by offset (os.pread or
     seek+read on a file opened per request); no zip member is ever written to disk.
   * Inflating is capped: inflate() refuses an entry whose declared or actual size passes INFLATE_CAP.
+  * karaeoke-pack.json and karaeoke-answers.csv (PACK_MANIFEST, PACK_ANSWERS) are never entries,
+    in any folder of a pack or of data/songs/, so they are never served and never a notice; they
+    count in their source's digest. read_manifest() / read_answers() read a pack's top-level ones.
 
 Stdlib only, Python 3.7+. Pure logic: no HTTP here (serve.py owns /song/<filename>).
 Author: Elaina, the Ashen Engineer
@@ -48,6 +52,8 @@ from song_files import IGNORE_NAMES, norm_name
 PACK_DIR = "song_packs"
 SONGS_DIR = "songs"
 PACK_MANIFEST = "karaeoke-pack.json"     # read by later steps; never served, never a song
+PACK_ANSWERS = "karaeoke-answers.csv"    # M9: the review answers a pack carries; never served, never a song
+_NOT_SONGS = frozenset((PACK_MANIFEST, PACK_ANSWERS))   # never entries, yet digest lines (Safety)
 INFLATE_CAP = 32 * 1024 * 1024            # bytes; lyrics and MIDI are far smaller
 
 # Notice texts (exact strings, shared with the catalog and the tests). {other} is a source path.
@@ -290,9 +296,9 @@ class _Source:
     """One source (data/songs/ or one pack) as scanned: never changed once readers can see it."""
 
     __slots__ = ("label", "path", "pack", "size", "mtime_ns", "mtime", "index", "candidates",
-                 "by_rel", "notices", "digest")
+                 "by_rel", "notices", "digest", "tops")
 
-    def __init__(self, label, path, pack, st, candidates, notices, lines):
+    def __init__(self, label, path, pack, st, candidates, notices, lines, tops=None):
         self.label = label                      # "songs" or "song_packs/<name>.zip"
         self.path = path
         self.pack = pack
@@ -307,6 +313,9 @@ class _Source:
             self.by_rel.setdefault(e._rel, e)
         self.notices = tuple(notices)
         self.digest = _digest(lines)
+        # A pack's first top-level PACK_MANIFEST / PACK_ANSWERS as the scan read them from its
+        # central directory: name -> (flag_bits, method, size, crc, header offset, compressed size)
+        self.tops = dict(tops or {})
 
     def _indexed(self, index: int) -> "_Source":
         """This source numbered `index`. A fresh source is numbered in place (no reader has it
@@ -469,61 +478,17 @@ class SongIndex:
 
     def read_manifest(self, source: int):
         """The PACK_MANIFEST at the top level of pack `source` (an index into sources), parsed:
-        a dict, or None for data/songs/ and for a pack without one. Read in place with the same
-        checks as a song entry (not encrypted, stored or deflated, the local header, INFLATE_CAP,
-        the zip CRC-32), from the pack exactly as scanned: one whose size or mtime changed since
-        the scan is not read (scan again). The first top-level entry of that name counts, as for
-        songs. Raises ValueError when it cannot be read (any of those checks, the pack gone or
-        changed, text that is not UTF-8 JSON, JSON that is not an object) and IndexError for a
-        source that does not exist. Shape checks are the caller's (song_catalog.py)."""
-        state = self._state
-        if not 0 <= source < len(state.sources):
-            raise IndexError("no source %d" % source)
-        src = state.sources[source]
-        if not src.pack:
+        a dict, or None for data/songs/ and for a pack without one (as scanned: such a pack is not
+        opened). Read in place with the same checks as a song entry (not encrypted, stored or
+        deflated, the local header, INFLATE_CAP, the zip CRC-32), from the pack exactly as
+        scanned, where the scan found it: one whose size or mtime changed since the scan is not
+        read (scan again). The first top-level entry of that name counts, as for songs. Raises
+        ValueError when it cannot be read (any of those checks, the pack gone or changed, text
+        that is not UTF-8 JSON, JSON that is not an object) and IndexError for a source that does
+        not exist. Shape checks are the caller's (song_catalog.py)."""
+        data = self._read_top(source, PACK_MANIFEST, "the song list")
+        if data is None:
             return None
-        try:
-            fd, st = _open_regular(src.path)
-        except OSError as exc:
-            raise ValueError("the pack cannot be opened: %s" % exc) from exc
-        if fd is None:
-            raise ValueError("the pack is gone since the scan")
-        try:
-            fh = os.fdopen(fd, "rb")
-        except Exception:  # noqa: BLE001
-            os.close(fd)
-            raise
-        with fh:
-            if (st.st_size, st.st_mtime_ns) != (src.size, src.mtime_ns):
-                raise ValueError("the pack changed since the scan")
-            try:
-                with zipfile.ZipFile(fh) as zf:
-                    infos = zf.infolist()
-            except Exception as exc:  # noqa: BLE001  — as _scan_pack: any failure is one refusal
-                raise ValueError("not a readable zip") from exc
-            info = next((i for i in infos if _entry_name(i) == PACK_MANIFEST), None)
-            if info is None:
-                return None
-            if info.flag_bits & _FLAG_ENCRYPTED:
-                raise ValueError("the song list is encrypted")
-            if info.compress_type not in (_STORED, _DEFLATED):
-                raise ValueError("the song list uses an unsupported compression method")
-            entry = Entry(PACK_MANIFEST, "", src.path, info.file_size, info.compress_type,
-                          "%08x" % info.CRC,
-                          zip_fields=(info.header_offset, info.compress_size, info.CRC,
-                                      st.st_size, st.st_mtime_ns))
-            if entry.size > INFLATE_CAP or entry._csize > INFLATE_CAP:
-                raise ValueError("the song list declares more than INFLATE_CAP (%d bytes)"
-                                 % INFLATE_CAP)
-            raw = _pread(fh.fileno(), _data_offset(fh.fileno(), entry), entry._csize)
-        if len(raw) != entry._csize:
-            raise ValueError("short read: the pack is shorter than its scan")
-        data = _inflate_raw(raw) if entry.method == _DEFLATED else raw
-        if len(data) != entry.size:
-            raise ValueError("the song list is %d bytes, its zip entry says %d"
-                             % (len(data), entry.size))
-        if (zlib.crc32(data) & 0xFFFFFFFF) != entry._crc:
-            raise ValueError("CRC-32 mismatch")
         try:
             doc = json.loads(data.decode("utf-8-sig"))
         except RecursionError as exc:          # "[[[[…" nested past the parser's limit
@@ -531,6 +496,61 @@ class SongIndex:
         if not isinstance(doc, dict):
             raise ValueError("the song list is not a JSON object")
         return doc
+
+    def read_answers(self, source: int):
+        """The PACK_ANSWERS at the top level of pack `source` (an index into sources): its bytes
+        exactly as packed (a UTF-8 review-answers CSV, BOM and all), or None for data/songs/ and
+        for a pack without one. Read in place with read_manifest()'s checks (the first top-level
+        entry of that name; not encrypted, stored or deflated, the local header, INFLATE_CAP, the
+        zip CRC-32; the pack exactly as scanned). Raises ValueError when it cannot be read and
+        IndexError for a source that does not exist. Decoding and parsing are the caller's
+        (song_catalog.library_answers)."""
+        return self._read_top(source, PACK_ANSWERS, "the review answers")
+
+    def _read_top(self, source: int, name: str, what: str):
+        """The bytes of the first top-level entry `name` of pack `source`, checked as read_manifest
+        says; None for data/songs/ and for a pack whose scan found none (then the pack is not even
+        opened). Where the entry sits comes from the scan (_Source.tops), so the central directory
+        is not read again: the pack must still be exactly as scanned (size + mtime_ns), the same
+        check every song read makes. `what` names the entry in errors."""
+        state = self._state
+        if not 0 <= source < len(state.sources):
+            raise IndexError("no source %d" % source)
+        src = state.sources[source]
+        top = src.tops.get(name) if src.pack else None
+        if top is None:
+            return None
+        flags, method, size, crc, offset, csize = top
+        try:
+            fd, st = _open_regular(src.path)
+        except OSError as exc:
+            raise ValueError("the pack cannot be opened: %s" % exc) from exc
+        if fd is None:
+            raise ValueError("the pack is gone since the scan")
+        try:
+            if (st.st_size, st.st_mtime_ns) != (src.size, src.mtime_ns):
+                raise ValueError("the pack changed since the scan")
+            if flags & _FLAG_ENCRYPTED:
+                raise ValueError("%s is encrypted" % what)
+            if method not in (_STORED, _DEFLATED):
+                raise ValueError("%s uses an unsupported compression method" % what)
+            entry = Entry(name, "", src.path, size, method, "%08x" % crc,
+                          zip_fields=(offset, csize, crc, st.st_size, st.st_mtime_ns))
+            if entry.size > INFLATE_CAP or entry._csize > INFLATE_CAP:
+                raise ValueError("%s declares more than INFLATE_CAP (%d bytes)"
+                                 % (what, INFLATE_CAP))
+            raw = _pread(fd, _data_offset(fd, entry), entry._csize)
+        finally:
+            os.close(fd)
+        if len(raw) != entry._csize:
+            raise ValueError("short read: the pack is shorter than its scan")
+        data = _inflate_raw(raw) if entry.method == _DEFLATED else raw
+        if len(data) != entry.size:
+            raise ValueError("%s is %d bytes, its zip entry says %d"
+                             % (what, len(data), entry.size))
+        if (zlib.crc32(data) & 0xFFFFFFFF) != entry._crc:
+            raise ValueError("CRC-32 mismatch")
+        return data
 
     # ------------------------------------------------------------ reading
 
@@ -645,7 +665,7 @@ class SongIndex:
                 except OSError:
                     continue                    # vanished while walking
                 lines.append(_digest_line(rel, st.st_size, st.st_mtime_ns))
-                if name == PACK_MANIFEST:
+                if name in _NOT_SONGS:
                     continue
                 found.append(Entry(name, folder, de.path, st.st_size, _STORED,
                                    "%d-%d" % (st.st_size, st.st_mtime_ns // 1000000000),
@@ -699,7 +719,7 @@ class SongIndex:
 
     @staticmethod
     def _pack_source(label: str, path: str, st, infos) -> _Source:
-        found, notices, lines = [], [], []
+        found, notices, lines, tops = [], [], [], {}
         for info in infos:
             name = _entry_name(info)
             if name.endswith("/"):
@@ -713,7 +733,10 @@ class SongIndex:
             if _is_skipped(filename):
                 continue
             lines.append(_digest_line(name, info.file_size, crc))
-            if filename == PACK_MANIFEST:
+            if filename in _NOT_SONGS:
+                if not folder:                  # the one read_manifest / read_answers read: the first
+                    tops.setdefault(filename, (info.flag_bits, info.compress_type, info.file_size,
+                                               info.CRC, info.header_offset, info.compress_size))
                 continue
             if info.flag_bits & _FLAG_ENCRYPTED:
                 notices.append(_notice("problem", label + "/" + name, NOTICE_ENCRYPTED))
@@ -724,4 +747,4 @@ class SongIndex:
             found.append(Entry(filename, folder, path, info.file_size, info.compress_type, crc,
                                zip_fields=(info.header_offset, info.compress_size, info.CRC,
                                            st.st_size, st.st_mtime_ns)))
-        return _Source(label, path, True, st, found, notices, lines)
+        return _Source(label, path, True, st, found, notices, lines, tops)

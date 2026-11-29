@@ -13,7 +13,10 @@ three files named below, and writes nothing (not even song-catalog.json).
      copy of a name shadowed elsewhere). One entry per song file (an audio song is its audio file;
      its lyrics are not an entry of their own). Prints the sources and the index's notices;
   2. labels each entry with its masterlist row number (joined by filename) and runs group() with
-     the review answers (the rows group() gets are the app's rows, only the labels differ);
+     the review answers (the rows group() gets are the app's rows, only the labels differ). The
+     answers are --answers when given; without it (M9) the ones the app uses:
+     song_catalog.library_answers() — every pack's karaeoke-answers.csv merged with
+     DATA_DIR/review-answers.csv when there is one — and their problems are printed;
   3. compares the result with the reviewed build (--oracle: 2026-11-29-karaeoke-song-groups-*.csv).
      It must be EXACT: the same files per song; per song the same Title, Version, From show and
      Artist (and the other name columns of the Songs sheet); the same song order; the same artist
@@ -36,7 +39,7 @@ not at all, and both must have the same extension; otherwise nothing runs (exit 
 
 Run:
   KARAEOKE_DATA_DIR=/path/to/data python3 tools/check-library-groups.py \\
-      --answers .../2026-11-29-review-answers.csv \\
+      [--answers .../2026-11-29-review-answers.csv] \\
       --masterlist .../2026-11-26-karaeoke-masterlist-songs.csv \\
       --oracle .../2026-11-26-karaeoke-masterlist \\
       [--renamed 'OLD NAME.kar=NEW NAME.kar']
@@ -87,10 +90,19 @@ def _quiet(*_args, **_kw):
     """song_catalog's progress hook, silenced."""
 
 
-def list_library():
-    """(sources, files, notices): the app's phase-1 catalog of DATA_DIR, read in place."""
-    index = si.SongIndex(DATA_DIR).scan()
+def list_library(index=None):
+    """(sources, files, notices): the app's phase-1 catalog of DATA_DIR, read in place (through
+    `index`, a scanned song_index.SongIndex of DATA_DIR; a fresh one when None)."""
+    if index is None:
+        index = si.SongIndex(DATA_DIR).scan()
     return sc._read_files(index, _quiet)
+
+
+def library_answers(index) -> tuple:
+    """(answers, problems): the review answers the app groups DATA_DIR with
+    (song_catalog.library_answers over `index`) and the notices it found reading them."""
+    problems = []
+    return sc.library_answers(index, DATA_DIR, problems.append), problems
 
 
 def parse_renamed(value: str) -> tuple:
@@ -141,7 +153,7 @@ def apply_renames(sources: list, files: list, renames: list) -> list:
 
 def app_group(files: list, answers: list) -> tuple:
     """(rows, result): group() exactly as song_catalog._group() calls it on these catalog files —
-    its rows, its labels — but with these review answers (the app reads its own from DATA_DIR).
+    its rows, its labels — with these review answers (handed to _group, so it reads none).
     result is group()'s own return value, "anchor" included."""
     seen = {}
     real = sg.group
@@ -152,7 +164,7 @@ def app_group(files: list, answers: list) -> tuple:
         return seen["result"]
     sg.group = run                          # song_catalog calls song_groups.group by module
     try:
-        sc._group(DATA_DIR, [dict(f) for f in files], _quiet)
+        sc._group(DATA_DIR, [dict(f) for f in files], _quiet, answers=answers)
     finally:
         sg.group = real
     return seen["rows"], seen["result"]
@@ -290,7 +302,8 @@ def counts(snap: dict) -> str:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--answers", required=True, help="the review answers, keyed by filename")
+    ap.add_argument("--answers", help="the review answers, keyed by filename (default: the ones the "
+                                      "library carries, as the app reads them: song_catalog.library_answers)")
     ap.add_argument("--masterlist", required=True, help="today's masterlist (columns row, filename)")
     ap.add_argument("--oracle", required=True, help="folder holding %s-*.csv" % ORACLE_STEM)
     ap.add_argument("--renamed", action="append", default=[], metavar="OLD=NEW",
@@ -302,7 +315,7 @@ def main(argv=None) -> int:
         print(exc, file=sys.stderr)
         return 2
     for p in (a.answers, a.masterlist):
-        if not os.path.isfile(p):
+        if p is not None and not os.path.isfile(p):
             print("missing input: %s" % p, file=sys.stderr)
             return 2
     if not os.path.isdir(a.oracle):
@@ -312,7 +325,8 @@ def main(argv=None) -> int:
     t_all = time.perf_counter()
 
     t = time.perf_counter()
-    sources, catalog_files, notices = list_library()
+    index = si.SongIndex(DATA_DIR).scan()
+    sources, catalog_files, notices = list_library(index)
     print("DATA_DIR %s" % DATA_DIR)
     per_source = Counter(f["from"] for f in catalog_files)
     print("library: %s song files from %d sources · read as the app does in %.1f s" % (
@@ -351,10 +365,18 @@ def main(argv=None) -> int:
         return 1
 
     t = time.perf_counter()
-    answers = sg.read_review_answers(a.answers)
-    print("answers: %s (%s keyed by files) · read in %.1f s" % (
+    if a.answers is not None:
+        answers, answer_problems, came_from = sg.read_review_answers(a.answers), [], a.answers
+    else:
+        answers, answer_problems = library_answers(index)
+        own = os.path.isfile(os.path.join(DATA_DIR, sc.ANSWERS_NAME))
+        came_from = "the library, as the app reads them (the song packs%s)" % (
+            " + " + sc.ANSWERS_NAME if own else "")
+    print("answers: %s (%s keyed by files) from %s · read in %.1f s" % (
         format(len(answers), ","), format(sum(1 for x in answers if x["files_a"] is not None), ","),
-        time.perf_counter() - t))
+        came_from, time.perf_counter() - t))
+    for n in answer_problems:
+        print("      problem: %s: %s" % (n["path"], n["text"]))
 
     t = time.perf_counter()
     oracle = snapshot_oracle(a.oracle)

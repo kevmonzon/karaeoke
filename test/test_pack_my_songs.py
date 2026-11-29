@@ -16,6 +16,9 @@ song_facts.file_facts is a stand-in that records its calls.
   * ids stay kind + filename, and the catalog reads the packed files as the same songs;
   * refusals, an empty songs/, a failed verify, a crash while writing, a move that fails, facts
     that fail: nothing written, nothing moved; the result's paths are relative to the data folder;
+  * the review answers (M9): the pack carries the rows of data/review-answers.csv naming its
+    files, every row by names and every row naming no file; the file itself stays as it is;
+    answers that cannot be read: nothing written, nothing moved;
   * the command line.
 """
 
@@ -42,6 +45,7 @@ import song_catalog as sc  # noqa: E402
 import song_facts  # noqa: E402
 import song_files as sf  # noqa: E402
 import song_index as si  # noqa: E402
+import test_pack_answers as tpa  # noqa: E402  (M9: the review-answers helpers)
 from test_song_catalog import fake_group  # noqa: E402
 
 DATE = "2026-11-29"
@@ -330,6 +334,60 @@ class TestNothingDone(MySongsCase):
                                      out_stream=io.StringIO())
         self.assertEqual(code, 2)
         self.assertEqual(listing(self.packs), [])
+
+
+# ---------------------------------------------------------------- the review answers (M9)
+
+
+class TestAnswers(MySongsCase):
+    def write_answers(self, rows, **kw):
+        path = os.path.join(self.data, sc.ANSWERS_NAME)
+        return path, tpa.write_answers(path, rows, **kw)
+
+    def test_the_pack_carries_the_answers_naming_its_files(self):
+        rows = [tpa.answer("RA00001", "names", a="Ben&Ben", b="Ben & Ben"),
+                tpa.answer("RA00002", "files", ["Ben&Ben - Leaves.mp3"], ["Elsewhere - Song.mp3"]),
+                tpa.answer("RA00003", "files", ["Elsewhere - Song.mp3"]),
+                tpa.answer("RA00004", "files", (), [sl.SHARED_LYRICS + ".lrc"]),
+                tpa.answer("RA00005", "files")]
+        path, data = self.write_answers(rows)
+        code, result, text = self.run_my_songs()
+        self.assertEqual(code, 0, text)
+        zpath = os.path.join(self.packs, PACK)
+        carried = tpa.answers_in(zpath)
+        self.assertEqual(carried, tpa.csv_bytes([rows[0], rows[1], rows[3], rows[4]]))
+        with zipfile.ZipFile(zpath) as zf:
+            doc = json.loads(zf.read(pack.MANIFEST))
+        self.assertEqual(doc["answers"], 4)
+        self.assertEqual(list(doc)[-2:], ["answers", "files"])
+        with open(path, "rb") as fh:
+            self.assertEqual(fh.read(), data, "data/review-answers.csv is left as it is")
+        self.assertNotIn(sc.ANSWERS_NAME, tree(os.path.join(self.data, pack.TRASH_DIR)))
+        self.assertIn("4 answers (1 by names · 3 by files)", text)
+        self.assertEqual(pack.verify([zpath], [os.path.join(self.data, result["trash"])],
+                                     out_stream=io.StringIO()), 0)
+
+    def test_no_review_answers_no_answers_entry(self):
+        code, _result, text = self.run_my_songs()
+        self.assertEqual(code, 0, text)
+        zpath = os.path.join(self.packs, PACK)
+        self.assertIsNone(tpa.answers_in(zpath))
+        with zipfile.ZipFile(zpath) as zf:
+            self.assertNotIn("answers", json.loads(zf.read(pack.MANIFEST)))
+
+    def test_answers_that_cannot_be_read(self):
+        path, data = self.write_answers([tpa.answer("RA1", "names")],
+                                        header=[c for c in tpa.HEADER if c != "Keyed by"])
+        songs, packs = tree(self.songs), listing(self.packs)
+        code, result, text = self.run_my_songs()
+        self.assertEqual(code, 1, text)
+        self.assertIn('no "Keyed by" column', result["error"])
+        self.assertIn("nothing written, nothing moved", result["error"])
+        self.assertNotIn(self.data, result["error"], "paths relative to the data folder")
+        self.assertEqual(self.calls, [], "no facts are read")
+        self.assert_nothing_done(songs, packs)
+        with open(path, "rb") as fh:
+            self.assertEqual(fh.read(), data)
 
 
 # ---------------------------------------------------------------- the command line
