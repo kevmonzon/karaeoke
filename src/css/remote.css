@@ -232,7 +232,8 @@ input[type="range"] { width: 100%; accent-color: var(--accent); height: 30px; }
 /* --- Bottom tab bar --- */
 .tabbar {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 10;
-  display: grid; grid-template-columns: repeat(5, 1fr);
+  /* One column per SHOWN tab: five, or six with the Host tab of an unlocked phone (§5.59). */
+  display: grid; grid-auto-flow: column; grid-auto-columns: 1fr;
   background: var(--panel); border-top: 1px solid var(--line);
   padding-bottom: env(safe-area-inset-bottom);
 }
@@ -242,6 +243,7 @@ input[type="range"] { width: 100%; accent-color: var(--accent); height: 30px; }
 }
 .tabbar .tab .ti { font-size: 20px; }
 .tabbar .tab.active { color: var(--accent); }
+.tabbar .tab[hidden] { display: none; }   /* .tab's own display:flex would beat the UA's [hidden] */
 
 /* --- Room gate (shown until a valid room code is entered) --- */
 .gate { position: fixed; inset: 0; z-index: 100; background: var(--bg);
@@ -409,3 +411,40 @@ body.kiosk .toast { bottom: calc(16px + env(safe-area-inset-bottom)); }
 .swatch[aria-pressed="true"] { box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--ink); }
 .swatch:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 #s-color { width: 56px; height: 36px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: none; }
+
+/* --- Host password + Host settings tab (Rae, 2026-11-30 — §5.59) --- */
+body.connected #admin-gate:not([hidden]) { display: flex; }
+#admin-gate[hidden] { display: none; }
+#admin-gate { z-index: 101; }   /* above the name prompt it may follow */
+#admin-pass { width: 100%; text-align: center; font-size: 20px; padding: 14px; border-radius: 12px;
+  border: 1px solid var(--line); background: var(--panel-2); color: var(--ink); }
+#admin-pass:focus { border-color: var(--accent); outline: none; }
+.gate-alt { width: 100%; margin-top: 10px; padding: 12px; border-radius: 12px; border: 1px solid var(--line);
+  background: none; color: var(--ink); font-size: 15px; cursor: pointer; }
+.adm-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin: 2px 0 10px; }
+.adm-head h3 { margin: 0; font-size: 17px; }
+.adm-head .hint { margin: 4px 0 0; }
+.adm-head .btn { flex: 0 0 auto; min-height: 44px; }
+#adm-search { width: 100%; padding: 11px 13px; border-radius: 12px; border: 1px solid var(--line);
+  background: var(--panel-2); color: var(--ink); font-size: 16px; margin-bottom: 12px; }
+#adm-search:focus { border-color: var(--accent); outline: none; }
+#adm-empty[hidden] { display: none; }
+.adm-cat { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; margin-bottom: 10px; }
+.adm-cat[hidden] { display: none; }
+.adm-cat > summary { padding: 14px 16px; font-weight: 700; font-size: 15px; cursor: pointer; min-height: 44px; }
+.adm-cat[open] > summary { border-bottom: 1px solid var(--line); }
+.adm-sec { padding: 6px 16px 10px; }
+.adm-sec[hidden] { display: none; }
+.adm-sec + .adm-sec { border-top: 1px solid var(--line); }
+.adm-sec h4 { margin: 8px 0 2px; font-size: 13px; color: var(--muted); font-weight: 700; letter-spacing: .3px; }
+.adm-sec h4 em { font-style: normal; font-weight: 400; }
+.adm-sub { margin: 10px 0 0; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; }
+.adm-sub[hidden], .adm-row[hidden] { display: none; }
+.adm-row > span:first-child { flex: 1 1 auto; min-width: 0; }
+.adm-row select, .adm-row .adm-text { color: var(--ink); }
+.adm-row input:disabled, .adm-row select:disabled, .adm-row button:disabled { opacity: .45; }
+.adm-btn-row { justify-content: flex-start; }
+.adm-btn-row .btn { min-height: 44px; }
+.adm-color { display: block; }
+.adm-color-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 8px; }
+.adm-color input[type="color"] { width: 52px; height: 36px; border: 1px solid var(--line); border-radius: 8px; background: none; }

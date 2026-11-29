@@ -128,7 +128,7 @@ export function nextApplied(lastApplied, lastRev, resp) {
  * @param {() => object} o.getSnapshot
  * @param {(cmd: object) => void} o.applyCommand
  * @param {number} [o.interval=1000]      ms between host POSTs
- * @param {string} [o.hostUrl] [o.eventsUrl] [o.songUrl]
+ * @param {string} [o.hostUrl] [o.eventsUrl] [o.songUrl] [o.adminUrl]
  * @param {boolean | (() => boolean)} [o.push=true]  open the host event stream. A function is read
  *        after every accepted POST, so a live setting (remote.push) turns the stream on/off without
  *        rebuilding the host (and without resetting its seq bookkeeping).
@@ -139,16 +139,21 @@ export function nextApplied(lastApplied, lastRev, resp) {
  * @param {Function} [o.fetchImpl] [o.setIntervalImpl] [o.clearIntervalImpl]  test seams
  * @returns {{ start(): void, stop(): void, push(): void, readonly running: boolean,
  *             publishSong(songRev: number, id: string, doc: object): Promise<boolean>,
+ *             publishAdmin(doc: object): void,
  *             readonly pushStatus: "off"|"connecting"|"push"|"fallback" }}
  *   publishSong resolves true once the relay holds `doc` for this room; false when the upload
  *   failed for good (a second 403, a 400/413, an unserialisable doc) or a newer publishSong
  *   replaced it first. Called before the relay has accepted a host POST (remote just turned on,
  *   or the host is stopped), the document WAITS and goes out after the next accepted POST.
+ *   publishAdmin(doc): the phones' settings document (§5.59), the same way — newest wins, sent after
+ *   an accepted POST, retried on the next ones (at most ADMIN_TRIES) until the relay holds it.
  */
 // A host request that never settles (a proxy holding the connection) would leave `syncing` set and
 // stop the loop for good — the room lapses silently (review R13, 2026-11-24). Every host POST and
 // song POST gives up after this long; the next tick tries again.
 export const REQUEST_TIMEOUT_MS = 5000;
+/** How many accepted host POSTs a settings document is retried after before it is dropped (§5.59). */
+export const ADMIN_TRIES = 3;
 const defaultTimeoutSignal = (ms) => (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
   ? AbortSignal.timeout(ms) : undefined);
 
@@ -159,6 +164,7 @@ export function createRemoteHost({
   hostUrl = "/api/remote/host",
   eventsUrl = "/api/remote/events",
   songUrl = "/api/remote/song",
+  adminUrl = "/api/remote/admin/doc",
   push = true,
   createPush = createPushClient,
   onRelayReset = () => {},
@@ -188,6 +194,8 @@ export function createRemoteHost({
 
   let song = null;          // { songRev, id, doc, resolve, retried } — the newest unsent document
   let songBusy = false;
+  let adminJob = null;      // { doc, tries } — the newest unsent settings document (§5.59)
+  let adminBusy = false;
 
   /** The one place a command is applied, whichever way it came (POST drain or event stream). */
   function applyOne(cmd) {
@@ -294,7 +302,7 @@ export function createRemoteHost({
       const late = deferred;
       deferred = [];
       for (const cmd of late) applyOne(cmd);
-      if (accepted) { ensurePush(); pumpSong(); }
+      if (accepted) { ensurePush(); pumpSong(); pumpAdmin(); }
       if (again && running) { again = false; sync(); }
       again = false;
     }
@@ -342,6 +350,31 @@ export function createRemoteHost({
     });
   }
 
+  async function pumpAdmin() {
+    if (adminBusy || !adminJob || !running || !roomOk || !room) return;
+    const job = adminJob;
+    let body;
+    try { body = JSON.stringify({ room, doc: job.doc }); }
+    catch (e) { adminJob = null; console.error("Settings document could not be serialised:", e); return; }
+    adminBusy = true;
+    let ok = false;
+    try {
+      const res = await fetchImpl(adminUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body, signal: timeoutSignal(requestTimeoutMs) });
+      let reply = null;
+      try { reply = await res.json(); } catch (_) {}
+      ok = !!(res.ok && reply && reply.ok === true);
+    } catch (_) { ok = false; }
+    adminBusy = false;
+    if (adminJob !== job) { pumpAdmin(); return; }   // a newer document came in meanwhile
+    job.tries += 1;
+    if (ok || job.tries >= ADMIN_TRIES) adminJob = null;   // else: again after the next accepted POST
+  }
+
+  function publishAdmin(doc) {
+    adminJob = { doc, tries: 0 };
+    pumpAdmin();
+  }
+
   function start() {
     if (running) return;
     running = true;
@@ -366,7 +399,7 @@ export function createRemoteHost({
   }
 
   return {
-    start, stop, push: pushNow, publishSong,
+    start, stop, push: pushNow, publishSong, publishAdmin,
     get running() { return running; },
     get pushStatus() { return (pushClient && pushClient.status) || "off"; },
   };

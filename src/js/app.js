@@ -264,7 +264,7 @@ async function boot() {
     // opens it without rebuilding the host (its command-seq bookkeeping survives the change).
     push: () => !!settings.get("remote.push"),
     // The relay restarted or the room lapsed: it no longer holds this song's lyric document.
-    onRelayReset: () => publishCurrentSong(),
+    onRelayReset: () => { publishCurrentSong(); remoteGlue.adminChanged(true); },
     onPushStatus: () => updatePushStatus(),   // "Phones: instant / polling" in ⚙ Remote and on the Queue tab
   });
   mic.onStatus = (m) => { $("mic-status").textContent = m; settingsUI.updateMicBtn(); };
@@ -325,6 +325,8 @@ async function boot() {
   shortcutsUI.render();
   settingsUI.wireSettings();
   settings.onChange(onSettingChanged);
+  // The phone's Host tab (§5.59): any change, from the panel, a phone or a reset, re-describes it.
+  settings.onChange(() => remoteGlue.adminChanged());
   requestAnimationFrame(tick);
 }
 
@@ -1129,6 +1131,7 @@ function syncBgCategories() {
   const cats = (bg && bg.list && bg.list.categories) || {};
   const names = m === "video" ? cats.videos : m === "photo" ? cats.photos : [];
   settingsUI.setBgCategories(Array.isArray(names) ? names : []);
+  remoteGlue.adminChanged();   // the Category options are part of the phones' settings document
 }
 
 // #btn-bg ("Next background") shows only while a clip or a photo is on the stage. Hiding it while
@@ -1758,6 +1761,13 @@ const remoteGlue = createRemoteGlue({
     songRev,
   } : null),
   setStatus: (m) => setStatus(m),
+  // The phone's Host tab (§5.59): the ⚙ panel as data, a phone's change applied through it, and
+  // the hand-off to the relay. settingsUI / remoteHost are made in boot: read at call time.
+  admin: {
+    describe: () => (settingsUI ? settingsUI.remoteDescribe() : { v: 1, cats: [] }),
+    apply: (id, value) => (settingsUI ? settingsUI.remoteApply(id, value) : null),
+  },
+  publishAdmin: (doc) => { if (remoteHost && remoteHost.running) remoteHost.publishAdmin(doc); },
   actions: {
     enqueue: (song, by) => enqueue(song, by),
     removeFromQueue: (i) => removeFromQueue(i),
@@ -1799,7 +1809,7 @@ function applyRemoteMode() {
   // Already running: push now, so a remote.* change reaches the phones at once (guest Play now
   // appearing) and a remote.push change opens or closes the event stream after this one POST.
   else if (remoteHost.running) remoteHost.push();
-  else { remoteHost.start(); publishCurrentSong(); } // turned on mid-song: the phones need this song's lyrics
+  else { remoteHost.start(); publishCurrentSong(); remoteGlue.adminChanged(true); } // turned on mid-song: the phones need this song's lyrics (and the Host tab its settings)
   remoteGlue.refreshQr(on); // render/refresh (or clear) the QR in ⚙ Remote, the Queue tab's room line + the stage
   updatePushStatus();
 }

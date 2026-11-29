@@ -685,7 +685,7 @@ The phone downloads only a **compact copy of the songbook** (a couple of megabyt
 large library) and gets **instant updates**: a tap reaches the TV in a fraction of a second over a
 live event stream. If something on the network holds that stream back, the phone falls back to
 checking once a second by itself and tries the stream again a minute later. The Songs panel's Queue
-tab (with the room code) and ⚙ → Phones & party → Remote show the state (**Phones: instant / connecting… / polling**), and so does the phone's **You** tab. Five tabs:
+tab (with the room code) and ⚙ → Phones & party → Remote show the state (**Phones: instant / connecting… / polling**), and so does the phone's **You** tab. Five tabs (a sixth, **🔧 Host**, on the host's own phone — below):
 - **Now** — the current song with play/pause and next, its progress (a bar to watch — guests don't
   seek), and **− value ＋** steppers like the TV's status line: **Volume** in steps of 10 %, **Key**
   with the song's key beside it (*D maj → E maj* when transposed; video / YouTube / audio songs show
@@ -712,7 +712,7 @@ tab (with the room code) and ⚙ → Phones & party → Remote show the state (*
   number finds that song number.
 - **Queue** — the live queue with an "added by" name and a rough **"~7 min"** wait for each song,
   plus move up / down, remove, and **⤒ Play next** (when the host allows jumping the queue).
-- **You** — your nickname (shown on songs you add), the lyric offset, device theme & text size,
+- **You** — your nickname (shown on songs you add; saved when you leave the field), the lyric offset, device theme & text size,
   **how the lyrics look on your phone** (lyric style — Scroll by default, or Stage; lyric lines 2–8
   for Scroll, 6 by default; lyrics size 70–180%; sung colour — yours alone; the karaoke screen keeps its own
   layout and colour), and the connection status + room code.
@@ -742,6 +742,38 @@ secure pages only, so over a plain `http://` LAN address the phone may still go 
 
 **Second screen:** open `/remote?room=CODE&kiosk=1` on a spare tablet and it becomes a dedicated
 lyric monitor — the stage lyrics alone, no header or tabs.
+
+#### 🔧 Host settings from a phone
+
+The host can change **every setting of the TV's ⚙ panel from a phone**. Choose a **secret name** and a
+**password** once, on the machine that runs the server:
+
+```bash
+python3 tools/remote_admin.py set       # asks for the name, then the password (hidden, twice)
+python3 tools/remote_admin.py status    # is it on?
+python3 tools/remote_admin.py clear     # turn it off
+```
+
+On the phone, type the secret name where the remote asks for your name (the first-join prompt, or
+**You → Nickname**). Case and spaces around it don't matter — phone keyboards capitalise the first
+letter. The phone then asks for the **password**; with it a sixth tab, **🔧 Host**, appears: the TV's
+own settings, in the same categories and sections, with the same choices and ranges. A change applies
+on the TV at once, for everyone, and the TV names who made it. The phone stays unlocked until you tap
+**🔒 Lock**, leave it 12 hours, or restart the server.
+
+- **Nothing secret is stored.** `data/remote-admin.json` holds only salted one-way hashes (PBKDF2,
+  600,000 rounds) — the name and password themselves are kept nowhere, and the server compares hashes.
+  The file is git-ignored and never served over HTTP. A hash cannot be turned back into the password,
+  but a *guessable* password can still be found by trying guesses against it: keep the file private,
+  and pick something not easy to guess.
+- **The secret name is never your display name** — it would show on the TV and on every song you
+  reserve. After unlocking, the phone keeps (or asks for) an ordinary name.
+- **Five wrong passwords** lock that device out for 10 minutes. The unlock is for **one room**.
+- Not on the phone, because they need the TV itself: the microphone and its calibration, backup and
+  restore, Erase all data, Reset to defaults, the song library (add, pack, rebuild) and keyboard
+  shortcuts. **Remote → Enabled** shows on the phone but changes on the TV only — turned off from a
+  phone, it would cut that phone off.
+- No file → no Host tab: nobody is ever asked for a password.
 
 ### 🎉 Party features
 - **Fair play** (⚙ → Phones & party → Queue) — each *new* request joins the back of its singer's own round, so
@@ -1042,6 +1074,7 @@ karaoke-clone/
 │   ├── pack.py               ← make, verify and list song packs (§5.3); the add-songs check and Pack my songs (§5.5, §5.6)
 │   ├── song_files.py         ← how a file name becomes a song: naming + pairing (§5.2)
 │   ├── songbooks.py          ← your songbooks: reads data/songbooks.json (§5.2)
+│   ├── remote_admin.py       ← set / check / clear the phone's Host-tab name + password (hashes only)
 │   ├── song_index.py         ← every song file in data/song_packs/ + data/songs/, read in place
 │   ├── song_catalog.py       ← builds data/song-catalog.json (Settings → 📚 Library → Rebuild)
 │   ├── song_facts.py         ← a file's facts for the song list: length, lyric lines, health, content hash
@@ -1062,6 +1095,7 @@ karaoke-clone/
 │   ├── bgv/                  ← background videos (you create it; sub-folders = categories)
 │   ├── bgphoto/              ← background photos (you create it; sub-folders = categories)
 │   ├── playcounts.json       ← how often each song was played (written by the server) [git-ignored]
+│   ├── remote-admin.json     ← optional: the Host tab's name + password, as one-way hashes [git-ignored]
 │   └── soundfont.sf2         ← General MIDI SoundFont (~31 MB, auto-fetched) [git-ignored]
 │
 ├── Dockerfile · .dockerignore · docker-compose.yml   ← containerized run (§4)
@@ -1086,7 +1120,7 @@ karaoke-clone/
     │                            the night (queue · queue-order · session · reactions · backgrounds ·
     │                              play-counts),
     │                            remote (remote-host · remote-glue · remote-push · remote [phone] · remote-browse ·
-    │                              remote-adjust · remote-prefs · sync-clock), the kiosk's Exit (kiosk),
+    │                              remote-adjust · remote-prefs · remote-admin · sync-clock), the kiosk's Exit (kiosk),
     │                            settings & storage (settings · settings-ui · store · asset-cache)
     │   ├── ui/               ← the stage-first shell and the keys: overlay-stack · overlays-dom · shell ·
     │   │                        title-card · song-sheet · browse-ui · calibrate-ui · shortcuts-ui ·

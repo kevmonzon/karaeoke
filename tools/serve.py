@@ -36,6 +36,7 @@ import argparse
 import functools
 import gzip
 import hashlib
+import hmac
 import http.server
 import io
 import ipaddress
@@ -44,6 +45,7 @@ import json
 import os
 import posixpath
 import re
+import secrets
 import select
 import signal
 import socket
@@ -65,6 +67,7 @@ import song_index
 import song_catalog
 import songbooks
 import pack
+import remote_admin
 
 HERE = os.path.dirname(os.path.abspath(__file__))   # …/tools (this script lives in tools/)
 # The static app (code). Override with KARAEOKE_APP_DIR; defaults to the project root.
@@ -477,13 +480,16 @@ _remote_lock = threading.Lock()
 # command add, song put) calls notify_all() while still holding it.
 _remote_cond = threading.Condition(_remote_lock)
 _rooms: dict = {}             # roomCode(upper) -> {rev, ts, mts, now, queue, settings, songRev,
-                              #                     notice, song, commands:[], seq, epoch}
+                              #                     notice, song, admin, adminRev, commands:[], seq, epoch}
 REMOTE_CMD_TYPES = frozenset((
     "enqueue", "remove", "reorder", "play", "pause", "next", "seek", "volume", "setting",
     "react",   # an emoji (+ applause) sent to the host screen; the host allowlists the emoji
     # relay v2: the host decides whether each is allowed; the server only routes them
     "playnow", "priority", "digit", "digit_delete", "digit_clear", "digit_commit",
     "restart", "bg",
+    # The phone's Host tab (§5.59): accepted ONLY with a valid admin token for that room — see
+    # POST /api/remote/command and _room_add_command(admin_ok=…).
+    "admin",
 ))
 REMOTE_CMD_MAX = 200          # per-room inbox cap (host-less safety)
 # Bytes one guest command may take, measured as json.dumps writes it: the form it is kept in and
@@ -545,12 +551,17 @@ def _command_too_large(cmd) -> bool:
     return isinstance(cmd, dict) and len(json.dumps(cmd)) > REMOTE_CMD_MAX_BYTES
 
 
-def _room_add_command(room, cmd) -> int:
+def _room_add_command(room, cmd, admin_ok=False) -> int:
     """Append a guest command to a LIVE room's inbox. Returns its seq, or 0 if the
     command is malformed, over REMOTE_CMD_MAX_BYTES, or no live host owns that room code
-    (the soft gate). POST /api/remote/command tells "too large" apart (413) before this."""
+    (the soft gate). POST /api/remote/command tells "too large" apart (413) before this.
+    An `admin` command needs admin_ok — the caller checked the room's admin token (§5.59);
+    without it the command is refused here too, so no other path can relay one."""
     if not isinstance(cmd, dict) or cmd.get("type") not in REMOTE_CMD_TYPES:
         return 0
+    if cmd.get("type") == "admin" and admin_ok is not True:
+        return 0
+    cmd.pop("token", None)    # a token never rides a command to the host or the event stream
     if _command_too_large(cmd):
         return 0
     room = _norm_room(room)
@@ -652,7 +663,8 @@ def _room_view_locked(r) -> dict:
     return {"ok": True, "rev": r["rev"], "ts": r["ts"], "now": r.get("now"),
             "age": _room_age_locked(r),
             "queue": r.get("queue", []), "settings": r.get("settings", {}),
-            "songRev": r.get("songRev", 0), "notice": r.get("notice", "")}
+            "songRev": r.get("songRev", 0), "notice": r.get("notice", ""),
+            "adminRev": r.get("adminRev", 0)}
 
 
 # ---------------------------------------------------------------------------
@@ -674,7 +686,8 @@ def _heavy_key(room_record) -> str:
     return json.dumps({"now": now, "queue": room_record.get("queue", []),
                        "settings": room_record.get("settings", {}),
                        "songRev": room_record.get("songRev", 0),
-                       "notice": room_record.get("notice", "")},
+                       "notice": room_record.get("notice", ""),
+                       "adminRev": room_record.get("adminRev", 0)},
                       sort_keys=True, separators=(",", ":"), default=str)
 
 
@@ -765,6 +778,196 @@ def _room_get_song(code) -> dict:
         if not song:
             return {"ok": True, "songRev": 0, "id": "", "doc": None}
         return {"ok": True, "songRev": song["songRev"], "id": song["id"], "doc": song["doc"]}
+
+
+# ---------------------------------------------------------------------------
+# The phone's Host tab — admin unlock (Rae, 2026-11-30; CLAUDE.md §5.59).
+# ---------------------------------------------------------------------------
+# A phone that types the secret NAME is asked for the PASSWORD; with both right it gets a token
+# bound to that one room, and with the token it may (a) read the room's settings document — the
+# TV's ⚙ panel as data, published by the host — and (b) send `admin` commands, which the host
+# applies through its own panel controls (settings-ui.js remoteApply, the second gate).
+# Neither secret is stored anywhere: DATA_DIR/remote-admin.json holds two PBKDF2 hashes
+# (tools/remote_admin.py writes it; no file → admin is off and nobody is ever asked).
+# Tokens live in memory only (a restart locks every phone) and travel in the X-Karaeoke-Admin
+# header, never in a URL: request lines are logged, headers are not.
+ADMIN_HEADER = "X-Karaeoke-Admin"
+ADMIN_TOKEN_IDLE = 12 * 3600      # secs a token lives after its last use
+ADMIN_TOKENS_MAX = 64             # the oldest is dropped past this
+ADMIN_FAIL_MAX = 5                # wrong logins per client per window, then 429
+ADMIN_FAIL_WINDOW = 600.0         # secs
+ADMIN_HELLO_MAX = 30              # name checks per client per window (each costs one hash)
+ADMIN_HELLO_WINDOW = 60.0
+ADMIN_DOC_MAX = 256_000           # bytes of a POST /api/remote/admin/doc body
+_ADMIN_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{32,64}$")
+_admin_lock = threading.Lock()
+_admin_tokens: dict = {}          # token -> {"room": code, "seen": time.time()}
+_admin_fails: dict = {}           # client -> [window start, wrong logins]
+_admin_hello_rate: dict = {}      # client -> [window start, name checks]
+_admin_file_cache: list = [None, None]   # [(path, mtime_ns, size), record-or-None]
+# PBKDF2 at 600k rounds is ~0.3 s of one core: two at a time at most, whoever is asking.
+_admin_hash_gate = threading.BoundedSemaphore(2)
+
+
+def _admin_record():
+    """The stored hashes, or None (no file / not a valid one). Re-read when the file changes,
+    so `remote_admin.py set` takes effect without a restart."""
+    path = remote_admin.secrets_path(DATA_DIR)
+    try:
+        st = os.stat(path)
+        key = (path, st.st_mtime_ns, st.st_size)
+    except OSError:
+        key = (path, None, None)
+    with _admin_lock:
+        if _admin_file_cache[0] == key:
+            return _admin_file_cache[1]
+    record = remote_admin.load(path) if key[1] is not None else None
+    with _admin_lock:
+        _admin_file_cache[0], _admin_file_cache[1] = key, record
+    return record
+
+
+def _admin_window_take(table, client, limit, window) -> bool:
+    """One use of a per-client budget; False when it is spent. Call holding _admin_lock."""
+    now = time.time()
+    start, count = table.get(client, [now, 0])
+    if now - start >= window:
+        start, count = now, 0
+    if count >= limit:
+        table[client] = [start, count]
+        return False
+    table[client] = [start, count + 1]
+    if len(table) > 512:   # bound the table; stale windows are worthless anyway
+        for k in [k for k, v in table.items() if now - v[0] >= window]:
+            table.pop(k, None)
+    return True
+
+
+def _admin_locked_for(client) -> int:
+    """Seconds until this client may try a login again; 0 when it may now."""
+    with _admin_lock:
+        start, count = _admin_fails.get(client, [0.0, 0])
+        left = ADMIN_FAIL_WINDOW - (time.time() - start)
+        return int(left) + 1 if count >= ADMIN_FAIL_MAX and left > 0 else 0
+
+
+def _admin_room_live(room) -> bool:
+    with _remote_lock:
+        _gc_rooms_locked()
+        return _room_live_locked(room) is not None
+
+
+def _admin_hash_check(secret, encoded) -> bool:
+    with _admin_hash_gate:
+        return remote_admin.verify_secret(secret, encoded)
+
+
+def _admin_hello(room, name, client) -> tuple:
+    """(body, status) for POST /api/remote/admin/hello: is `name` the secret name?
+
+    Not counted as a failure (every guest's name passes through here), but rate-limited, because
+    each check costs one slow hash. With no admin file it answers at once and hashes nothing."""
+    code = _norm_room(room)
+    if not code or not _admin_room_live(code):
+        return {"ok": False, "error": "no-room"}, 403
+    record = _admin_record()
+    if record is None or not isinstance(name, str):
+        return {"ok": True, "admin": False}, 200
+    with _admin_lock:
+        if not _admin_window_take(_admin_hello_rate, client, ADMIN_HELLO_MAX, ADMIN_HELLO_WINDOW):
+            return {"ok": False, "error": "busy"}, 429
+    norm = remote_admin.norm_name(name)
+    ok = bool(norm) and _admin_hash_check(norm, record["name"])
+    return {"ok": True, "admin": ok}, 200
+
+
+def _admin_login(room, name, password, client) -> tuple:
+    """(body, status) for POST /api/remote/admin/login: both secrets → a token for `room`."""
+    code = _norm_room(room)
+    if not code or not _admin_room_live(code):
+        return {"ok": False, "error": "no-room"}, 403
+    record = _admin_record()
+    if record is None:
+        return {"ok": False, "error": "off"}, 404
+    wait = _admin_locked_for(client)
+    if wait:
+        return {"ok": False, "error": "locked", "retryIn": wait}, 429
+    name_n = remote_admin.norm_name(name) if isinstance(name, str) else ""
+    pw = password if isinstance(password, str) else ""
+    # Both hashes always run: how long a refusal takes must not say which secret was wrong.
+    name_ok = _admin_hash_check(name_n or "-", record["name"]) and bool(name_n)
+    pw_ok = _admin_hash_check(pw or "-", record["password"]) and bool(pw)
+    if not (name_ok and pw_ok):
+        with _admin_lock:
+            now = time.time()
+            start, count = _admin_fails.get(client, [now, 0])
+            if now - start >= ADMIN_FAIL_WINDOW:
+                start, count = now, 0
+            _admin_fails[client] = [start, count + 1]
+            left = max(0, ADMIN_FAIL_MAX - count - 1)
+        return {"ok": False, "error": "denied", "left": left}, 401
+    token = secrets.token_urlsafe(32)
+    with _admin_lock:
+        _admin_fails.pop(client, None)
+        _admin_tokens[token] = {"room": code, "seen": time.time()}
+        if len(_admin_tokens) > ADMIN_TOKENS_MAX:
+            for old in sorted(_admin_tokens, key=lambda t: _admin_tokens[t]["seen"])[:-ADMIN_TOKENS_MAX]:
+                del _admin_tokens[old]
+    return {"ok": True, "token": token, "idle": ADMIN_TOKEN_IDLE}, 200
+
+
+def _admin_token_ok(token, room) -> bool:
+    """Is `token` a live admin token for `room`? A use keeps it alive (idle expiry)."""
+    code = _norm_room(room)
+    if not code or not isinstance(token, str) or not _ADMIN_TOKEN_RE.match(token):
+        return False
+    with _admin_lock:
+        t = _admin_tokens.get(token)
+        now = time.time()
+        if not t or now - t["seen"] > ADMIN_TOKEN_IDLE:
+            _admin_tokens.pop(token, None)
+            return False
+        if not hmac.compare_digest(t["room"], code):
+            return False
+        t["seen"] = now
+        return True
+
+
+def _admin_logout(token) -> None:
+    if isinstance(token, str):
+        with _admin_lock:
+            _admin_tokens.pop(token, None)
+
+
+def _room_put_admin(room, doc) -> dict:
+    """The host publishes its settings document (settings-ui.js remoteDescribe). One per room,
+    last write wins; `adminRev` in the room view tells a Host tab to fetch it again."""
+    code = _norm_room(room)
+    if not code:
+        return {"ok": False, "error": "no-room"}
+    if not isinstance(doc, dict):
+        return {"ok": False, "error": "doc"}
+    with _remote_cond:
+        _gc_rooms_locked()
+        r = _room_live_locked(code)
+        if r is None:
+            return {"ok": False, "error": "no-room"}
+        r["adminRev"] = int(r.get("adminRev", 0)) + 1
+        r["admin"] = doc
+        r["rev"] += 1                # the guests' views carry adminRev: wake their streams
+        _remote_cond.notify_all()
+        return {"ok": True, "adminRev": r["adminRev"]}
+
+
+def _room_get_admin(code) -> dict:
+    """GET /api/remote/admin/doc: the room's settings document (the caller checked the token)."""
+    room = _norm_room(code)
+    with _remote_lock:
+        _gc_rooms_locked()
+        r = _room_live_locked(room) if room else None
+        if r is None:
+            return {"ok": False, "error": "no-room"}
+        return {"ok": True, "adminRev": r.get("adminRev", 0), "doc": r.get("admin")}
 
 
 class _SseSlot:
@@ -1998,6 +2201,17 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             self._send_json(_room_get_song(qs.get("room", [""])[0]))
             return
+        # GET /api/remote/admin/doc?room=<code> + the X-Karaeoke-Admin header → the host's
+        # settings document, for the phone's Host tab (§5.59). 401 without a token for that room.
+        if path == "/api/remote/admin/doc":
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            room = qs.get("room", [""])[0]
+            if not _admin_token_ok(self.headers.get(ADMIN_HEADER), room):
+                self._send_json({"ok": False, "error": "admin"}, 401)
+                return
+            res = _room_get_admin(room)
+            self._send_json(res, 200 if res.get("ok") else 403)
+            return
         self.send_error(404)
 
     def _handle_events(self):
@@ -2239,6 +2453,38 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _handle_admin_post(self, path, raw):
+        """The Host tab's POSTs (§5.59). The body is drained and the origin checked already.
+          /api/remote/admin/hello  {room, name}            → {ok, admin}      (429 busy)
+          /api/remote/admin/login  {room, name, password}  → {ok, token}      (401 denied · 429 locked)
+          /api/remote/admin/logout {} + X-Karaeoke-Admin   → {ok}
+          /api/remote/admin/doc    {room, doc}             → {ok, adminRev}   (the host publishes)
+        Nothing here logs a body: the secrets reach only remote_admin.verify_secret."""
+        client = str(self.client_address[0])
+        if path == "/api/remote/admin/doc" and len(raw) > ADMIN_DOC_MAX:
+            self._send_json({"ok": False, "error": "request too large"}, 413)
+            return
+        try:
+            body = json.loads(raw or b"{}")
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            self._send_json({"ok": False, "error": "body must be a JSON object"}, 400)
+            return
+        if path == "/api/remote/admin/hello":
+            res, code = _admin_hello(body.get("room"), body.get("name"), client)
+        elif path == "/api/remote/admin/login":
+            res, code = _admin_login(body.get("room"), body.get("name"), body.get("password"), client)
+        elif path == "/api/remote/admin/logout":
+            _admin_logout(self.headers.get(ADMIN_HEADER))
+            res, code = {"ok": True}, 200
+        elif path == "/api/remote/admin/doc":
+            res = _room_put_admin(body.get("room"), body.get("doc"))
+            code = 200 if res.get("ok") else (403 if res.get("error") == "no-room" else 400)
+        else:
+            res, code = {"ok": False, "error": "not found"}, 404
+        self._send_json(res, code)
+
     def _origin_ok(self) -> bool:
         """Reject cross-site POSTs — drive-by CSRF from any other tab open on the LAN.
 
@@ -2342,17 +2588,27 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except Exception as exc:  # noqa: BLE001
                 self._send_json({"ok": False, "error": str(exc)[:200]}, 400)
             return
+        if path.startswith("/api/remote/admin/"):
+            self._handle_admin_post(path, raw)
+            return
         if path == "/api/remote/command":
             # A guest posts an intent to a room. Body: {room, type, …, by} → {ok, seq}.
             # The room code gates control: an unknown/dead room is rejected (403 no-room).
             # A command over REMOTE_CMD_MAX_BYTES is refused whole (413, audit A4).
+            # An `admin` command also needs the room's admin token in X-Karaeoke-Admin (401).
             try:
                 cmd = json.loads(raw or b"{}")
                 if _command_too_large(cmd):
                     self._send_json({"ok": False, "error": "command too large"}, 413)
                     return
                 room = cmd.get("room") if isinstance(cmd, dict) else None
-                seq = _room_add_command(room, cmd)
+                admin_ok = False
+                if isinstance(cmd, dict) and cmd.get("type") == "admin":
+                    admin_ok = _admin_token_ok(self.headers.get(ADMIN_HEADER), room)
+                    if not admin_ok:
+                        self._send_json({"ok": False, "error": "admin"}, 401)
+                        return
+                seq = _room_add_command(room, cmd, admin_ok=admin_ok)
                 if seq:
                     self._send_json({"ok": True, "seq": seq})
                 else:

@@ -39,6 +39,23 @@
       <input id="name-input" type="text" autocomplete="nickname" spellcheck="false" maxlength="24"
              placeholder="Your name" aria-label="Your name" />
       <button id="name-go" class="gate-go" type="submit">Join</button>
+      <div id="name-err" class="gate-err" role="alert"></div>
+    </form>
+  </div>
+
+  <!-- Host password (Rae, 2026-11-30 — §5.59): shown when the name typed above, or in You → Nickname, is
+       the host's secret name. Both are checked by the server against one-way hashes; the phone keeps
+       neither — only the token it gets back, for this room. -->
+  <div id="admin-gate" class="gate" hidden>
+    <form id="admin-form" class="gate-card" autocomplete="off">
+      <div class="gate-brand">📱 Ka-<span>Rae</span>-oke</div>
+      <div class="gate-title">Host password</div>
+      <div class="gate-sub">Unlocks the karaoke screen's settings on this phone</div>
+      <input id="admin-pass" type="password" autocomplete="off" spellcheck="false" maxlength="200"
+             placeholder="Password" aria-label="Host password" />
+      <button id="admin-go" class="gate-go" type="submit">Unlock</button>
+      <button id="admin-cancel" class="gate-alt" type="button">Cancel</button>
+      <div id="admin-err" class="gate-err" role="alert"></div>
     </form>
   </div>
 
@@ -147,6 +164,22 @@
     </section>
 
     <!-- Tab 5: Settings / You -->
+    <!-- Host settings (§5.59): the TV's ⚙ panel, drawn from the document the host publishes. Only on a
+         phone unlocked with the host's name + password; every change applies on the TV for everyone. -->
+    <section id="tab-admin" class="panel">
+      <div class="adm-head">
+        <div>
+          <h3>Host settings</h3>
+          <div class="hint">Changes apply on the karaoke screen, for everyone.</div>
+        </div>
+        <button id="adm-lock" class="btn" type="button">🔒 Lock</button>
+      </div>
+      <input id="adm-search" type="search" placeholder="Search settings" autocomplete="off"
+             aria-label="Search the host's settings" />
+      <div id="adm-empty" class="hint">Waiting for the karaoke screen's settings…</div>
+      <div id="adm-body"></div>
+    </section>
+
     <section id="tab-settings" class="panel">
       <div class="set-group">
         <h3>You</h3>
@@ -213,6 +246,7 @@
     <button data-tab="search" class="tab"><span class="ti">🔎</span><span>Search</span></button>
     <button data-tab="queue" class="tab"><span class="ti">≣</span><span>Queue</span></button>
     <button data-tab="settings" class="tab"><span class="ti">⚙</span><span>You</span></button>
+    <button data-tab="admin" id="tab-admin-btn" class="tab" hidden><span class="ti">🔧</span><span>Host</span></button>
   </nav>
 
   <!-- Song sheet: a tap on a search result. Play next / Play now follow the host's gates.

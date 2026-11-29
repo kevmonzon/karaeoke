@@ -210,7 +210,7 @@ class TestRoomPoll(PushTestCase):
         self.assertEqual([name for name, _ in events], ["state"])
         data = events[0][1]
         self.assertEqual(set(data), {"ok", "rev", "ts", "age", "now", "queue", "settings",
-                                     "songRev", "notice"})
+                                     "songRev", "notice", "adminRev"})
         self.assertTrue(data["ok"])
         self.assertEqual(data["now"]["id"], "midi:1")
         self.assertEqual(data["queue"], [{"id": "midi:2"}])

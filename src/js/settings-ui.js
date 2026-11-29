@@ -286,6 +286,93 @@ export function bgCategoryOptions(names, stored) {
   return out;
 }
 
+// ---------------------------------------------------------------------------
+// The phone's Host tab (Rae, 2026-11-30 — CLAUDE.md §5.59). An unlocked phone sees this panel as
+// DATA (remoteDescribe, published by remote-glue) and changes it by element id (remoteApply). The
+// panel's own markup is the one source: labels, sections, ranges and options are read from the
+// controls, so a control added to index.html + SETTINGS_SCHEMA reaches the phone with no more work.
+// ---------------------------------------------------------------------------
+
+/** Controls a phone may change: every SETTINGS_SCHEMA row, the melody level (one select, two
+ *  settings, bound by hand) and the Reset offset button. Anything else — mic, calibration, backup,
+ *  erase, library, shortcuts — needs the TV itself. A null-prototype map: an id off the network
+ *  such as "__proto__" must look up to nothing (§5.22). */
+export const REMOTE_CONTROL_IDS = Object.freeze(Object.assign(Object.create(null),
+  Object.fromEntries([...SETTINGS_SCHEMA.map((c) => [c.id, true]), ["set-gv-level", true], ["reset-offset", true]])));
+/** Shown on the phone but changed only on the TV: turning Remote off from a phone would cut the
+ *  phone's own link, and nothing on the phone could turn it back on. */
+export const REMOTE_LOCKED_IDS = Object.freeze(["set-remote"]);
+const REMOTE_TEXT_MAX = 200;
+
+/**
+ * Pure: what kind of control `el` is and the values it accepts, read off the element (an
+ * HTMLElement, or a plain object with the same fields in tests).
+ * @returns {{type:"check"}|{type:"select", options:{v:string,t:string,off?:true}[]}|
+ *   {type:"range", min:number, max:number, step:number}|{type:"color"}|{type:"text", maxLength:number}|
+ *   {type:"button"}|null}
+ */
+export function describeControl(el) {
+  if (!el) return null;
+  const tag = String(el.tagName || "").toUpperCase();
+  if (tag === "BUTTON") return { type: "button" };
+  if (tag === "SELECT") {
+    const options = [...(el.options || [])].map((o) => {
+      const opt = { v: String(o.value), t: String(o.textContent || o.label || o.value).replace(/\s+/g, " ").trim() };
+      if (o.disabled) opt.off = true;
+      return opt;
+    });
+    return { type: "select", options };
+  }
+  if (tag !== "INPUT") return null;
+  const type = String(el.type || "text").toLowerCase();
+  if (type === "checkbox") return { type: "check" };
+  if (type === "color") return { type: "color" };
+  if (type === "range") {
+    const num = (v, d) => (v === "" || v == null || !Number.isFinite(+v) ? d : +v);
+    const min = num(el.min, 0), max = num(el.max, 100);
+    const step = el.step === "any" ? 0 : Math.max(0, num(el.step, 1));
+    return { type: "range", min, max: Math.max(min, max), step };
+  }
+  const ml = Number(el.maxLength);
+  return { type: "text", maxLength: ml > 0 ? Math.min(ml, REMOTE_TEXT_MAX) : REMOTE_TEXT_MAX };
+}
+
+/**
+ * Pure: the value a phone sent for a control, as that control would store it — or `undefined` when
+ * it must be ignored (`undefined` is the only rejection sentinel: false, 0 and "" are real values).
+ * The second gate after the server's token check, exactly as clampRemoteSetting is for guests.
+ */
+export function remoteControlValue(desc, value) {
+  if (!desc || typeof desc !== "object") return undefined;
+  switch (desc.type) {
+    case "check": return typeof value === "boolean" ? value : undefined;
+    case "select": {
+      if (typeof value !== "string") return undefined;
+      const o = (desc.options || []).find((x) => x.v === value);
+      return o && !o.off ? value : undefined;
+    }
+    case "range": {
+      if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
+      const { min, max, step } = desc;
+      let v = Math.max(min, Math.min(max, value));
+      if (step > 0) {
+        const places = (String(step).split(".")[1] || "").length;
+        v = +(min + Math.round((v - min) / step) * step).toFixed(Math.min(places + 2, 10));
+        v = Math.max(min, Math.min(max, v));
+      }
+      return v;
+    }
+    case "color": return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : undefined;
+    case "text": {
+      if (typeof value !== "string") return undefined;
+      // No control characters: this text is drawn on the TV (a singer name, a keyword, a URL).
+      return [...value.replace(/[\u0000-\u001f\u007f]/g, "")].slice(0, desc.maxLength || REMOTE_TEXT_MAX).join("");
+    }
+    case "button": return true;
+    default: return undefined;
+  }
+}
+
 /**
  * Pure token-AND substring match: every whitespace-separated token in `query`
  * must appear in `text` (case-insensitive). Empty query matches everything.
@@ -308,9 +395,11 @@ export function matchesQuery(text, query) {
  * @param {object} deps.mic        the MicEngine (enable button + status)
  * @param {()=>Promise<void>} [deps.onToggleMic]  app-owned mic enable/disable (shared BT guard)
  * @param {()=>void} [deps.onCalibrate]  app-owned: open the calibration dialog (M9)
- * @returns {{ wireSettings, syncSettingsUI, updateMicBtn, updateCalibrateBtn, onOpen, setBgCategories }}
+ * @returns {{ wireSettings, syncSettingsUI, updateMicBtn, updateCalibrateBtn, onOpen, setBgCategories,
+ *   remoteDescribe, remoteApply }}
  *   onOpen: the overlay's open hook · updateCalibrateBtn(note?): re-evaluate "Calibrate…" ·
- *   setBgCategories(names): the Background → Category folders for the kind on show (M11)
+ *   setBgCategories(names): the Background → Category folders for the kind on show (M11) ·
+ *   remoteDescribe() / remoteApply(id, value): the phone's Host tab (§5.59)
  */
 export function createSettingsUI({ settings, mic, onToggleMic, onCalibrate, onEraseAll, onExportData, onImportData, confirmReset = null }) {
   const label = (c, v) => {
@@ -568,6 +657,7 @@ export function createSettingsUI({ settings, mic, onToggleMic, onCalibrate, onEr
     picker.addEventListener("change", markSwatches);
   }
 
+  let wired = false;   // remoteApply waits for this: before it, a control's change has no listener to save it
   function wireSettings() {
     autoBind();
     wireSwatches();
@@ -662,6 +752,7 @@ export function createSettingsUI({ settings, mic, onToggleMic, onCalibrate, onEr
         armed = setTimeout(disarm, 4000);
       };
     }
+    wired = true;
   }
 
   // How much the offline cache is holding, and — the part that matters — whether the browser
@@ -694,5 +785,113 @@ export function createSettingsUI({ settings, mic, onToggleMic, onCalibrate, onEr
     updateCacheStatus();
   }
 
-  return { wireSettings, syncSettingsUI, updateMicBtn, updateCalibrateBtn, onOpen, setBgCategories };
+  // --- the phone's Host tab (§5.59) ---
+  const squash = (t) => String(t || "").replace(/\s+/g, " ").trim();
+  const schemaById = Object.assign(Object.create(null), Object.fromEntries(SETTINGS_SCHEMA.map((c) => [c.id, c])));
+
+  /** A control's label (and its muted note) from its row: the row's first <span>, without the live
+   *  value (`…-val`). A button is its own label. */
+  function controlLabel(el) {
+    if (el.tagName === "BUTTON") return { label: squash(el.textContent), note: "" };
+    const row = el.closest(".row");
+    const span = row && row !== el ? row.querySelector(":scope > span") : null;
+    if (!span) return { label: squash(el.getAttribute("aria-label") || el.id), note: "" };
+    let label = "", note = "";
+    for (const n of span.childNodes) {
+      if (n.nodeType === 3) label += n.textContent;
+      else if (n.nodeType === 1) {
+        if (n.id && n.id.endsWith("-val")) continue;
+        if (n.classList.contains("muted")) note += ` ${n.textContent}`;
+        else label += n.textContent;
+      }
+    }
+    return { label: squash(label), note: squash(note) };
+  }
+
+  /** What the control holds now, and the words the TV shows for it. */
+  function controlValue(el, desc) {
+    if (desc.type === "check") return { value: !!el.checked, text: el.checked ? "On" : "Off" };
+    if (desc.type === "button") return { value: null, text: "" };
+    if (desc.type === "select") {
+      const o = el.options[el.selectedIndex];
+      return { value: el.value, text: o ? squash(o.textContent) : el.value };
+    }
+    if (desc.type === "range") {
+      const v = +el.value;
+      const c = schemaById[el.id];
+      return { value: v, text: c && c.fmt ? String(c.fmt(v)) : String(v) };
+    }
+    return { value: String(el.value), text: String(el.value) };
+  }
+
+  /** Hidden by the panel itself (the EQ bands outside Custom) — not by a search filter. */
+  function hiddenInPanel(el, root) {
+    for (let n = el; n && n !== root; n = n.parentElement) if (n.hidden) return true;
+    return false;
+  }
+
+  /**
+   * The ⚙ panel as data, in its own order: categories → sections → rows. Read from the live
+   * controls, so the phone sees exactly what the TV's panel shows (values, labels, options).
+   * @returns {{v:1, cats:{title:string, secs:{title:string, rows:object[]}[]}[]}}
+   */
+  function remoteDescribe() {
+    const root = document.querySelector(".settings-body");
+    const cats = [];
+    if (!root) return { v: 1, cats };
+    const locked = new Set(REMOTE_LOCKED_IDS);
+    for (const cat of root.querySelectorAll(".set-cat")) {
+      const secs = [];
+      for (const sec of cat.querySelectorAll("section")) {
+        const rows = [];
+        let sub = null;   // a .sub-h waits until a control follows it
+        for (const el of sec.querySelectorAll(".sub-h, input, select, button")) {
+          if (el.classList.contains("sub-h")) { sub = { type: "sub", label: squash(el.textContent) }; continue; }
+          if (!el.id || !REMOTE_CONTROL_IDS[el.id]) continue;
+          const desc = describeControl(el);
+          if (!desc) continue;
+          const { label, note } = controlLabel(el);
+          const row = { id: el.id, label, ...desc, ...controlValue(el, desc) };
+          if (note) row.note = note;
+          if (hiddenInPanel(el, root)) row.hidden = true;
+          if (el.disabled || locked.has(el.id)) row.locked = true;
+          if (sub) { rows.push(sub); sub = null; }
+          rows.push(row);
+        }
+        if (rows.length) secs.push({ title: squash(sec.querySelector("h4")?.textContent), rows });
+      }
+      if (secs.length) cats.push({ title: squash(cat.querySelector(":scope > summary")?.textContent), secs });
+    }
+    return { v: 1, cats };
+  }
+
+  /**
+   * A phone's change, applied through the control itself — its value set and the event the panel
+   * listens to fired, so every listener runs exactly as for a change made on the TV (autoBind's
+   * save and label, the EQ bands, the melody level's two settings, the swatches). A button is
+   * clicked. Returns {id, label, text} for the TV's toast, or null when refused: not a phone
+   * control, locked, disabled, or a value the control does not take.
+   */
+  function remoteApply(id, value) {
+    if (!wired || typeof id !== "string" || !REMOTE_CONTROL_IDS[id] || REMOTE_LOCKED_IDS.includes(id)) return null;
+    const el = $(id);
+    if (!el || el.disabled) return null;
+    const desc = describeControl(el);
+    const v = remoteControlValue(desc, value);
+    if (v === undefined) return null;
+    const { label } = controlLabel(el);
+    if (desc.type === "button") {
+      el.click();
+      return { id, label, text: "" };
+    }
+    if (desc.type === "check") el.checked = v;
+    else el.value = String(v);
+    if (desc.type === "select" && el.value !== v) return null;   // the option vanished meanwhile
+    if (desc.type === "range") el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    return { id, label, text: controlValue(el, desc).text };
+  }
+
+  return { wireSettings, syncSettingsUI, updateMicBtn, updateCalibrateBtn, onOpen, setBgCategories,
+    remoteDescribe, remoteApply };
 }

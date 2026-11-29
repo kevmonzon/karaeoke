@@ -85,10 +85,17 @@ export function renderQr(el, text) {
  *   (M7) playNow(song, by), playNext(song, by), restart(), bgNext() (a no-op until M11)
  * @param {object} [deps.storage]
  * @param {() => number} [deps.clock]  ms, for the notice's 5 s life (Date.now; injected in tests)
+ * @param {{describe: () => object, apply: (id: string, value: any) => ({label: string, text: string}|null)}} [deps.admin]
+ *   the phone's Host tab (§5.59): the ⚙ panel as data, and a phone's change applied through it
+ *   (settings-ui.js remoteDescribe / remoteApply)
+ * @param {(doc: object) => void} [deps.publishAdmin]  hand the settings document to the relay
+ *   (remote-host.js publishAdmin; a no-op while Remote is off)
+ * @param {(fn: Function, ms: number) => any} [deps.setTimer]  setTimeout (injected in tests)
  */
 export function createRemoteGlue({
   settings, catalog, queue, reactions, libraryView, durations,
   getNowPlaying, setStatus, actions, storage, clock = () => Date.now(),
+  admin = null, publishAdmin = null, setTimer = (fn, ms) => setTimeout(fn, ms),
 }) {
   const store = storage !== undefined ? storage : (() => {
     try { return window.localStorage; } catch (_) { return null; }
@@ -136,6 +143,29 @@ export function createRemoteGlue({
     const now = getNowPlaying();
     const text = adjustLabel(path, value, { get: (p) => settings.get(p), key: now ? now.key : null });
     if (text) setStatus(`${nickname(by) || "A guest"}: ${text}`);
+  }
+
+  // The settings document for the phone's Host tab (§5.59): rebuilt from the live panel shortly
+  // after a change (the panel's controls are synced after settings.set returns, so not at once),
+  // and published only when it differs from the last one sent — or always, after the relay lost it.
+  const ADMIN_SETTLE_MS = 120;
+  let adminTimer = null;
+  let adminForce = false;
+  let adminSent = "";
+  function publishAdminNow() {
+    adminTimer = null;
+    if (!admin || typeof publishAdmin !== "function") return;
+    let doc, key;
+    try { doc = admin.describe(); key = JSON.stringify(doc); }
+    catch (e) { console.error("Settings document failed:", e); return; }
+    if (!adminForce && key === adminSent) return;
+    adminForce = false;
+    adminSent = key;
+    try { publishAdmin(doc); } catch (e) { console.error("publishAdmin failed:", e); }
+  }
+  function adminChanged(force = false) {
+    if (force) adminForce = true;
+    if (adminTimer == null) adminTimer = setTimer(publishAdminNow, ADMIN_SETTLE_MS);
   }
 
   /** Optional reservation cap — the digital form of "don't hog the mic". 0 = off; the host ("") is never capped. */
@@ -197,6 +227,9 @@ export function createRemoteGlue({
 
   return {
     getHostRoom,
+    /** The ⚙ panel may have changed: publish the phones' settings document soon (§5.59).
+     *  `force` re-sends it even when unchanged (the relay restarted, or Remote just came on). */
+    adminChanged,
 
     /**
      * Snapshot the host state for the phones. remote-host.js adds the ackSeq before POSTing.
@@ -288,6 +321,18 @@ export function createRemoteGlue({
             announce(cmd.by, "audio.volume", Math.max(0, Math.min(1, cmd.value)));
           }
           break;
+        case "admin": {
+          // The phone's Host tab (§5.59). The relay accepts an `admin` command ONLY with the room's
+          // admin token (serve.py); the panel is the second gate — remoteApply takes only its own
+          // controls, and a value only as that control's range / options / type allow.
+          if (!admin || typeof cmd.id !== "string") break;
+          const res = admin.apply(cmd.id, cmd.value);
+          if (!res) break;
+          const what = res.text ? `${res.label}: ${res.text}` : res.label;
+          setStatus(`${nickname(cmd.by) || "Host settings"}: ${what}`);
+          adminChanged();
+          break;
+        }
         case "setting": {
           // Two gates, not one: the PATH must be allowlisted and the VALUE must be in range.
           // A raw POST is unclamped, and audio.volume goes straight to a GainNode.

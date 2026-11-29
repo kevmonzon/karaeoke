@@ -32,6 +32,11 @@
 /data/playcounts.json
 /data/playcounts.json.corrupt
 /data/.*.tmp
+# The phone remote's admin unlock: one-way hashes of the secret name and password
+# (tools/remote_admin.py). A hash cannot be reversed, but a guessable secret can be found by
+# trying guesses against it — never publish it.
+/data/remote-admin.json
+/data/.remote-admin-*.tmp
 # A per-machine id some local tools drop into data/; never part of the app.
 /data/.local_user_id
 # Local tool caches (not the app's).

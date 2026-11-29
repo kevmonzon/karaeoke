@@ -8,7 +8,8 @@
  *
  * A ROOM CODE gates entry: scanning the host's QR fills ?room= and auto-connects; otherwise
  * the guest types the code shown on the karaoke screen. Five tabs: Now / Lyrics / Search /
- * Queue / You.
+ * Queue / You — and a sixth, Host, on a phone unlocked with the host's name + password
+ * (remote-admin.js, §5.59).
  *
  * LIVE STATE (relay v2, M7): an event stream (GET /api/remote/events, remote-push.js) delivers
  * the room view as `state` when the queue / song / settings change and a small `tick` per host
@@ -70,6 +71,8 @@ import { createArtistBrowse, searchTabOf, songCountLabel, artistRowIndex, REMOTE
   songCommand } from "./remote-browse.js";
 import { buildGroups, createChosenCopies } from "./song-groups.js";
 import { UNKNOWN_ARTIST_LABEL } from "./library-browse.js";
+import { ADMIN_HEADER, createTokenStore, helloVerdict, loginMessage, docStructureKey, holdWins, adminRows,
+  buildAdminPanel, showAdminValue, filterAdminPanel, ADMIN_HOLD_MS } from "./remote-admin.js";
 
 const $ = (id) => document.getElementById(id);
 const KIND_ICON = { midi: "🎤", audio: "🎵", video: "🎞️", youtube: "🌐" };
@@ -128,6 +131,17 @@ let lyricTries = 0;
 let lyricRaf = 0;        // rAF handle — runs ONLY while the tab is visible (phone battery)
 let lyricStale = false;
 let clock = null;        // sync-clock state (see sync-clock.js)
+// --- Host tab (§5.59) ------------------------------------------------------
+const adminTokens = createTokenStore((() => { try { return window.localStorage; } catch (_) { return null; } })());
+let adminDoc = null;          // the host's settings document, as last fetched
+let adminShape = "";          // docStructureKey(adminDoc): a change rebuilds the panel
+let adminControls = new Map();
+let adminRevSeen = -1;        // the adminRev whose document is loaded (or being fetched)
+let adminFetching = false;
+const adminHolds = new Map(); // control id -> { v, t }: a change this phone made, held against the document
+const adminOpenCats = new Set();
+let adminPending = null;      // the secret name — ONLY while the password prompt is open; never saved
+let adminFrom = "";           // "name" (the first-join prompt) | "you" (You → Nickname)
 const LYRIC_RETRY_MS = [300, 700, 1500, 3000, 5000];   // the host publishes right after a song loads
 
 // ---------------------------------------------------------------------------
@@ -142,6 +156,7 @@ async function boot() {
   wireSearch();
   wireSheet();
   wireNamePrompt();
+  wireAdmin();
   wireSettings();
   wireReactions();
   wireGate();
@@ -251,6 +266,8 @@ function showGate(msg) {
   clock = null;           // stop the lyric clock free-running behind the gate
   resetLyrics();
   closeSheet();
+  $("admin-gate").hidden = true; adminPending = null;
+  refreshAdminTab();
   document.body.classList.remove("connected");
   $("gate-err").textContent = msg || "";
   $("gate-code").focus();
@@ -267,6 +284,7 @@ function enterRoom(code) {
   syncPolling();
   acquireWakeLock();
   if (!uiTimer) uiTimer = setInterval(uiTick, 250);   // smooth now-playing progress between events
+  refreshAdminTab();
   if (needsName(code)) askName();
 }
 
@@ -282,6 +300,7 @@ function needsName(code) {
 function askName() {
   const input = $("name-input");
   input.value = prefs.nickname || "";
+  $("name-err").textContent = "";
   $("name-go").disabled = !input.value.trim();
   $("name-gate").hidden = false;
   input.focus();
@@ -290,10 +309,28 @@ function askName() {
 function wireNamePrompt() {
   const input = $("name-input");
   input.oninput = () => { $("name-go").disabled = !input.value.trim(); };
-  $("name-form").onsubmit = (e) => {
+  let checking = false;
+  $("name-form").onsubmit = async (e) => {
     e.preventDefault();
     const name = input.value.replace(/\s+/g, " ").trim().slice(0, 24);
-    if (!name) return;
+    if (!name || checking) return;
+    // Is it the host's secret name (§5.59)? Asked BEFORE anything is saved: that name must never
+    // become this phone's display name. Unsure (busy / offline) → nothing is saved; try again.
+    checking = true;
+    $("name-go").disabled = true; $("name-go").textContent = "Checking…"; $("name-err").textContent = "";
+    const verdict = await adminHello(name);
+    checking = false;
+    $("name-go").textContent = "Join"; $("name-go").disabled = !input.value.trim();
+    if (verdict === "admin") {
+      input.value = ""; $("name-go").disabled = true;
+      $("name-gate").hidden = true; input.blur();
+      askAdminPassword(name, "name");
+      return;
+    }
+    if (verdict !== "no") {
+      $("name-err").textContent = verdict === "busy" ? "Too many tries — wait a minute." : "Couldn't reach the karaoke server — try again.";
+      return;
+    }
     prefs.nickname = name;
     const rooms = (Array.isArray(prefs.namedRooms) ? prefs.namedRooms : []).filter((r) => r !== room);
     prefs.namedRooms = [...rooms, room].slice(-NAMED_ROOMS_MAX);
@@ -464,6 +501,7 @@ function applyView(d) {
   reconcile();     // drop optimistic overrides the host has now caught up to
   refreshClock();
   renderNow(); renderQueue(); renderSettingsMirror(); renderSheet(); refreshLyrics();
+  if (Number.isInteger(d.adminRev) && d.adminRev !== adminRevSeen) fetchAdminDoc();
   showNotice(d.notice);
   followHostPush(d.settings);   // after the view is applied: it may have come over the stream it stops
   renderConn();
@@ -522,6 +560,20 @@ function cmd(obj) {
       body: JSON.stringify({ ...obj, by: prefs.nickname || "", room }),
     }).then(() => { if (pushStatus !== "push") poll(); }).catch(() => {});   // push delivers the result itself
   } catch (_) {}
+}
+
+// An `admin` command (§5.59): the relay takes it only with this room's token, in a header.
+function adminCmd(id, value) {
+  const token = room ? adminTokens.get(room) : "";
+  if (!token) return;
+  fetch("/api/remote/command", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", [ADMIN_HEADER]: token },
+    body: JSON.stringify({ type: "admin", id, value, by: prefs.nickname || "", room }),
+  }).then((r) => {
+    if (r.status === 401) adminLocked("Host settings locked — the session ended.");
+    else if (pushStatus !== "push") poll();
+  }).catch(() => {});
 }
 
 // The host's read-only gates, mirrored in its settings (absent on an older host: allowed).
@@ -646,6 +698,7 @@ function showTab(name) {
   // tap the field to type. The list was display:none, so measure and draw it now.
   if (name === "search") renderVirtual(true);
   if (name === "queue") renderQueue();
+  if (name === "admin") { if (!adminDoc) fetchAdminDoc(); renderAdmin(); }
   // Lyrics are fetched + animated ONLY while their tab is on screen (no wasted fetch/rAF).
   syncLyricLoop();
   if (name === "lyrics") refreshLyrics();
@@ -1616,10 +1669,170 @@ function mkBtn(label, title, onClick, disabled) {
 }
 
 // ---------------------------------------------------------------------------
+// Tab 6 — Host (§5.59): the TV's ⚙ panel on a phone unlocked with the host's name + password.
+// ---------------------------------------------------------------------------
+/** Is `name` the host's secret name? → "admin" | "no" | "busy" | "offline" (remote-admin.js). */
+async function adminHello(name) {
+  if (!room) return "no";
+  try {
+    const r = await fetch("/api/remote/admin/hello", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ room, name }),
+    });
+    let body = null;
+    try { body = await r.json(); } catch (_) {}
+    return helloVerdict(r.status, body);
+  } catch (_) { return helloVerdict(0, null, true); }
+}
+
+function askAdminPassword(name, from) {
+  adminPending = name;
+  adminFrom = from;
+  $("admin-pass").value = "";
+  $("admin-err").textContent = "";
+  $("admin-go").disabled = false;
+  $("admin-gate").hidden = false;
+  $("admin-pass").focus();
+}
+
+function closeAdminPassword() {
+  adminPending = null;
+  $("admin-pass").value = "";
+  $("admin-gate").hidden = true;
+  $("admin-pass").blur();
+  // From the first-join prompt: this phone still needs the name everyone will see.
+  if (adminFrom === "name" && room && needsName(room)) askName();
+  adminFrom = "";
+}
+
+function wireAdmin() {
+  $("admin-form").onsubmit = async (e) => {
+    e.preventDefault();
+    const pw = $("admin-pass").value;
+    if (!pw || adminPending == null || !room) return;
+    $("admin-go").disabled = true;
+    $("admin-err").textContent = "Checking…";
+    let status = 0, body = null, failed = false;
+    try {
+      const r = await fetch("/api/remote/admin/login", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ room, name: adminPending, password: pw }),
+      });
+      status = r.status;
+      try { body = await r.json(); } catch (_) {}
+    } catch (_) { failed = true; }
+    $("admin-go").disabled = false;
+    const msg = loginMessage(status, body, failed);
+    if (msg) { $("admin-err").textContent = msg; $("admin-pass").select(); return; }
+    adminTokens.set(room, body.token);
+    closeAdminPassword();
+    adminRevSeen = -1; adminDoc = null; adminShape = "";
+    refreshAdminTab();
+    fetchAdminDoc();
+    showTab("admin");
+    showToast("🔧 Host settings unlocked", 2000);
+  };
+  $("admin-cancel").onclick = () => closeAdminPassword();
+  $("adm-lock").onclick = () => {
+    const token = room ? adminTokens.get(room) : "";
+    if (token) {
+      fetch("/api/remote/admin/logout", {
+        method: "POST", headers: { "Content-Type": "application/json", [ADMIN_HEADER]: token }, body: "{}",
+      }).catch(() => {});
+    }
+    adminLocked("Host settings locked on this phone.");
+  };
+  $("adm-search").oninput = () => { filterAdminPanel($("adm-body"), $("adm-search").value, adminOpenCats); };
+}
+
+/** Forget this room's token and take the Host tab away (Lock, or the server refused the token). */
+function adminLocked(message) {
+  if (room) adminTokens.forget(room);
+  adminDoc = null; adminShape = ""; adminControls = new Map(); adminRevSeen = -1;
+  adminHolds.clear();
+  $("adm-body").replaceChildren();
+  refreshAdminTab();
+  if (message) showToast(message, 3000);
+}
+
+/** The Host tab button follows whether this phone holds a token for this room. */
+function refreshAdminTab() {
+  const on = !!room && !!adminTokens.get(room);
+  $("tab-admin-btn").hidden = !on;
+  if (!on && activeTab === "admin") showTab("settings");
+}
+
+async function fetchAdminDoc() {
+  const token = room ? adminTokens.get(room) : "";
+  if (!token || adminFetching) return;
+  adminFetching = true;
+  const forRoom = room;
+  try {
+    const r = await fetch(`/api/remote/admin/doc?room=${encodeURIComponent(forRoom)}`, { headers: { [ADMIN_HEADER]: token } });
+    if (room !== forRoom) return;
+    if (r.status === 401) { adminLocked("Host settings locked — the session ended."); return; }
+    const d = await r.json();
+    if (d && d.ok) {
+      adminRevSeen = Number.isInteger(d.adminRev) ? d.adminRev : adminRevSeen;
+      adminDoc = d.doc && typeof d.doc === "object" ? d.doc : null;
+      renderAdmin();
+    }
+  } catch (_) { /* the next adminRev, or opening the tab, asks again */ }
+  finally {
+    adminFetching = false;
+    // A newer revision arrived while this fetch was out: get that one too.
+    if (room === forRoom && state && Number.isInteger(state.adminRev) && state.adminRev !== adminRevSeen && adminTokens.get(room)) fetchAdminDoc();
+  }
+}
+
+/** A change on the Host tab: held here at once, sent to the TV. */
+function adminSet(id, value) {
+  adminHolds.set(id, { v: value, t: performance.now() });
+  adminCmd(id, value);
+  setTimeout(renderAdmin, ADMIN_HOLD_MS + 50);   // a change the TV refused shows its real value again
+}
+
+function renderAdmin() {
+  const body = $("adm-body");
+  $("adm-empty").hidden = !!adminDoc;
+  if (!adminDoc) { body.replaceChildren(); adminControls = new Map(); adminShape = ""; return; }
+  const shape = docStructureKey(adminDoc);
+  if (shape !== adminShape) {
+    adminControls = buildAdminPanel(body, adminDoc, { onSet: adminSet, openCats: adminOpenCats });
+    adminShape = shape;
+    filterAdminPanel(body, $("adm-search").value, adminOpenCats);
+  }
+  const rows = new Map(adminRows(adminDoc).map(({ row }) => [row.id, row]));
+  const now = performance.now();
+  for (const [id, entry] of adminControls) {
+    const fresh = rows.get(id) || entry.row;
+    entry.row = fresh;
+    if (holdWins(adminHolds.get(id), fresh.value, now)) continue;   // this phone's change is on its way
+    adminHolds.delete(id);
+    // Never under a finger: a slider being dragged or a field being typed in keeps what it has.
+    if (document.activeElement === entry.input && (fresh.type === "range" || fresh.type === "text")) continue;
+    showAdminValue(entry, fresh.value, fresh.text);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Tab 5 — You (nickname, lyric offset, device prefs, connection + room)
 // ---------------------------------------------------------------------------
 function wireSettings() {
-  $("s-nick").oninput = (e) => { prefs.nickname = e.target.value.slice(0, 24); savePrefs(); };
+  // Saved when the field is left (not per keystroke), after the secret-name check (§5.59): the host's
+  // secret name must never become this phone's display name, not even for the moment it is typed.
+  $("s-nick").onchange = async (e) => {
+    const field = e.target;
+    const name = field.value.replace(/\s+/g, " ").trim().slice(0, 24);
+    const before = prefs.nickname;
+    if (name && room) {
+      const verdict = await adminHello(name);
+      if (verdict === "admin") { field.value = before; askAdminPassword(name, "you"); return; }
+      if (verdict !== "no") { field.value = before; showToast("Couldn't check that name — try again.", 2500); return; }
+    }
+    prefs.nickname = name; savePrefs();
+    field.value = name;
+  };
   $("s-theme").onchange = (e) => { prefs.theme = e.target.value; document.documentElement.dataset.theme = prefs.theme; savePrefs(); };
   $("s-text").onchange = (e) => {
     prefs.text = e.target.value; document.documentElement.dataset.text = prefs.text; savePrefs();
