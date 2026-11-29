@@ -127,7 +127,8 @@ That's it — you're ready to sing. 🎉
 python tools/serve.py                 # setup (if needed) + serve on :52723, opens browser
 python tools/serve.py --port 9000     # use a different port
 python tools/serve.py --no-open       # don't auto-open the browser
-python tools/serve.py --no-setup      # skip the first-run download/build step
+python tools/serve.py --no-setup      # skip the first-run downloads and folder creation
+                                      # (the song list is still built when there is none)
 python tools/serve.py --host 0.0.0.0  # expose to your local network (see §9)
 ```
 
