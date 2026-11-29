@@ -152,7 +152,7 @@ To put your answers into packs you already have:
 python3 tools/pack.py add-answers data/song_packs/*.zip --answers ~/review-answers.csv --out ~/new-packs
 ```
 
-It writes a new pack of the same name for each zip into `~/new-packs`: the same songs, byte for byte
+It writes a new pack of the same name for each zip into `~/new-packs` (make that folder first): the same songs, byte for byte
 (it checks that before each pack is put in place), plus the answers about it. Move the new packs over
 the old ones in `data/song_packs/`, then Rebuild. It refuses to replace a file without `--force`, and
 it writes into the packs' own folder only when `--out` is that folder and you add `--force`. A new
@@ -212,7 +212,8 @@ read, sub-folders included. A `.zip` is read as a song pack. For each file it sh
 The check can say which songs the files join only when the song list is grouped. When it is not
 (yet), the check says so: let the build finish, then check again. While a rebuild or a pack is
 running, Settings asks you to check again when it has finished. Settings lists the first 200 files,
-then "… and N more"; the `--json` report has them all.
+then "… and N more"; the `--json` report has them all. From Settings a folder or `.zip` of more than 20,000 files
+is refused: check a smaller one, or use the command, which has no limit.
 
 If you like what you see, copy the files into `data/songs/` and Rebuild.
 
@@ -231,7 +232,7 @@ The app asks before it starts. Then it does this:
 1. It builds **`data/song_packs/<date>-my-songs.zip`** from everything in `data/songs/`
    (`-2`, `-3` … are added when that name is taken). In the pack the songs keep their songbook, My
    songs, and the pack carries the answers in `data/review-answers.csv` about them (and those keyed
-   by artist names); `data/review-answers.csv` itself stays as it is.
+   by artist names, and the few that name no file); `data/review-answers.csv` itself stays as it is.
 2. It checks the new pack **byte for byte** against your files.
 3. It moves the whole `data/songs/` folder in one step to **`data/.trash/<date>/songs`** (`songs-2`
    … when that is taken), and makes a new, empty `data/songs/`.

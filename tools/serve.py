@@ -1335,7 +1335,7 @@ def _song_range(header, size):
 # /api/library/status and /api/library/notices describe it. One build at a time; a build that
 # fails keeps what is on disk and reports its error in the status.
 # M8, this computer only as Rebuild is: POST /api/library/check runs the add-songs check
-# (tools/pack.py check) on a folder or .zip path, synchronously, reading only; POST
+# (tools/pack.py add) on a folder or .zip path, synchronously, reading only; POST
 # /api/library/pack-my-songs runs pack.my_songs then a rebuild in the background under the same
 # lock as a build. The status gains "my_songs" (files the catalog lists from data/songs/) and
 # "pack" (the last Pack my songs result).
@@ -2272,7 +2272,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if path == "/api/library/check":
             # Settings → Library → Add songs → Check files first (M8). Body {"path": "<absolute
             # path of a folder or .zip on this computer>"} → 200 the add-songs REPORT
-            # (tools/pack.py check). This computer only, like Rebuild; it reads a path, never an
+            # (tools/pack.py add). This computer only, like Rebuild; it reads a path, never an
             # upload, writes nothing, and lists nothing beyond the REPORT of that path.
             if not _is_local_request(self.client_address[0], self.headers):
                 self._send_json({"ok": False, "error": "only this computer can check files"}, 403)

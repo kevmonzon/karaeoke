@@ -4,7 +4,7 @@ pack.py — make song packs, check them byte for byte, and list them as a master
 
   python3 tools/pack.py build SRC [SRC …] --out DIR/NAME.zip [--songbook SB] [--id ID] [--title T]
                         [--version YYYY-MM-DD] [--facts MASTERLIST.csv] [--split BYTES] [--dry-run]
-                        [--answers REVIEW-ANSWERS.csv]
+                        [--answers REVIEW-ANSWERS.csv] [--force]
   python3 tools/pack.py verify ZIP [ZIP …] --against SRC [SRC …] [--songbook SB]
   python3 tools/pack.py export ZIP [ZIP …] --out SHEET.csv
   python3 tools/pack.py add SRC [--data DIR] [--json]          (M8: the add-songs check)

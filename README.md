@@ -42,7 +42,7 @@ offline after first-run setup.
 | 🎹 | **MIDI synthesis** via SpessaSynth (WebAssembly + AudioWorklet) — no external audio files per song |
 | 🖥️ | **Stage-first everywhere** — one full-screen stage on every device; Songs (with the queue as its last tab), Mixer and Settings slide in from the right, a quiet status line and corner buttons sit along the bottom, and a home screen (QR + room code) shows when nothing is playing |
 | 📜 | **Videoke lyrics** — two fixed rows that take turns, outlined text and a count-in after each break (or the classic smooth-scrolling column), with a per-syllable wipe parsed from each song's own MIDI meta events |
-| 🔎 | **Forgiving search** — typo-tolerant (≈ close matches), a number finds that number in **every songbook** (SBA, SBB, SBC, MIDI), plus **Artists** and **Rankings** tabs |
+| 🔎 | **Forgiving search** — typo-tolerant (≈ close matches), a number finds that number in **every songbook** (My songs, SBA, SBB, SBC, MIDI), plus **Artists** and **Rankings** tabs |
 | 🎮 | **TV remote / D-pad / keyboard** — everything works with arrows, OK and Back alone; colour keys, media keys and number keys are shortcuts |
 | 🎙️ | **Live microphone** mixed with the music: echo, reverb, chorus, pitch-shift, **real-time auto-tune**, feedback/noise control, and a **latency calibration** |
 | 🏆 | **Score** — every note judged (PERFECT … MISS) against the song's own guide melody, three difficulties, a full-stage score card and a **leaderboard** |
@@ -57,7 +57,7 @@ offline after first-run setup.
 | 🌐 | **YouTube karaoke search (BYOC)** — optionally find & play karaoke videos from YouTube (Chromium-only; needs a network) |
 | 📱 | **Phone remote** — guests scan a QR to search, reserve and control from their phones, with **instant updates**, and the TV's lyrics on their own screen |
 | 🎉 | **Party features** — fair-play queue ordering, a per-guest song cap and emoji reactions that float on the screen |
-| 💾 | **Runs locally** — after first-run setup your MIDI & video songs play with **no network** (the soundfont + song files are cached in the browser) |
+| 💾 | **Runs locally** — after first-run setup your MIDI & video songs play with **no network** (the soundfont and the MIDI and audio songs are cached in the browser) |
 
 > **About:** *Ka-Rae-oke* is an independent, client-side karaoke player built on the open-source
 > SpessaSynth engine. It ships **no song content** of its own — bring your own MIDI/KAR or video
@@ -70,8 +70,8 @@ offline after first-run setup.
 - **Python 3.8+** — the only runtime dependency (standard library only; no `pip install`).
 - **A modern browser** — Chromium (Chrome/Edge/Brave) or Firefox, on a computer, tablet or TV.
   Needs AudioWorklet + `SharedArrayBuffer` support (all current browsers qualify).
-- **Network access** — required on the **first run** (to download the synth engine and a
-  ~31 MB SoundFont, one time) and for the optional **YouTube search**. Your local MIDI &
+- **Network access** — required on the **first run** (to download a ~31 MB SoundFont, one time; the
+  synth engine is already in the project) and for the optional **YouTube search**. Your local MIDI &
   video songs play offline after setup.
 - **A microphone** (optional) — for singing through the app, scoring and calibration.
 - **A camera** (optional) — only for the camera background.
@@ -97,8 +97,8 @@ python tools/serve.py
 
 On the **first** run it automatically (only downloading what's missing):
 
-- ⬇️ vendors the **SpessaSynth engine** + `pako` + the **QR encoder** into `src/vendor/`
-  *(these are already committed; this is just a fallback)*
+- ✅ checks that the **SpessaSynth engine** + `pako` are in `src/vendor/` *(they are committed)*, and ⬇️
+  fetches the **QR encoder** there only if it is missing
 - ⬇️ fetches a free **General MIDI SoundFont** (GeneralUser GS, ~31 MB) → `data/soundfont.sf2`
 - 🗂️ creates the two song folders, **`data/song_packs/`** and **`data/songs/`** (see [§5](#5-adding-songs--backgrounds))
 - 🗂️ builds the song list, **`data/song-catalog.json`**, in the background when there is none yet
@@ -237,7 +237,7 @@ python3 tools/pack.py add-answers data/song_packs/*.zip --answers review-answers
 **Review answers travel inside the packs.** Each pack carries every answer keyed by artist names,
 every answer about one of its own files and the few that name no file at all, so the song list
 groups the library exactly as you reviewed it with no other file. `add-answers` puts them into
-packs you already have: a new pack of the same name per zip, in `NEW_DIR`, with the same songs byte
+packs you already have: a new pack of the same name per zip, in `NEW_DIR` (an existing folder), with the same songs byte
 for byte (checked before it is put in place) plus the answers; move the new packs over the old
 ones, then rebuild ([§5.4](#54-rebuild-the-song-list)). It refuses to replace a file without
 `--force`, and writes into the packs' own folder only when `--out` is that folder and you add
@@ -277,7 +277,8 @@ the name reads and how it will show after the repairs, the song it joins (or *Ne
 the artist is new, *Replaces …* when the library already has a file of that exact name, *Exact copy
 of …* when it has one with the same contents (a warning only: contents never decide how songs are
 grouped), and the problems (lyrics with no song, formats not supported, names that cannot be used).
-Settings lists the first 200 files, then how many more. Like Rebuild, the check works only on the
+Settings lists the first 200 files, then how many more, and checks at most 20,000 files at a time (the
+command has no limit). Like Rebuild, the check works only on the
 computer running the server; the server never lists a folder to anyone and never takes uploads.
 
 ### 5.6 Pack my songs, and the trash
@@ -399,7 +400,8 @@ number).
   double-click does *not* play — Play now is one tap in the sheet. The row's own **★** and **＋**
   still act directly.
 - **Copies.** For a song with several copies the sheet lists them — format (MIDI / Audio / Video),
-  songbook and number, length — best first: not broken, a real recording before MIDI, then songbook
+  songbook and number (e.g. "Songbook A 05973"; your own songs as "My songs"),
+  length — best first: not broken, a real recording before MIDI, then songbook
   order, lyrics, the lowest number. The first is marked **plays first**. Pick another (↑ from
   Reserve on a remote) and Reserve, Play next, Play now and Favorite use **that copy**; it then plays
   first for this song in this browser from now on. The sheet also lists **Other versions** of the
@@ -967,7 +969,8 @@ karaoke-clone/
 │   ├── song_catalog.py       ← builds data/song-catalog.json (Settings → 📚 Library → Rebuild)
 │   ├── song_facts.py         ← a file's facts for the song list: length, lyric lines, health, content hash
 │   ├── song_groups.py        ← groups the files into songs and artists for the song list
-│   └── check-library-groups.py ← a local check of the grouping on a real library (never in CI)
+│   ├── check-library-groups.py ← a local check of the grouping on a real library (never in CI)
+│   └── check-song-facts.py   ← a local check of the file facts on a real library (never in CI)
 │
 ├── test/                     ← *.test.js (Node: node --test) + test_*.py (Python: unittest)
 ├── .github/workflows/test.yml← CI: both suites + a syntax check
@@ -977,6 +980,7 @@ karaoke-clone/
 │   ├── songs/                ← your own song files, any sub-folders    [git-ignored]
 │   ├── song-catalog.json     ← the song list, built from both          [git-ignored]
 │   ├── review-answers.csv    ← optional: your own fixes to the review answers the packs carry [git-ignored]
+│   ├── .trash/               ← the originals Pack my songs moved, one folder per date (§5.6) [git-ignored]
 │   ├── bgv/                  ← background videos (you create it; sub-folders = categories)
 │   ├── bgphoto/              ← background photos (you create it; sub-folders = categories)
 │   ├── playcounts.json       ← how often each song was played (written by the server) [git-ignored]
@@ -998,11 +1002,13 @@ karaoke-clone/
     │                            lyrics (lyrics · lyrics-formats · lyrics-stage · lyric-pager · lyrics-doc · chords),
     │                            singing (mic · melody · pitch-yin · scoring · verdicts · latency-cal ·
     │                              score-presentation),
-    │                            library & search (catalog · compact-catalog · search-core · search-client ·
-    │                              library-ui · library-view · library-browse · rankings · duration-hints),
+    │                            library & search (catalog · compact-catalog · song-groups · search-core ·
+    │                              search-client · library-ui · library-view · library-browse · library-settings ·
+    │                              rankings · duration-hints),
     │                            the night (queue · queue-order · session · reactions · backgrounds ·
     │                              play-counts),
-    │                            remote (remote-host · remote-glue · remote-push · remote [phone] · sync-clock),
+    │                            remote (remote-host · remote-glue · remote-push · remote [phone] · remote-browse ·
+    │                              remote-adjust · remote-prefs · sync-clock), the kiosk's Exit (kiosk),
     │                            settings & storage (settings · settings-ui · store · asset-cache)
     │   ├── ui/               ← the stage-first shell and the keys: overlay-stack · overlays-dom · shell ·
     │   │                        title-card · song-sheet · browse-ui · calibrate-ui · shortcuts-ui ·
