@@ -42,6 +42,7 @@ import ipaddress
 import itertools
 import json
 import os
+import posixpath
 import re
 import select
 import signal
@@ -51,6 +52,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 import urllib.parse
 import urllib.request
 import webbrowser
@@ -146,6 +148,41 @@ def _is_local_request(peer, headers) -> bool:
 # Songs are not here: GET /song/<filename> serves them from the song index, by name.
 DATA_URL_PREFIXES = ("/bgv/", "/bgphoto/")
 DATA_URL_FILES = ("/soundfont.sf2",)
+
+
+def _decode_url_path(url_path) -> str:
+    """A request path as the stdlib's translate_path decodes it: the query and the fragment
+    dropped, percent-escapes decoded (bytes that are not UTF-8 kept as surrogates)."""
+    clean = url_path.split("?", 1)[0].split("#", 1)[0]
+    try:
+        return urllib.parse.unquote(clean, errors="surrogatepass")
+    except UnicodeDecodeError:
+        return urllib.parse.unquote(clean)
+
+
+def _data_route(url_path):
+    """Which tree a request path is served from: (route, prefix).
+
+    Decided on the DECODED, normalised path, the one the stdlib will actually resolve, never on
+    the raw URL. (Audit A1: "/bgv/%2e%2e/song_packs/p.zip" passed a raw "/bgv/" test, was then
+    decoded, and its ".." resolved against DATA_DIR: the whole data folder, listings included.)
+
+      "data"   the normalised path is inside /bgv/ or /bgphoto/, or is exactly a DATA_URL_FILES
+               entry: served from DATA_DIR (prefix is "");
+      "refuse" it names a data route (prefix) but its normalised path leaves it, or is the
+               route's folder itself: a 404;
+      "app"    anything else: the app tree, as before.
+
+    Lexical only, on purpose: a background folder or clip that is a symlink is still followed.
+    """
+    decoded = _decode_url_path(url_path)
+    norm = posixpath.normpath(decoded)
+    if norm in DATA_URL_FILES or norm.startswith(DATA_URL_PREFIXES):
+        return "data", ""
+    for prefix in DATA_URL_PREFIXES:
+        if decoded.startswith(prefix):
+            return "refuse", prefix
+    return "app", ""
 
 # Stage background media, listed by GET /api/backgrounds (see _list_backgrounds): the files
 # directly in DATA_DIR/bgv and DATA_DIR/bgphoto, plus one level of sub-folders (= categories).
@@ -249,7 +286,7 @@ def setup() -> None:
     else:
         print("SpessaSynth engine: vendored ✓")
 
-    # 1b) QR encoder (fetched if missing — powers the opt-in phone-remote QR)
+    # 1b) QR encoder (fetched if missing — draws the phone-remote QR; the remote is on by default)
     if os.path.exists(QRCODE_PATH) and os.path.getsize(QRCODE_PATH) > 1000:
         print("QR encoder: vendored ✓")
     else:
@@ -258,7 +295,7 @@ def setup() -> None:
             print("    QR encoder ready ✓")
         else:
             print("    !! QR encoder unavailable — the phone-remote QR won't render "
-                  "(the remote is off by default, so nothing else is affected).")
+                  "(the remote still works: phones type the address Settings shows).")
 
     # 2) soundfont
     if _valid_soundfont(SOUNDFONT_PATH):
@@ -282,7 +319,9 @@ def setup() -> None:
 # ---------------------------------------------------------------------------
 _yt_blocklist: set[str] = set()
 _yt_blocklist_lock = threading.Lock()
-_YT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")  # a YouTube video id
+# A YouTube video id. Always test it with fullmatch: with match, "$" also matches before a
+# trailing newline, so "abcdefghijk\n" passed (audit A13).
+_YT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 YT_BLOCKLIST_MAX = 100_000                       # sanity cap so the file can't grow unbounded
 
 
@@ -292,7 +331,7 @@ def _load_yt_blocklist() -> None:
         with open(YOUTUBE_BLOCKLIST_PATH, encoding="utf-8") as fh:
             data = json.load(fh)
         if isinstance(data, list):
-            _yt_blocklist = {x for x in data if isinstance(x, str) and _YT_ID_RE.match(x)}
+            _yt_blocklist = {x for x in data if isinstance(x, str) and _YT_ID_RE.fullmatch(x)}
     except (FileNotFoundError, json.JSONDecodeError, OSError):
         _yt_blocklist = set()
 
@@ -342,7 +381,7 @@ def _add_yt_blocked(ids) -> int:
         for vid in ids or []:
             if len(_yt_blocklist) >= YT_BLOCKLIST_MAX:
                 break
-            if isinstance(vid, str) and _YT_ID_RE.match(vid) and vid not in _yt_blocklist:
+            if isinstance(vid, str) and _YT_ID_RE.fullmatch(vid) and vid not in _yt_blocklist:
                 _yt_blocklist.add(vid)
                 changed = True
         if changed:
@@ -447,6 +486,13 @@ REMOTE_CMD_TYPES = frozenset((
     "restart", "bg",
 ))
 REMOTE_CMD_MAX = 200          # per-room inbox cap (host-less safety)
+# Bytes one guest command may take, measured as json.dumps writes it: the form it is kept in and
+# re-sent in, on every host POST and SSE frame until the host acks it (audit A4: one phone sent
+# 900 KB commands, and 200 of them would make every host sync ~180 MB). The largest command a
+# phone sends names a song: type, ref {i, code}, source, name, artist, kind, by (24 characters),
+# room. Its name and artist come from one filename (255 bytes on disk), or from a YouTube title
+# and channel, so even all-escaped text stays under ~2.5 KB; 8 KB is the headroom.
+REMOTE_CMD_MAX_BYTES = 8192
 ROOM_TTL = 90                 # secs; a room whose host hasn't pushed in this long is dropped
 ROOM_MAX = 200                # sanity cap on concurrent rooms
 _ROOM_RE = re.compile(r"^[A-Z0-9]{4,12}$")
@@ -494,10 +540,18 @@ def _lan_ip() -> str:
         s.close()
 
 
+def _command_too_large(cmd) -> bool:
+    """Is this guest command over REMOTE_CMD_MAX_BYTES? (Only a dict is ever stored.)"""
+    return isinstance(cmd, dict) and len(json.dumps(cmd)) > REMOTE_CMD_MAX_BYTES
+
+
 def _room_add_command(room, cmd) -> int:
     """Append a guest command to a LIVE room's inbox. Returns its seq, or 0 if the
-    command is malformed or no live host owns that room code (the soft gate)."""
+    command is malformed, over REMOTE_CMD_MAX_BYTES, or no live host owns that room code
+    (the soft gate). POST /api/remote/command tells "too large" apart (413) before this."""
     if not isinstance(cmd, dict) or cmd.get("type") not in REMOTE_CMD_TYPES:
+        return 0
+    if _command_too_large(cmd):
         return 0
     room = _norm_room(room)
     if not room:
@@ -560,6 +614,15 @@ def _room_host_sync(snapshot) -> dict:
         return {"ok": True, "rev": r["rev"], "commands": list(r["commands"])}
 
 
+def _ascii_int(text, max_digits=18):
+    """int(text) when text is 1 to max_digits ASCII digits, else None. str.isdigit() is not that
+    test: it accepts "²", which int() refuses (audit A12), and Python 3.11+ refuses int() of more
+    than 4,300 digits."""
+    if not isinstance(text, str) or not 0 < len(text) <= max_digits:
+        return None
+    return int(text) if text.isascii() and text.isdigit() else None
+
+
 def _room_state(code, since) -> dict:
     """The snapshot a guest reads (/api/remote/state). Returns {error:'no-room'} when the
     code names no live room (wrong code / host gone) — the gate's signal to the phone."""
@@ -572,7 +635,7 @@ def _room_state(code, since) -> dict:
         if not r or r["ts"] < int(time.time()) - ROOM_TTL:
             return {"ok": False, "error": "no-room"}
         rev = r["rev"]
-        if since is not None and str(since).isdigit() and int(since) == rev:
+        if _ascii_int(str(since)) == rev:    # str(): a caller may pass the int itself
             return {"ok": True, "rev": rev, "unchanged": True}
         return _room_view_locked(r)
 
@@ -1313,22 +1376,34 @@ def _song_index():
     return index
 
 
+_RANGE_RE = re.compile(r"bytes=([0-9]*)-([0-9]*)\s*$")
+_RANGE_HUGE = 10 ** 18   # past the end of any file
+
+
+def _range_number(digits) -> int:
+    """One number of a Range header: exact below 10**18, else 10**18. Every file is smaller, so
+    each answer is the one an unbounded int() gives, and no int() of thousands of digits is tried
+    (Python 3.11+ refuses one of over 4,300 digits with a ValueError: audit A11)."""
+    digits = digits.lstrip("0") or "0"
+    return int(digits) if len(digits) <= 18 else _RANGE_HUGE
+
+
 def _song_range(header, size):
-    """_serve_range's Range parsing for a /song/ file of `size` bytes: (start, end) inclusive for
-    a satisfiable range, "unsatisfiable" for a 416, or None to send the whole file (no header, a
-    form this does not read, or a bare "bytes=-")."""
-    m = re.match(r"bytes=(\d*)-(\d*)\s*$", (header or "").strip())
+    """The Range parsing of /song/ and of _serve_range, for a file of `size` bytes: (start, end)
+    inclusive for a satisfiable range, "unsatisfiable" for a 416, or None to send the whole file
+    (no header, a form this does not read, or a bare "bytes=-")."""
+    m = _RANGE_RE.match((header or "").strip())
     if not m:
         return None
     start_s, end_s = m.group(1), m.group(2)
     if start_s == "":  # suffix range: last N bytes
         if end_s == "":
             return None
-        length = min(int(end_s), size)
+        length = min(_range_number(end_s), size)
         start, end = size - length, size - 1
     else:
-        start = int(start_s)
-        end = min(int(end_s), size - 1) if end_s else size - 1
+        start = _range_number(start_s)
+        end = min(_range_number(end_s), size - 1) if end_s else size - 1
     if start > end or start >= size:
         return "unsatisfiable"
     return start, end
@@ -1703,7 +1778,38 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     # recycles idle connections first and we never close one it's about to reuse.
     timeout = 120
 
+    def send_response(self, code, message=None):
+        # A status line is now in the header buffer: from here on a crash cannot be answered
+        # with a fresh response (_answer_crash). do_GET / do_POST clear the mark per request.
+        self._status_sent = True
+        super().send_response(code, message)
+
+    def _answer_crash(self, path) -> bool:
+        """An uncaught error in a do_GET / do_POST branch (audit I3): answer it with a JSON 500
+        that carries a Content-Length, then close the connection (where the request stream stands
+        is unknown). Only when nothing of a response is out yet, and never on the event stream.
+        Returns False when it must not answer: the caller re-raises, and the stdlib logs the
+        traceback and drops the connection, as it always did. Never for a client that went away
+        or stalled (a ConnectionError, a socket timeout): the callers re-raise those first."""
+        if getattr(self, "_status_sent", True) or path == "/api/remote/events":
+            return False
+        sys.stderr.write(f"  ! {self.command} {path}: internal error\n")
+        traceback.print_exc(file=sys.stderr)
+        body = json.dumps({"ok": False, "error": "internal error"}).encode("utf-8")
+        try:
+            self.send_response(500)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Connection", "close")    # also sets self.close_connection
+            self.end_headers()
+            self.wfile.write(body)
+        except OSError:
+            pass   # the client is gone too: nothing left to tell it
+        self.close_connection = True
+        return True
+
     def do_GET(self):
+        self._status_sent = False
         path = self.path.split("?", 1)[0]
         # Pretty route: /remote → the mobile control page (served from APP_DIR/src).
         if path in ("/remote", "/remote/"):
@@ -1733,6 +1839,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self._handle_song_catalog_get()
             if path in ("/api/library/status", "/api/library/notices"):
                 return self._handle_library_get(path)
+            # A data URL whose decoded path leaves its route (audit A1): 404, no file looked at.
+            if _data_route(path)[0] == "refuse":
+                return self._song_status(404, head=False)
             # Honour HTTP Range so <video> seeking works (SimpleHTTPRequestHandler only
             # serves full 200s). Falls back to a normal 200 for non-range / unsatisfiable.
             if self.headers.get("Range") and self._serve_range():
@@ -1740,15 +1849,23 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             super().do_GET()
         except (BrokenPipeError, ConnectionResetError):
             self.close_connection = True
+        except (ConnectionError, socket.timeout):
+            raise           # the client went away or stalled: the stdlib's handling, as before
+        except Exception:  # noqa: BLE001
+            if not self._answer_crash(path):
+                raise
 
     def do_HEAD(self):
         # /song/ answers HEAD with the headers its GET would send; everything else is unchanged.
-        if self.path.split("?", 1)[0].startswith("/song/"):
+        path = self.path.split("?", 1)[0]
+        if path.startswith("/song/"):
             try:
                 return self._handle_song(head=True)
             except (BrokenPipeError, ConnectionResetError):
                 self.close_connection = True
                 return
+        if _data_route(path)[0] == "refuse":     # audit A1, as in do_GET
+            return self._song_status(404, head=True)
         super().do_HEAD()
 
     def _handle_song(self, head):
@@ -2028,16 +2145,35 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def translate_path(self, path):
         # Route data URLs (the stage backgrounds, the soundfont) to DATA_DIR; every
         # other URL falls through to the app tree (APP_DIR). _serve_range() calls this too,
-        # so a background clip's Range/206 seeking inherits the routing. Reuses the stdlib path sanitizer
+        # so a background clip's Range/206 seeking inherits the routing. The route is decided on
+        # the decoded, normalised path (_data_route, audit A1). Reuses the stdlib path sanitizer
         # (which blocks '..' escapes) by temporarily swapping the base directory.
-        clean = path.split("?", 1)[0].split("#", 1)[0]
-        if clean.startswith(DATA_URL_PREFIXES) or clean in DATA_URL_FILES:
+        route, prefix = _data_route(path)
+        if route == "app":
+            return super().translate_path(path)
+        if route == "data":
             saved, self.directory = self.directory, DATA_DIR
             try:
                 return super().translate_path(path)
             finally:
                 self.directory = saved
-        return super().translate_path(path)
+        # "refuse": do_GET and do_HEAD answer 404 before any file is looked at. Any other caller
+        # gets a path inside the route's OWN folder: its '..' stops there, as the stdlib's stops at
+        # its root. The rest is re-quoted so the stdlib decodes it once, not twice.
+        rest = _decode_url_path(path)[len(prefix) - 1:]
+        saved, self.directory = self.directory, os.path.join(DATA_DIR, prefix.strip("/"))
+        try:
+            return super().translate_path(urllib.parse.quote(rest, errors="surrogatepass"))
+        finally:
+            self.directory = saved
+
+    def list_directory(self, path):
+        # Never a folder listing, anywhere (audit A1): not of src/, a background folder or the data
+        # folder. A folder with an index.html still serves it ("/" does): send_head looks for that
+        # before it calls this. A 404 with a length keeps the keep-alive socket usable; None tells
+        # send_head's caller there is no body left to copy.
+        self._song_status(404, self.command == "HEAD")
+        return None
 
     def _serve_range(self) -> bool:
         """Serve a 206 partial response for a satisfiable byte range of a real file.
@@ -2045,28 +2181,20 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         path = self.translate_path(self.path.split("?")[0])
         if not os.path.isfile(path):
             return False
-        m = re.match(r"bytes=(\d*)-(\d*)\s*$", self.headers.get("Range", "").strip())
-        if not m:
-            return False
         try:
             size = os.path.getsize(path)
         except OSError:
             return False
-        start_s, end_s = m.group(1), m.group(2)
-        if start_s == "":  # suffix range: last N bytes
-            if end_s == "":
-                return False
-            length = min(int(end_s), size)
-            start, end = size - length, size - 1
-        else:
-            start = int(start_s)
-            end = min(int(end_s), size - 1) if end_s else size - 1
-        if start > end or start >= size:  # unsatisfiable
+        span = _song_range(self.headers.get("Range"), size)   # the /song/ parse (audit A11)
+        if span is None:
+            return False
+        if span == "unsatisfiable":
             self.send_response(416)
             self.send_header("Content-Range", f"bytes */{size}")
             self.send_header("Content-Length", "0")  # HTTP/1.1 keep-alive needs a length
             self.end_headers()
             return True
+        start, end = span
         length = end - start + 1
         self.send_response(206)
         self.send_header("Content-Type", self.guess_type(path))
@@ -2154,7 +2282,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         )
 
     def do_POST(self):
+        # The catch-all of audit I3, as in do_GET; the branches themselves are in _do_post.
+        self._status_sent = False
         path = self.path.split("?", 1)[0]
+        try:
+            self._do_post(path)
+        except (ConnectionError, socket.timeout):
+            raise           # the client went away or stalled: the stdlib's handling, as before
+        except Exception:  # noqa: BLE001
+            if not self._answer_crash(path):
+                raise
+
+    def _do_post(self, path):
         # Read (and thus CONSUME) the whole request body once, up front. Under HTTP/1.1
         # keep-alive an un-drained body would desync the next request on the socket, so
         # every branch below — including the 404 — works from this drained buffer.
@@ -2206,8 +2345,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if path == "/api/remote/command":
             # A guest posts an intent to a room. Body: {room, type, …, by} → {ok, seq}.
             # The room code gates control: an unknown/dead room is rejected (403 no-room).
+            # A command over REMOTE_CMD_MAX_BYTES is refused whole (413, audit A4).
             try:
                 cmd = json.loads(raw or b"{}")
+                if _command_too_large(cmd):
+                    self._send_json({"ok": False, "error": "command too large"}, 413)
+                    return
                 room = cmd.get("room") if isinstance(cmd, dict) else None
                 seq = _room_add_command(room, cmd)
                 if seq:
@@ -2375,6 +2518,26 @@ class ThreadingServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     allow_reuse_address = True
 
 
+def _browser_urls(host, port):
+    """(this machine's URL, the network URL) that main() prints, and opens the first of.
+
+    A wildcard bind (0.0.0.0, ::, or "") is no address to open: http://0.0.0.0/ is not a secure
+    page (no MIDI songs, no microphone) and does not load at all on Windows (audit A6). So this
+    machine gets http://127.0.0.1:<port>/, the origin a default run opens (its settings and queue
+    carry over), and the network URL is the LAN address /api/remote/info reports ("" when none
+    was found). Any other host is opened as given, and the network URL is None."""
+    def url(h):
+        return f"http://[{h}]:{port}/" if ":" in h else f"http://{h}:{port}/"
+    try:
+        wildcard = host == "" or ipaddress.ip_address(host).is_unspecified
+    except ValueError:      # a host name, e.g. localhost
+        wildcard = False
+    if not wildcard:
+        return url(host), None
+    lan = _lan_ip()
+    return url("127.0.0.1"), ("" if _is_loopback_addr(lan) else url(lan))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Serve the offline Ka-Rae-oke player.")
     ap.add_argument("--port", type=int, default=DEFAULT_PORT)
@@ -2415,7 +2578,6 @@ def main() -> int:
 
     os.chdir(SRC)  # the app (src/) IS the web root — served at "/"; data URLs route to DATA_DIR
     handler = functools.partial(Handler, directory=SRC)
-    url = f"http://{args.host}:{args.port}/"
 
     try:
         httpd = ThreadingServer((args.host, args.port), handler)
@@ -2423,10 +2585,15 @@ def main() -> int:
         print(f"Could not bind {args.host}:{args.port} — {exc}\nTry --port <other>.", file=sys.stderr)
         return 1
     httpd.kiosk = args.kiosk
+    url, lan_url = _browser_urls(args.host, args.port)
 
     print("=" * 58)
     print("  Ka-Rae-oke is running")
     print(f"  →  {url}")
+    if lan_url:
+        print(f"  on the network: {lan_url}")
+    elif lan_url is not None:
+        print("  on the network: no address found (is this machine on a network?)")
     print(f"  data: {DATA_DIR}")
     if args.kiosk:
         print("  kiosk: Exit on this machine's screen stops the server")

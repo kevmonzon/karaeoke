@@ -39,6 +39,7 @@ export class AudioFileEngine extends MediaEngineBase {
     this._objUrl = null; // in-memory blob URL for the current file
     this._loadSeq = 0;   // bumped by every load() and unload(): a superseded load must not touch the element
     this._live = false;  // true between load() and unload() — see _bindErrors
+    this._started = false; // has the LOADED file been played? (scopes `ended` to it — A2)
     this.onError = null; // set by app.js: (reason) => skip this song
 
     this.el.preload = "auto";
@@ -73,6 +74,7 @@ export class AudioFileEngine extends MediaEngineBase {
     const seq = ++this._loadSeq;
     this._revokeObjUrl();
     this._live = true;   // arm error reporting for this file
+    this._started = false; // `ended` speaks for this file only once it has been played
     try {
       const buf = await cachedArrayBuffer(url); // cache-first (Cache Storage), like MIDI + soundfont
       // A newer load (or an unload) took the element while this file was on its way — a slow
@@ -105,6 +107,7 @@ export class AudioFileEngine extends MediaEngineBase {
 
   // --- transport ------------------------------------------------------------
   async play() {
+    this._started = true;                           // from here on, `ended` describes the file we play
     const wired = await this.chain.ensure(this.el); // resumes ctx + routes the element (resilient)
     if (wired) this.el.volume = 1;                  // level is the chain gain's job once wired
     await this._ready();                            // wait for the freshly-set src so play() isn't aborted
@@ -125,6 +128,7 @@ export class AudioFileEngine extends MediaEngineBase {
 
   stop() {
     this.el.pause();
+    this._started = false;
     try { this.el.currentTime = 0; } catch (_) {}
   }
 
@@ -158,4 +162,9 @@ export class AudioFileEngine extends MediaEngineBase {
   get currentTime() { return this.el.currentTime || 0; }
   get duration() { const d = this.el.duration; return isFinite(d) ? d : 0; }
   get paused() { return this.el.paused; }
+  /** The element reached the end of the file this engine loaded AND played (A2). An element pauses
+   *  itself at its end, so `paused` cannot tell app.js the song is over; `ended` can. Song-scoped
+   *  the way AudioEngine's is (§5.14): `_started` is cleared by load()/stop() and set by play(),
+   *  `_live` by load() and cleared by unload() or an error, so a previous file's end never counts. */
+  get ended() { return !!(this._live && this._started && this.el.ended); }
 }

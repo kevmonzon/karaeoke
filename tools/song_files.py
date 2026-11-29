@@ -98,7 +98,8 @@ def parse_name(filename: str, songbooks) -> dict:
 
     code = None
     # "All-digit" is str.isdecimal(): the same characters as the \d today's parser used.
-    if len(fields) >= 3 and fields[0].isdecimal():
+    # A run of more than 18 digits is ordinary text (and int() refuses over 4,300 on 3.11+).
+    if len(fields) >= 3 and fields[0].isdecimal() and len(fields[0]) <= 18:
         code = int(fields[0])
         fields = fields[1:]
 

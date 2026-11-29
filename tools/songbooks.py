@@ -159,11 +159,11 @@ def load(data_dir: str) -> tuple:
         return BUILTIN, "larger than 1 MB"
     try:
         doc = json.loads(raw.decode("utf-8-sig"))
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
         return BUILTIN, "not UTF-8 JSON"
     try:
         return parse(doc), None
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         return BUILTIN, str(exc)
 
 

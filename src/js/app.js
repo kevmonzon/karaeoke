@@ -26,6 +26,7 @@ import { createLoudnessMeter, createLoudnessStore, gainForDb, followGainDb } fro
 import { VideoEngine } from "./video.js";
 import { YouTubeEngine } from "./youtube.js";
 import { AudioFileEngine } from "./audiofile.js";
+import { songHasEnded as endDecision } from "./song-end.js";
 import { parseMidi, LyricsEngine, makeTickToSeconds } from "./lyrics.js";
 import { StageLyricsEngine, LyricsSwitch } from "./lyrics-stage.js";
 import { linesFromLyricFile, distributeLineTimes } from "./lyrics-formats.js";
@@ -183,7 +184,11 @@ async function boot() {
   youtube = new YouTubeEngine($("ytplayer")); // YOUTUBE-song playback (credentialless iframe)
   audioFile = new AudioFileEngine($("kaudio"), audio); // AUDIO-song playback (WebAudio + pitch-shift)
   youtube.onState = () => { if (media === youtube) setPlayIcon(); }; // keep transport icon in sync with YT state
-  youtube.onEnded = () => { if (media === youtube) endOfSong(); };   // unload on end → no suggested-videos screen
+  // Unload on end → no suggested-videos screen. Not while another song loads (A7): `media` stays
+  // the YouTube engine until the next play* takes over (a cold-start MIDI song waits seconds for the
+  // soundfont), and ending it then ran the hand-off over the song the user had just picked — the
+  // queue head replaced it, or the home layer covered it. The same `loadingSong` rule songHasEnded keeps.
+  youtube.onEnded = () => { if (media === youtube && !loadingSong) endOfSong(); };
   youtube.onError = (code) => onYoutubeError(code);                  // embed-blocked/unavailable → skip + remember
   video.onError = (why) => onMediaError("video", why);               // missing/corrupt file → skip, don't hang
   audioFile.onError = (why) => onMediaError("audio", why);
@@ -1000,8 +1005,10 @@ function announceMedia(song) {
 }
 
 function restartSong() {
-  // Restart only means something with a song on the stage (and not mid-load).
-  if (!current || !media || loadingSong) return false;
+  // Restart only means something with a song on the stage (and not mid-load). Not in the
+  // end-of-song hand-off either (A10): `current` is still the song that ended, and restarting it
+  // replayed it under the score card until the hold moved the queue on — as R12 found for ▶/❚❚.
+  if (!current || !media || loadingSong || endGuard) return false;
   media.restart();
   userPaused = false;
   setPlayIcon();
@@ -1746,6 +1753,8 @@ const remoteGlue = createRemoteGlue({
     next: () => skipCurrent(),
     seek: (position) => {
       // Clamped HERE: only app.js knows which engine is driving and how long the song is.
+      // Never in the end-of-song hand-off (A10): the song that ended is still `current` there.
+      if (endGuard) return;
       if (current && media.duration > 0) media.seek(Math.max(0, Math.min(media.duration, position)));
     },
     setVolume: (v) => setRemoteVolume(v),
@@ -2286,11 +2295,16 @@ async function playMidi(song, gen = playGen) {
 
   // Start the music a fixed 1s before the title card disappears (if the card is on).
   clearTimeout(playDelayTimer);
+  // From here a pause is about THIS song. One made while its file was on its way paused the song it
+  // replaces (`current` is written before the fetch), and must not keep this one from starting (A9).
+  userPaused = false;
   const tcSecs = settings.get("titleCard.seconds") || 0;
   const delayMs = tcSecs > 1 ? (tcSecs - 1) * 1000 : 0;
   const startPlayback = async () => {
     if (stalePlay(gen)) return;   // title-card hold outlived by a newer song pick
-    await audio.play();
+    // A9: Space during the hold starts the song early and a second Space pauses it (userPaused).
+    // The hold's end must not overrule that pause; the next ▶ resumes as from any pause.
+    if (!userPaused) await audio.play();
     if (!stalePlay(gen)) loudnessLive(song);   // M10: measured from here — never the hold
     setPlayIcon();
     setTimeout(applyGuideVocal, 350); // re-apply once the new song's channels are live
@@ -2369,6 +2383,12 @@ function skipCurrent() {
 // A song that cannot play must not strand the stage: drop it and move on if anything is queued.
 function onSongFailed() {
   playCounter.stop();
+  // Silence whatever still sounds, in BOTH branches below (A3). A MIDI song that fails had written
+  // `current`/`media` without pausing the MIDI song it was replacing, and clearStage() unloads the
+  // video / YouTube / audio-file engines but never the synth: the old song played on under the home
+  // layer (empty queue) with every control dead — they all need `current` — or under the next song's
+  // title while its file downloaded (queued). advanceQueue's empty branch and stopSong stop it too.
+  media.stop();
   current = null;
   clearStage();
   setPlayIcon();
@@ -2388,38 +2408,20 @@ function onMediaError(kind, why) {
 
 // True when the active engine has reached the end of the current song. MIDI reports via
 // `ended` (song-scoped, §5.14) with the clock on its duration — the Sequencer pauses itself at its
-// natural end, so `paused` alone proves nothing; video/audio reach duration cleanly; YouTube fires
-// its own onEnded.
+// natural end, so `paused` alone proves nothing; video/audio report through their own song-scoped
+// `ended` too (A2), else a sample in their last 0.15 s while still playing; YouTube fires its own
+// onEnded. The decision itself is pure (song-end.js, where the measurements behind each branch are
+// written down); the state stays here and goes in as call-time values (§5.29 rules 1–2).
 function songHasEnded() {
   if (!current || !media) return false;
-  // A song that is still LOADING is judged by the PREVIOUS song's engine state. `playMidi`
-  // sets `current`/`media` before `await cachedArrayBuffer(url)`, and for that whole window the
-  // Sequencer still holds the last song's `isFinished` + its plateaued clock — so the MIDI
-  // branch below fired a spurious end on a song that had not started. clearStage() then wiped
-  // the lyrics that had just loaded (and np-title, which playMidi never re-sets), and the
-  // scheduled advanceQueue() ate the song. MEASURED: three songs burned in 1.5 s.
-  // `loadingSong` is exactly "a play* started but doesn't own the stage yet", for all four
-  // engines — and the 1 s hidden-tab watchdog inherits the guard because it lives in here.
-  if (loadingSong) return false;
-  const t = media.currentTime, d = media.duration;
-  // MIDI. MEASURED IN A BROWSER, and it contradicts what §5.14 used to claim: at the natural
-  // end the Sequencer BOTH pauses itself AND raises `isFinished`, with the clock landing
-  // exactly on duration (paused:true, ended:true, t === d). So a `!paused` guard vetoes the
-  // precise event it was meant to catch, and the queue never advances — the song just sits
-  // there finished. Anchor on the CLOCK instead.
-  //
-  // CORRECTED AGAIN 2026-08-21: that fix then used `t > 0.5` as the stale-flag guard, on the
-  // belief that "the title-card hold parks the clock at 0". It does not.
-  // `t > 0.5` used to stand in for "this is not a stale flag", and it does not hold: the
-  // Sequencer keeps `isFinished` from the PREVIOUS song across loadNewSongList, and the
-  // title-card hold leaves ~1.5 s of auto-play residual on the new song's clock — so a
-  // just-loaded song read as finished. MEASURED: {ended:true, t:1.55, d:179.46}. Anchor on the
-  // clock reaching THIS song's duration, the same way every other engine does; `audio.ended`
-  // is now song-scoped too (audio.js `_started`), so both halves have to agree.
-  if (media === audio) return !!audio.ended && d > 0 && t >= d - 0.5;
-  // Video/audio elements: `paused` here means the USER paused, so it still guards correctly.
-  if (media.paused) return false;
-  return d > 0 && t >= d - 0.15;
+  return endDecision({
+    loading: loadingSong,
+    midi: media === audio,
+    ended: !!media.ended,          // YouTube has none: it ends through onEnded
+    paused: media.paused,
+    t: media.currentTime,
+    d: media.duration,
+  });
 }
 let _shellPlaying = null;   // what the shell was last told (change-guarded: tick runs every frame)
 function tick() {
@@ -3075,7 +3077,8 @@ function wireFooter() {
   const track = $("seek-track");
   if (!track) return;
   const seekTo = (e) => {
-    if (!current || !media || media.duration <= 0) return;
+    // Not in the end-of-song hand-off (A10, as the phone's seek): the ended song is still `current`.
+    if (!current || !media || endGuard || media.duration <= 0) return;
     const r = track.getBoundingClientRect();
     const f = Math.max(0, Math.min(1, (e.clientX - r.left) / (r.width || 1)));
     media.seek(f * media.duration);

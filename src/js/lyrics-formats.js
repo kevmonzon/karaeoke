@@ -73,7 +73,8 @@ function enhancedSyllables(body, lineStart) {
 export function parseLrc(text) {
   const lines = [];
   let offset = 0; // [offset:±ms] shifts every timestamp
-  for (const raw of String(text).split(/\r\n|\r|\n/)) {
+  for (const rawLine of String(text).split(/\r\n|\r|\n/)) {
+    const raw = rawLine.trimStart(); // an indented line still starts with its stamp
     const offm = raw.match(/^\s*\[offset:\s*([+-]?\d+)\s*\]/i);
     if (offm) { offset = (+offm[1]) / 1000; continue; }
 
@@ -112,7 +113,7 @@ function stripTags(s) {
 
 function parseCues(text) {
   const lines = [];
-  const blocks = String(text).replace(/\r\n|\r/g, "\n").split(/\n{2,}/);
+  const blocks = String(text).replace(/\r\n|\r/g, "\n").split(/\n(?:[^\S\n]*\n)+/); // a separator line may hold spaces or tabs
   for (const block of blocks) {
     const rows = block.split("\n").map((r) => r.trim()).filter(Boolean);
     if (!rows.length) continue;

@@ -60,8 +60,10 @@ export class YouTubeEngine extends MediaEngineBase {
     super();
     this.iframe = iframeEl;
     this.player = null;         // the YT.Player, created lazily on first load()
+    this._playerUp = null;      // while the player is being created: resolves once it can take commands
     this._loadPromise = null;   // resolves when the current video is cued/ready
-    this._videoId = null;
+    this._loadSeq = 0;          // bumped by every load() and unload(): a superseded load must not start anything
+    this._videoId = null;       // the video the app wants; null after unload() (nothing may play)
     this._volume = 0.9;
     this._rate = 1;
     this._state = -1;           // last YT.PlayerState (1=playing, 3=buffering ⇒ "not paused")
@@ -83,21 +85,34 @@ export class YouTubeEngine extends MediaEngineBase {
    *  our credentialless iframe; afterwards it reuses the same iframe via loadVideoById
    *  (which autoplays). play() awaits this. */
   load(videoId) {
+    const seq = ++this._loadSeq;
     this._videoId = videoId;
-    this._loadPromise = this._ensurePlayer(videoId);
+    this._loadPromise = this._ensurePlayer(videoId, seq);
     return this._loadPromise;
   }
 
-  async _ensurePlayer(videoId) {
+  /**
+   * A14. The first song of a session waits for the IFrame API script and then for the new player's
+   * onReady — seconds on a slow link. Next / Stop in that window used to do nothing: unload() and
+   * stop() need `this.player`, which did not exist yet, so the player appeared later, autoplayed
+   * (its src carries autoplay=1) with nothing current, and no control could reach it. `seq` is this
+   * load's ticket: superseded before the player exists → create nothing (a newer load makes its own);
+   * a player that comes up unwanted is silenced (_silenceIfUnwanted); a newer load waits for a
+   * player still coming up before it sends it a video.
+   */
+  async _ensurePlayer(videoId, seq) {
     await ytApiReady();
+    if (seq !== this._loadSeq) return;   // a newer load or an unload owns the engine now
     if (!this.player) {
       this.iframe.src = this._embedUrl(videoId); // src carries autoplay=1
-      await new Promise((resolve) => {
+      this._playerUp = new Promise((resolve) => {
         this.player = new YT.Player(this.iframe, {
           events: {
-            onReady: () => { this._disableCaptions(); resolve(); },
+            onReady: () => { this._disableCaptions(); this._silenceIfUnwanted(); resolve(); },
             onStateChange: (e) => {
               this._state = e.data;
+              // A14: the autoplay of a player nobody wants any more (unloaded while it came up).
+              if (e.data === 1 && this._silenceIfUnwanted()) return;
               if (e.data === 1) this._disableCaptions(); // captions can reload with a new video
               // ENDED → let the app unload us before YouTube paints its suggested-videos end screen
               if (e.data === 0 && this.onEnded) this.onEnded();
@@ -108,9 +123,13 @@ export class YouTubeEngine extends MediaEngineBase {
         });
         setTimeout(resolve, 6000); // never hang if the embed can't initialise
       });
+      await this._playerUp;
+      this._playerUp = null;
       try { this.player.setPlaybackRate(this._rate); } catch (_) {}
       try { this.player.setVolume(this._ytVol()); } catch (_) {}
     } else {
+      if (this._playerUp) await this._playerUp;   // a player still coming up takes no commands yet
+      if (seq !== this._loadSeq) return;
       try { this.player.loadVideoById(videoId); } catch (_) {} // loadVideoById autoplays
       // YouTube resets playback rate to 1 on each new video — re-assert the user's tempo
       // (and volume) so they carry across songs instead of silently dropping.
@@ -132,13 +151,25 @@ export class YouTubeEngine extends MediaEngineBase {
   /** Stop the sound when switching away to a MIDI/VIDEO song. We keep the player + iframe
    *  (recreating would lose the credentialless attribute); stopVideo silences it. */
   unload() {
+    this._loadSeq++;          // a load still on its way must not start its video (A14)
+    this._videoId = null;
     try { this.player && this.player.stopVideo(); } catch (_) {}
     this._state = -1;
   }
 
+  /** A14: stop a player that came up (or autoplayed) after unload(). True when it did. */
+  _silenceIfUnwanted() {
+    if (this._videoId !== null || !this.player) return false;
+    try { this.player.stopVideo(); } catch (_) {}
+    this._state = -1;
+    return true;
+  }
+
   // --- transport ------------------------------------------------------------
   async play() {
+    const seq = this._loadSeq;
     if (this._loadPromise) { try { await this._loadPromise; } catch (_) {} }
+    if (seq !== this._loadSeq) return;   // unloaded or replaced while it loaded: not ours to start (A14)
     if (!this.player) return;
     try { this.player.setVolume(this._ytVol()); } catch (_) {}
     try { this.player.playVideo(); } catch (_) {} // a prior user gesture already occurred
@@ -193,7 +224,7 @@ export class YouTubeEngine extends MediaEngineBase {
   _embedUrl(id) {
     const origin = encodeURIComponent(location.origin);
     // Hide YouTube's own chrome so only the video shows — we drive playback from the app's
-    // transport (params lifted from yoke.ydhub.net's embed): controls=0 (no control bar),
+    // transport: controls=0 (no control bar),
     // disablekb=1 (no YT hotkeys stealing Space), rel=0 (no cross-channel "related"),
     // modestbranding=1, iv_load_policy=3 (no annotations), fs=0 (no fullscreen btn).
     // autoplay=1 so the video starts on the click that opened the song.

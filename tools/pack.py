@@ -311,7 +311,7 @@ _ZIP64_LIMIT = (1 << 31) - 1          # == zipfile.ZIP64_LIMIT
 _LOCAL, _CENTRAL, _END = 30, 46, 22   # fixed parts of a local header, a central record, the end
 _ZIP64_END = 56 + 20                  # zip64 end record + its locator
 _HEALTH = ("ok", "check", "broken")
-_VERSION_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_VERSION_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _FACT_COLUMNS = ("length_s", "lyric_lines", "health", "language_guess", "content_hash")
 _PLACEHOLDER_HASH = "0" * 12          # a content_hash's length, for sizing the song list
 
@@ -703,7 +703,10 @@ def _fact_value(col: str, raw: str):
     if col == "lyric_lines":
         if not raw.isdigit() or not raw.isascii():
             return None
-        return int(raw)
+        try:
+            return int(raw)
+        except ValueError:      # more digits than int() reads (Python 3.11+)
+            return None
     if col == "health":
         return raw if raw in _HEALTH else None
     return raw                                  # language_guess, content_hash: any text
@@ -1302,6 +1305,7 @@ def build(sources, out, *, songbook=None, pack_id=None, title=None, version=None
     for f in pack_files.values():
         by_name.setdefault(f.name, []).append(f.path)
     created = []
+    moved = []              # parts already renamed into place
     renamed = False
     try:
         done = [0, len(pack_files)]
@@ -1322,6 +1326,7 @@ def build(sources, out, *, songbook=None, pack_id=None, title=None, version=None
             return 1
         for tmp, final in zip(temps, finals):
             os.replace(tmp, final)
+            moved.append(final)
         renamed = True
         _fsync_dir(out_dir or os.curdir)
     except (OSError, zipfile.BadZipFile, RuntimeError, ValueError) as exc:
@@ -1330,7 +1335,7 @@ def build(sources, out, *, songbook=None, pack_id=None, title=None, version=None
         return 1
     finally:
         if not renamed:
-            for tmp in created:
+            for tmp in created + moved:
                 try:
                     os.remove(tmp)
                 except OSError:
@@ -1414,7 +1419,7 @@ def _build_args(sources, out, songbook, pack_id, title, version, split, songbook
         raise _InputError("the output folder does not exist: %s" % out_dir)
     if version is None:
         version = datetime.date.today().isoformat()
-    if not _VERSION_RE.match(version):
+    if not _VERSION_RE.fullmatch(version):
         raise _InputError("--version must be YYYY-MM-DD: %s" % version)
     try:
         datetime.date(*(int(x) for x in version.split("-")))
@@ -1593,7 +1598,7 @@ def _check_zips(zips, by_name: dict, expected) -> tuple:
         try:
             st = os.stat(path)
             zf = zipfile.ZipFile(path)
-        except (OSError, zipfile.BadZipFile, ValueError, EOFError) as exc:
+        except (OSError, zipfile.BadZipFile, ValueError, EOFError, NotImplementedError) as exc:
             add(V_BAD_ZIP, "%s: %s" % (label, exc))
             continue
         with zf:
@@ -1656,7 +1661,7 @@ def _check_zips(zips, by_name: dict, expected) -> tuple:
                         raise ValueError("not a JSON object")
                     song_catalog._manifest_facts(doc)
                     rows = doc.get("files", [])
-                except (ValueError, zipfile.BadZipFile, zlib.error, RuntimeError,
+                except (ValueError, zipfile.BadZipFile, zlib.error, RuntimeError, OSError,
                         NotImplementedError, EOFError, RecursionError) as exc:
                     add(V_BAD_MANIFEST, "%s: %s" % (label, exc))
                     doc = None
@@ -1832,7 +1837,7 @@ def export(zips, out, *, force=False, out_stream=sys.stdout, songbooks=None) -> 
         label = os.path.basename(os.fspath(z))
         try:
             zf = zipfile.ZipFile(z)
-        except (OSError, zipfile.BadZipFile, ValueError, EOFError) as exc:
+        except (OSError, zipfile.BadZipFile, ValueError, EOFError, NotImplementedError) as exc:
             failed.append("%s: %s" % (z, exc))
             continue
         with zf:
@@ -1850,7 +1855,7 @@ def export(zips, out, *, force=False, out_stream=sys.stdout, songbooks=None) -> 
                     for row in doc.get("files", []):
                         facts.setdefault((norm_name(row.get("folder", "")),
                                           norm_name(row["filename"])), row)
-                except (ValueError, zipfile.BadZipFile, zlib.error, RuntimeError,
+                except (ValueError, zipfile.BadZipFile, zlib.error, RuntimeError, OSError,
                         NotImplementedError, EOFError, RecursionError) as exc:
                     warnings.append("%s: the song list cannot be read (%s); exported without facts"
                                     % (label, exc))
@@ -3004,7 +3009,7 @@ def my_songs(data_dir=None, *, date=None, out_stream=sys.stdout, songbooks=None)
     if date is None:
         date = datetime.date.today().isoformat()
     try:
-        if not _VERSION_RE.match(date):
+        if not _VERSION_RE.fullmatch(date):
             raise ValueError(date)
         datetime.date(*(int(x) for x in date.split("-")))
     except ValueError:

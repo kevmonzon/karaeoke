@@ -200,7 +200,16 @@ def _natural(answer_id: str) -> tuple:
     """Natural order of Answer ids: digit runs compare as numbers (RA00002 < RA9 < RA00010), the
     text itself breaks a tie (RA2 / RA02)."""
     parts = _DIGIT_RUN.split(answer_id)
-    return tuple(int(p) if i % 2 else p for i, p in enumerate(parts)), answer_id
+    # A digit run compares as a number WITHOUT int() (which refuses over 4,300 digits on
+    # Python 3.11+): without leading zeros, the longer run is the bigger number.
+    key = []
+    for i, p in enumerate(parts):
+        if i % 2:
+            q = p.lstrip("0")
+            key.append((len(q), q))
+        else:
+            key.append(p)
+    return tuple(key), answer_id
 
 
 def build(data_dir: str, *, index=None, progress=None, phase2: bool = True) -> dict:
