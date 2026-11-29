@@ -19,6 +19,7 @@ import { getCacheStatus } from "./asset-cache.js";
 import { melodyLevel, melodyLevelSettings } from "./music-fx.js";
 // The dialog's own "why calibration cannot run" (pure), so the button says exactly what it says.
 import { calibrateUnavailable } from "./ui/calibrate-ui.js";
+import { SUNG_COLOUR_PRESETS, isPresetColor } from "./sung-colours.js";
 
 const $ = (id) => document.getElementById(id);
 const pct = (v) => `${Math.round(v * 100)}%`;
@@ -290,17 +291,9 @@ export function bgCategoryOptions(names, stored) {
  * must appear in `text` (case-insensitive). Empty query matches everything.
  * Exported for unit testing.
  */
-/** The Sung colour presets beside the picker (index.html #set-stage-swatches, 2026-11-30), in order. */
-export const SUNG_COLOUR_PRESETS = Object.freeze([
-  ["Blue", "#0000ff"], ["Red", "#e00000"], ["Pink", "#ff2d95"], ["Orange", "#ff8a00"],
-  ["Yellow", "#ffd400"], ["Green", "#00b050"], ["Cyan", "#00c8ff"], ["Purple", "#8a2be2"],
-].map(([name, color]) => Object.freeze({ name, color })));
-
-/** Pure: is `color` this preset's? (#rrggbb, any case, surrounding spaces ignored) */
-export function isPresetColor(color, preset) {
-  const a = String(color ?? "").trim().toLowerCase();
-  return !!preset && a !== "" && a === String(preset).trim().toLowerCase();
-}
+// The Sung colour presets beside the picker (index.html #set-stage-swatches): one list for the TV and
+// the phone (sung-colours.js). Re-exported for the tests that read them from here.
+export { SUNG_COLOUR_PRESETS, isPresetColor };
 
 export function matchesQuery(text, query) {
   const q = (query || "").trim().toLowerCase();

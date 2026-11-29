@@ -457,7 +457,7 @@ remote's number keys — and **Songs** opens with it in the search box, listing 
 with that number. Keep typing, then **Enter** takes the top row (as above) — or press **↓** to move
 down to another row and **Enter** for its action sheet. The song keeps playing meanwhile. A panel
 opened this way that still holds only a number closes by itself after **8 s** with no key or tap
-(⚙ → Songs & search → Search → **Clear an untouched song number after**); a panel you opened yourself
+(⚙ → Songs & search → Search → **Clear an untouched number after**); a panel you opened yourself
 never does. **Number keys open the song search** turns this off.
 
 ### 🎮 TV remote, D-pad & keyboard
@@ -695,7 +695,8 @@ tab (with the room code) and ⚙ → Phones & party → Remote show the state (*
 - **🎤 Lyrics** — the current song's lyrics **on your own phone**, in time with the room, as a
   **Scroll** column of 6 lines (or the TV's **Stage** layout — pick it on the You tab). Both draw the TV's look —
   white outlined text, the wipe to the sung colour, singer colours and orange backing vocals — in the
-  phone's own default colour (the TV's Sung colour setting does not reach the phone). Handy when you're away from
+  phone's own colour — You → This device → **Sung colour** (the TV's eight presets or any colour; *blue*). The TV's
+  Sung colour does not reach the phone, and a phone's choice stays on that phone. Handy when you're away from
   the TV, or reading ahead. Works for MIDI and audio+lyrics songs; video / YouTube songs have their
   lyrics baked into the picture, so the tab says so. If your phone reads a touch early or late, nudge
   it with the **Sync nudge − ＋** at the bottom (25 ms a tap, up to ±1 s) — it only moves *your* screen
@@ -713,8 +714,8 @@ tab (with the room code) and ⚙ → Phones & party → Remote show the state (*
   plus move up / down, remove, and **⤒ Play next** (when the host allows jumping the queue).
 - **You** — your nickname (shown on songs you add), the lyric offset, device theme & text size,
   **how the lyrics look on your phone** (lyric style — Scroll by default, or Stage; lyric lines 2–8
-  for Scroll, 6 by default; lyrics size 70–180% — yours alone; the karaoke screen keeps its own
-  layout), and the connection status + room code.
+  for Scroll, 6 by default; lyrics size 70–180%; sung colour — yours alone; the karaoke screen keeps its own
+  layout and colour), and the connection status + room code.
 
 **What guests may do** — ⚙ → Phones & party → Remote:
 
@@ -810,7 +811,7 @@ Defaults are in *italics*.
 | 🎙️ **Singing → Microphone & voice** | Enable microphone · Mic volume (0 – 150%, *90%*) · Echo cancellation (*on*) · Noise suppression (*on*) · Auto gain (*off*) · High-pass (*on*) · Noise gate (*on*) · Gate threshold (−70 – −20 dB, *−50 dB*) · Mic latency (0 – 500 ms, *100 ms*) + **Calibrate…** · Echo / Reverb / Chorus (*off*) with their mix · Pitch shift (*off*, ±12 st) · Auto-tune (*off*) · Strength (*100%*) · Snap to (*Melody guide* / Key / scale / Chromatic) · Key (*Auto (detected)* / C … B) · Scale (*Major* / Minor / Pentatonic / Chromatic) |
 | 🎙️ **Singing → Pitch guide** | Show pitch guide (*on*) · Look-ahead (2 – 10 s, *5 s*) · Band height · Melody channel (*auto* or 1 – 16) · Overlay my pitch (*on*) · Soft pitch trail (*on*) · Live score on the guide (*on*) |
 | 🎙️ **Singing → Score** | Score my singing (*on*) · Score card when a song ends (*on*) · Golden notes count double (*on*) · Feedback while singing (*Per note* / Per line / Both / Off) · Difficulty (Easy / *Normal* / Hard, from the next song) · Keep rankings (*on*) · Host singer name (*Host*) |
-| 🔎 **Songs & search → Search** | Also show close matches (typos) (*on*) · Enter in search (*reserve while singing, play when idle* / Always reserve / Always play now) · Number keys open the song search (*on*) · Clear an untouched song number after (3 – 30 s, *8 s*) |
+| 🔎 **Songs & search → Search** | Also show close matches (typos) (*on*) · Enter in search (*reserve while singing, play when idle* / Always reserve / Always play now) · Number keys open the song search (*on*) · Clear an untouched number after (3 – 30 s, *8 s*) |
 | 🔎 **Songs & search → YouTube search** | Enabled (*on*; also the 🌐 pill) · Query YouTube when local has (fewer than 1 – 10 hits, or always; *< 2*) · Debounce (0.5 – 10 s, *3 s*) · Max results (5 – 40, *20*) · Append keyword (*karaoke*) |
 | 📱 **Phones & party → Remote** | Enabled (*on*; the phone QR, room code, URL and connection show under it) · QR on the stage (*When idle* / Always / Never) · URL override (*blank = auto-detect*) · Instant updates (*on*) · Guests can play a song now (***off***) · Guests can jump the queue (*on*) |
 | 📱 **Phones & party → Queue** | Fair play (*off*) · Max reservations per guest (*off*, 1 – 6) |

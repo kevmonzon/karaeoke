@@ -70,3 +70,13 @@ test("every copy owns its namedRooms (the defaults are never mutated)", () => {
   assert.deepEqual(DEFAULT_PREFS.namedRooms, []);
   assert.ok(Object.isFrozen(DEFAULT_PREFS));
 });
+
+test("the phone's sung colour (2026-11-30): default \"\" (the blue), a saved #rrggbb kept lower-case, junk dropped", () => {
+  assert.equal(DEFAULT_PREFS.lyricColor, "");
+  const keep = (v) => readPrefs(JSON.stringify({ lyricDefaults: LYRIC_DEFAULTS_REV, lyricColor: v })).prefs.lyricColor;
+  assert.equal(keep("#FF2D95"), "#ff2d95");
+  assert.equal(keep(" #00c8ff "), "#00c8ff");
+  for (const bad of ["red", "#fff", "#12345g", "", null, 7, { a: 1 }, "javascript:alert(1)"]) assert.equal(keep(bad), "", String(bad));
+  assert.equal(readPrefs(null).prefs.lyricColor, "");
+  assert.equal(readPrefs(JSON.stringify({ lyricColor: "#E00000" })).prefs.lyricColor, "#e00000", "an old saved copy keeps it through the lyric-defaults move");
+});

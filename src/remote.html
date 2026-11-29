@@ -176,7 +176,22 @@
         <label class="frow"><span>Lyrics size <em id="s-lyricsize-val">100%</em></span>
           <input id="s-lyricsize" type="range" min="70" max="180" step="5" value="100"
                  aria-label="Lyrics size on this phone" /></label>
-        <div class="hint">Only this phone — the karaoke screen keeps its own lyric layout.
+        <!-- Sung colour on this phone (2026-11-30): the TV's eight presets (sung-colours.js) + any colour. -->
+        <div class="frow swatch-frow" role="group" aria-labelledby="s-color-label">
+          <span id="s-color-label">Sung colour</span>
+          <input id="s-color" type="color" value="#0000ff" aria-label="Any sung colour" />
+        </div>
+        <div id="s-swatches" class="swatches" role="group" aria-label="Sung colour presets">
+            <button type="button" class="swatch" data-color="#0000ff" aria-label="Blue" title="Blue" aria-pressed="false" style="--sw: #0000ff"></button>
+            <button type="button" class="swatch" data-color="#e00000" aria-label="Red" title="Red" aria-pressed="false" style="--sw: #e00000"></button>
+            <button type="button" class="swatch" data-color="#ff2d95" aria-label="Pink" title="Pink" aria-pressed="false" style="--sw: #ff2d95"></button>
+            <button type="button" class="swatch" data-color="#ff8a00" aria-label="Orange" title="Orange" aria-pressed="false" style="--sw: #ff8a00"></button>
+            <button type="button" class="swatch" data-color="#ffd400" aria-label="Yellow" title="Yellow" aria-pressed="false" style="--sw: #ffd400"></button>
+            <button type="button" class="swatch" data-color="#00b050" aria-label="Green" title="Green" aria-pressed="false" style="--sw: #00b050"></button>
+            <button type="button" class="swatch" data-color="#00c8ff" aria-label="Cyan" title="Cyan" aria-pressed="false" style="--sw: #00c8ff"></button>
+            <button type="button" class="swatch" data-color="#8a2be2" aria-label="Purple" title="Purple" aria-pressed="false" style="--sw: #8a2be2"></button>
+        </div>
+        <div class="hint">Only this phone — the karaoke screen keeps its own lyric layout and colour.
           Stage shows the big-screen rows; Lyric lines applies to Scroll.</div>
       </div>
 

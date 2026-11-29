@@ -398,3 +398,14 @@ body.sheet-open { overflow: hidden; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 body.kiosk .toast { bottom: calc(16px + env(safe-area-inset-bottom)); }
 @media (prefers-reduced-motion: reduce) { .toast, .l-lyrics > .lyric-view, .l-lyrics > .lyric-stage { transition: none; } }
+
+/* Sung colour on this phone (You → This device, 2026-11-30): the TV's eight presets as round
+   swatches (44 px — a thumb) plus the picker for any colour. The colour in use is aria-pressed. */
+.swatches { display: flex; flex-wrap: wrap; gap: 8px; padding: 2px 0 10px; }
+.swatch {
+  width: 44px; height: 44px; padding: 0; border-radius: 50%;
+  background: var(--sw, transparent); border: 2px solid var(--line); cursor: pointer;
+}
+.swatch[aria-pressed="true"] { box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--ink); }
+.swatch:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+#s-color { width: 56px; height: 36px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: none; }

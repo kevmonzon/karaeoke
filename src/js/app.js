@@ -963,8 +963,6 @@ function checkDigitIdle() {
 /** keypad.enabled: the home hint; off also ends any digit entry. */
 function applyKeypad() {
   const on = keypadOn();
-  const hint = $("home-hint-digits");
-  if (hint) hint.hidden = !on;
   if (!on) digitOpened = false;
 }
 

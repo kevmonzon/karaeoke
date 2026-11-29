@@ -63,6 +63,7 @@ import { queueEta, formatEta } from "./queue-order.js";
 import { REACTIONS } from "./reactions.js";
 import { stepVolume, stepMelody, adjustLabel, keyText, fmtSemis, stepNudge, fmtMs, nudgeLabel, NUDGE_MAX_MS } from "./remote-adjust.js";
 import { defaultPrefs, readPrefs } from "./remote-prefs.js";
+import { SUNG_COLOUR_PRESETS, cleanColour, isPresetColor } from "./sung-colours.js";
 import { melodyLevel, melodyLevelLabel } from "./music-fx.js";
 import { createArtistBrowse, searchTabOf, songCountLabel, artistRowIndex, REMOTE_CHOSEN_KEY, songRowOf, songRowText,
   searchSongRows, rowRecordIndexes, closeSongRows, copyLineText, copyCountLabel, relatedSongs, createSongSheet,
@@ -348,6 +349,26 @@ function applyPrefs() {
   $("s-lyricsize").value = Math.round(prefs.lyricScale * 100);
   $("s-lyricstyle").value = prefs.lyricStyle;
   applyLyricDisplay();
+  applyLyricColor();
+}
+
+// This phone's sung colour (2026-11-30): "" = the default blue. Both lyric styles take it
+// (LyricsSwitch.setStageOptions → the stage engine, then the scroll column's --lyr-hi); the swatch
+// that matches is pressed, and the picker shows the colour in use.
+function applyLyricColor() {
+  const c = cleanColour(prefs.lyricColor);
+  prefs.lyricColor = c;
+  const shown = c || SUNG_COLOUR_PRESETS[0].color;
+  $("s-color").value = shown;
+  for (const b of document.querySelectorAll("#s-swatches .swatch")) {
+    b.setAttribute("aria-pressed", String(isPresetColor(shown, b.dataset.color)));
+  }
+  if (lyrics) lyrics.setStageOptions({ color: c });
+}
+function setLyricColor(color) {
+  prefs.lyricColor = cleanColour(color);
+  applyLyricColor();
+  savePrefs();
 }
 
 // Push this phone's lyric-display prefs at the surfaces that render them. Device-local by
@@ -851,7 +872,7 @@ function ensureLyrics() {
   const el = $("l-lyrics");
   // The scroll engine first: it empties the container, the stage engine then adds its canvas.
   const scroll = new LyricsEngine(el, { lineCount: prefs.lyricLines, smooth: true, mergeLines: 1 });
-  const stage = new StageLyricsEngine(el, {});
+  const stage = new StageLyricsEngine(el, { color: prefs.lyricColor || undefined });   // this phone's sung colour
   lyrics = new LyricsSwitch(scroll, stage, prefs.lyricStyle);
   return lyrics;
 }
@@ -1614,6 +1635,11 @@ function wireSettings() {
   $("s-lines").onchange = () => savePrefs();
   $("s-lyricsize").oninput = (e) => { prefs.lyricScale = +e.target.value / 100; applyLyricDisplay(); };
   $("s-lyricsize").onchange = () => savePrefs();
+  $("s-swatches").onclick = (e) => {
+    const b = e.target && e.target.closest ? e.target.closest(".swatch") : null;
+    if (b && b.dataset.color) setLyricColor(b.dataset.color);
+  };
+  $("s-color").onchange = (e) => setLyricColor(e.target.value);
   $("s-offset").onchange = (e) => {
     const v = +e.target.value;
     optSet("set:lyrics.offsetMs", v); renderSettingsMirror();

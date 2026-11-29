@@ -9,6 +9,8 @@
  * marker is saved with it, so a later choice on the You tab sticks.
  */
 
+import { cleanColour } from "./sung-colours.js";
+
 /** Bump to move every saved phone to new lyric defaults once more. */
 export const LYRIC_DEFAULTS_REV = 2;
 
@@ -17,6 +19,7 @@ export const DEFAULT_PREFS = Object.freeze({
   lyricLines: 6,         // visible lyric lines on THIS phone, scroll style (the host keeps its own)
   lyricScale: 1,         // lyric text multiplier on THIS phone (0.7–1.8)
   lyricStyle: "scroll",  // "scroll" (the column) | "stage" (the videoke rows, as on the TV)
+  lyricColor: "",        // the sung colour on THIS phone, "#rrggbb"; "" = the default blue (2026-11-30)
   namedRooms: Object.freeze([]),   // room codes whose name prompt this phone has answered (2026-11-25)
   lyricDefaults: LYRIC_DEFAULTS_REV,
 });
@@ -49,5 +52,6 @@ export function readPrefs(saved) {
     }
   }
   prefs.lyricStyle = prefs.lyricStyle === "stage" ? "stage" : "scroll";
+  prefs.lyricColor = cleanColour(prefs.lyricColor);   // junk (a hand-edit, an old build) → the default
   return { prefs, migrated };
 }
