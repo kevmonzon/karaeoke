@@ -58,8 +58,10 @@ test("shortcuts: the product owner's defaults", () => {
     ["ColorF3Blue", "melodyToggle"], ["ChannelUp", "keyUp"], ["ChannelDown", "keyDown"]]) {
     assert.equal(keyToAction(K(key), STAGE).action, action, key);
   }
-  // the four new level actions exist but have no key yet
-  for (const id of ["volumeUp", "volumeDown", "melodyUp", "melodyDown"]) assert.deepEqual(DEFAULT_BINDINGS[id], [], id);
+  // the melody level actions exist but have no key yet; volume has the controller's right stick only (2026-11-30)
+  for (const id of ["melodyUp", "melodyDown"]) assert.deepEqual(DEFAULT_BINDINGS[id], [], id);
+  assert.deepEqual(DEFAULT_BINDINGS.volumeUp, ["GamepadRightUp"]);
+  assert.deepEqual(DEFAULT_BINDINGS.volumeDown, ["GamepadRightDown"]);
   // toggleControls is retired with its `c`
   assert.ok(!ACTIONS.includes("toggleControls"));
   assert.equal(keyToAction(K("c"), STAGE), null);
@@ -222,10 +224,10 @@ test("shortcuts: planChange — a free key replaces in place or is added", () =>
   const t = resolveBindings({});
   const r = planChange(t, { action: "next", oldKey: "n", newKey: "x" });
   assert.equal(r.kind, "ok");
-  assert.deepEqual(r.table.next, ["x", "MediaTrackNext"], "the replaced key keeps its place");
+  assert.deepEqual(r.table.next, ["x", "MediaTrackNext", "GamepadRB"], "the replaced key keeps its place");
   const a = planChange(t, { action: "volumeUp", newKey: "F9" });
-  assert.deepEqual(a.table.volumeUp, ["F9"]);
-  assert.deepEqual(t.next, ["n", "MediaTrackNext"], "the input is not changed");
+  assert.deepEqual(a.table.volumeUp, ["GamepadRightUp", "F9"]);
+  assert.deepEqual(t.next, ["n", "MediaTrackNext", "GamepadRB"], "the input is not changed");
 });
 
 test("shortcuts: planChange — a taken key: Swap gives the owner the old key, Move takes it away", () => {
@@ -234,7 +236,7 @@ test("shortcuts: planChange — a taken key: Swap gives the owner the old key, M
   assert.equal(s.kind, "conflict");
   assert.equal(s.owner, "openSearch");
   assert.equal(s.gets, "n");
-  assert.deepEqual(s.table.next, ["s", "MediaTrackNext"]);
+  assert.deepEqual(s.table.next, ["s", "MediaTrackNext", "GamepadRB"]);
   assert.deepEqual(s.table.openSearch, ["/", "n", "ColorF0Red"], "the owner takes n where s was");
   assert.equal(ownerOf(resolveBindings(s.table), "s"), "next");
 
@@ -242,7 +244,7 @@ test("shortcuts: planChange — a taken key: Swap gives the owner the old key, M
   assert.equal(m.kind, "conflict");
   assert.equal(m.owner, "fullscreen");
   assert.equal(m.gets, null);
-  assert.deepEqual(m.table.volumeUp, ["f"]);
+  assert.deepEqual(m.table.volumeUp, ["GamepadRightUp", "f"]);
   assert.deepEqual(m.table.fullscreen, [], "adding moves the key: its owner may end with none");
 });
 
@@ -252,7 +254,7 @@ test("shortcuts: planChange — no-ops and the action's own keys", () => {
   assert.equal(planChange(t, { action: "next", newKey: "n" }).kind, "noop", "adding a key it has");
   const own = planChange(t, { action: "next", oldKey: "n", newKey: "MediaTrackNext" });
   assert.equal(own.kind, "ok");
-  assert.deepEqual(own.table.next, ["MediaTrackNext"], "changing to a key it already has drops the old one");
+  assert.deepEqual(own.table.next, ["MediaTrackNext", "GamepadRB"], "changing to a key it already has drops the old one");
   for (const bad of ["ArrowUp", "Enter", "5", "Escape", "Tab", "", null]) {
     assert.equal(planChange(t, { action: "next", oldKey: "n", newKey: bad }).kind, "noop", String(bad));
   }
@@ -260,8 +262,8 @@ test("shortcuts: planChange — no-ops and the action's own keys", () => {
   const full = resolveBindings({ volumeUp: ["F13", "F14", "F15", "F16", "F17", "F18", "F19", "F20"] });
   assert.equal(planChange(full, { action: "volumeUp", newKey: "F21" }).kind, "noop", "a full list takes no more");
   assert.equal(planChange(full, { action: "volumeUp", oldKey: "F13", newKey: "F21" }).kind, "ok", "but can change one");
-  assert.deepEqual(removeKey(t, "playPause", "k").playPause, [" ", "MediaPlayPause", "MediaPlay", "MediaPause"]);
-  assert.deepEqual(t.playPause.length, 5);
+  assert.deepEqual(removeKey(t, "playPause", "k").playPause, [" ", "MediaPlayPause", "MediaPlay", "MediaPause", "GamepadX"]);
+  assert.deepEqual(t.playPause.length, 6);
 });
 
 // --- a minimal fake DOM -----------------------------------------------------------------------
@@ -381,9 +383,10 @@ test("shortcuts UI: lists every rebindable action with its keys, grouped, withou
     assert.deepEqual(s.keysOf(id), [...DEFAULT_BINDINGS[id]], id);
     assert.ok(s.row(id).classList.contains("row"), "Settings search indexes .row");
   }
-  assert.deepEqual(s.row("searchToggle").all(".sc-key").map((b) => b.textContent), ["F1"]);
+  assert.deepEqual(s.row("searchToggle").all(".sc-key").map((b) => b.textContent), ["F1", "Pad Y"]);
   assert.deepEqual(s.row("openSearch").all(".sc-key").map((b) => b.textContent), ["/", "S", "Red"]);
-  assert.equal(s.row("volumeUp").one(".sc-none").textContent, "No key");
+  assert.equal(s.row("melodyUp").one(".sc-none").textContent, "No key");
+  assert.deepEqual(s.row("volumeUp").all(".sc-key").map((b) => b.textContent), ["Pad right stick ↑"]);
   assert.deepEqual(s.el.all(".sc-group").map((g) => g.textContent), [...new Set(SHORTCUT_ACTIONS.map((a) => a.group))]);
   for (const b of s.el.all("button")) assert.equal(b.getAttribute("type"), "button");
   assert.equal(s.prompt().hidden, true);
@@ -430,7 +433,7 @@ test("shortcuts UI: F5 while capturing is taken, not a reload", () => {
   assert.equal(s.act("swap").textContent, "Move", "adding: the other action just loses it");
   assert.deepEqual(s.saved, []);
   s.act("swap").click();
-  assert.deepEqual(s.overrides, { volumeDown: ["F5"], tempoDown: [","] });
+  assert.deepEqual(s.overrides, { volumeDown: ["GamepadRightDown", "F5"], tempoDown: [","] });
   assert.equal(s.doc.activeElement, s.chip("volumeDown", "F5"));
 });
 
@@ -463,7 +466,7 @@ test("shortcuts UI: digits and nameless keys are refused; capture goes on", () =
   assert.deepEqual(s.doc.routerSaw, []);
   assert.equal(s.prompt().hidden, false);
   s.doc.key("j");
-  assert.deepEqual(s.overrides, { next: ["j", "MediaTrackNext"] });
+  assert.deepEqual(s.overrides, { next: ["j", "MediaTrackNext", "GamepadRB"] });
 });
 
 test("shortcuts UI: arrows, Enter and Tab pass through; chords too, with a reason; modifiers silently", () => {
@@ -502,7 +505,7 @@ test("shortcuts UI: a taken key — Swap gives the other action the old key; Can
   s.chip("next", "n").click();
   s.doc.key("s");
   s.act("swap").click();
-  assert.deepEqual(s.overrides, { next: ["s", "MediaTrackNext"], openSearch: ["/", "n", "ColorF0Red"] });
+  assert.deepEqual(s.overrides, { next: ["s", "MediaTrackNext", "GamepadRB"], openSearch: ["/", "n", "ColorF0Red"] });
   assert.deepEqual(s.keysOf("openSearch"), ["/", "n", "ColorF0Red"]);
   assert.equal(s.doc.activeElement, s.chip("next", "s"));
   assert.match(s.el.one(".sc-status").textContent, /S → Next song; N → Open song search/);
@@ -514,7 +517,7 @@ test("shortcuts UI: another key while asking replaces the question", () => {
   s.doc.key("s");
   assert.equal(s.prompt().hidden, false);
   s.doc.key("j");
-  assert.deepEqual(s.overrides, { next: ["j", "MediaTrackNext"] });
+  assert.deepEqual(s.overrides, { next: ["j", "MediaTrackNext", "GamepadRB"] });
   assert.equal(s.prompt().hidden, true);
 });
 
@@ -523,7 +526,7 @@ test("shortcuts UI: Remove drops the key being changed", () => {
   s.chip("playPause", "k").click();
   assert.equal(s.act("remove").textContent, "Remove K");
   s.act("remove").click();
-  assert.deepEqual(s.overrides, { playPause: [" ", "MediaPlayPause", "MediaPlay", "MediaPause"] });
+  assert.deepEqual(s.overrides, { playPause: [" ", "MediaPlayPause", "MediaPlay", "MediaPause", "GamepadX"] });
   assert.equal(s.chip("playPause", "k"), undefined);
   assert.equal(s.doc.activeElement, s.add("playPause"), "focus stays in the row");
   // the last key goes too: "No key", and ＋ holds focus
@@ -539,7 +542,7 @@ test("shortcuts UI: Reset restores the defaults and keeps focus", () => {
   const reset = s.el.one(".sc-reset");
   reset.click();
   assert.deepEqual(s.saved.at(-1), {});
-  assert.deepEqual(s.keysOf("next"), ["n", "MediaTrackNext"]);
+  assert.deepEqual(s.keysOf("next"), ["n", "MediaTrackNext", "GamepadRB"]);
   assert.deepEqual(s.keysOf("fullscreen"), ["f"]);
   assert.equal(s.doc.activeElement, reset);
   assert.match(s.el.one(".sc-status").textContent, /defaults/);
@@ -550,7 +553,7 @@ test("shortcuts UI: a TV remote's nameless colour key is stored by name", () => 
   s.add("volumeUp").click();
   s.doc.key("Unidentified", { keyCode: 406 });   // Blue: melodyToggle's
   s.act("swap").click();                          // Move
-  assert.deepEqual(s.overrides, { volumeUp: ["ColorF3Blue"], melodyToggle: ["m", "F2"] });
+  assert.deepEqual(s.overrides, { volumeUp: ["GamepadRightUp", "ColorF3Blue"], melodyToggle: ["m", "F2", "GamepadL3"] });
   assert.deepEqual(keyToAction(K("Unidentified", { keyCode: 406 }), STAGE, resolveBindings(s.overrides)), { action: "volumeUp" });
 });
 

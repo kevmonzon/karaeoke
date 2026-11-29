@@ -175,9 +175,11 @@ export const DEFAULT_CONFIG = {
   //             many seconds with no key or tap in it (3–30). A panel opened any other way never does.
   keypad: { enabled: true, idleSec: 8 },
 
-  // Keyboard shortcuts (Rae, 2026-11-24; ⚙ → Keyboard shortcuts). Stored as the DIFFERENCE from the
+  // Keyboard shortcuts (Rae, 2026-11-24; ⚙ → Keys & controller). Stored as the DIFFERENCE from the
   // defaults in ui/keymap.js (DEFAULT_BINDINGS): { actionId: [key names] }. Empty = the defaults.
-  keys: { bindings: {} },
+  //   gamepad = a game controller (Xbox, Steam Deck) drives the app like a remote (ui/gamepad.js,
+  //             2026-11-30): D-pad / left stick move, A = OK, B = Back, the other buttons are shortcuts
+  keys: { bindings: {}, gamepad: true },
 
   // YouTube search (BYOC): live-query YouTube for karaoke videos and append the results to
   // the song list while you search. ON by default (toggle with the 🌐 pill in the search row).

@@ -8,7 +8,9 @@
  * which overlays.css reads (html[data-input="keys"] shows key hints and grows focused tiles).
  *
  * The rules, and why:
- *  - A remote's keys (arrows, OK, Back, digits, media / colour / channel keys) mean "keys".
+ *  - A remote's keys (arrows, OK, Back, digits, media / colour / channel keys) mean "keys", and so
+ *    does every key a game controller presses (ui/gamepad.js marks them `fromPad`), even in a text
+ *    field: a controller never types.
  *    Typing a search does not: a letter, Space or punctuation is never "keys", and NO key counts
  *    while a text field has focus — the person is typing, not steering.
  *  - A touch or a pen means "touch" at once.
@@ -105,6 +107,7 @@ export function classifyInput(ev) {
     return null;
   }
   if (type === "keydown") {
+    if (ev.fromPad === true || (typeof ev.key === "string" && /^Gamepad/.test(ev.key))) return "keys";
     if (isTextField(ev.target)) return null;
     return isRemoteKey(ev) ? "keys" : null;
   }

@@ -43,7 +43,7 @@ offline after first-run setup.
 | 🖥️ | **Stage-first everywhere** — one full-screen stage on every device; Songs (with the queue as its last tab), Mixer and Settings slide in from the right, a quiet status line and corner buttons sit along the bottom, and a home screen (QR + room code) shows when nothing is playing |
 | 📜 | **Videoke lyrics** — two fixed rows that take turns, outlined text and a count-in after each break (or the classic smooth-scrolling column), with a per-syllable wipe parsed from each song's own MIDI meta events |
 | 🔎 | **Forgiving search** — typo-tolerant (≈ close matches), a number finds that number in **every songbook** (My songs, your own songbooks, MIDI), plus **Artists** and **Rankings** tabs |
-| 🎮 | **TV remote / D-pad / keyboard** — everything works with arrows, OK and Back alone; colour keys, media keys and number keys are shortcuts |
+| 🎮 | **TV remote / game controller / keyboard** — everything works with arrows, OK and Back alone (an Xbox-style controller or a Steam Deck too); colour keys, media keys, controller buttons and number keys are shortcuts |
 | 🎙️ | **Live microphone** mixed with the music: echo, reverb, chorus, pitch-shift, **real-time auto-tune**, feedback/noise control, and a **latency calibration** |
 | 🏆 | **Score** — every note judged (PERFECT … MISS) against the song's own guide melody, three difficulties, a full-stage score card and a **leaderboard** |
 | 🎯 | **Pitch guide** — a scrolling piano-roll of the melody to sing, with your live pitch overlaid |
@@ -474,6 +474,16 @@ D-pad drives the whole app.
 - While you use the keys, short **key hints** appear at the bottom of the home screen and panels
   (⚙ → Display → **Show key hints**).
 
+**🕹️ Game controller** (Xbox-style, a Steam Deck, any controller the browser sees as a standard
+gamepad) works like the remote: the **D-pad or left stick** moves (hold to repeat), **A** is OK,
+**B** is Back. The other buttons are shortcuts — **X** play / pause, **Y** Songs, **LB** / **RB**
+restart / next song, **LT** / **RT** key − / +, **right stick ↑ / ↓** volume, **View** the queue,
+**Menu** Settings, **L3** melody volume — and can be changed in ⚙ → **Keys & controller** (they show
+as "Pad …"). Turn it off there with **Use a game controller**. Two limits: a browser does not count a
+controller press as a "user action", so on a normal browser the **first sound may need one key, click
+or tap** (the Steam Deck kiosk below starts its browser without that rule); and some browsers only
+see controllers on a secure page — `localhost` or an `https` address.
+
 Full list in [§8](#8-keyboard-shortcuts).
 
 ### The status line, the corner buttons and the seek bar
@@ -770,7 +780,7 @@ defaults** in the panel to adopt them.
 
 Settings is a panel on the right (the ⚙ panel button), organized into **collapsible
 categories** (📚 Library · 🎬 Display · 🎤 Lyrics · 🎵 Music · 🎙️ Singing · 🔎 Songs & search ·
-📱 Phones & party · ⌨️ Keyboard shortcuts · ⚙️ Application) with a
+📱 Phones & party · ⌨️ Keys & controller · ⚙️ Application) with a
 **search box** at the top — start typing to filter every control across all categories at once (it
 matches labels, section names, and synonyms like "latency" → Offset or "transpose" → Key; "reset"
 and "erase" find Reset to defaults, Erase all app data and Reset offset). `Esc` or ✕ clears it. Volume, Tempo, Key, Melody and Offset are also on the status line (and remembered).
@@ -801,7 +811,7 @@ Defaults are in *italics*.
 | 📱 **Phones & party → Remote** | Enabled (*on*; the phone QR, room code, URL and connection show under it) · QR on the stage (*When idle* / Always / Never) · URL override (*blank = auto-detect*) · Instant updates (*on*) · Guests can play a song now (***off***) · Guests can jump the queue (*on*) |
 | 📱 **Phones & party → Queue** | Fair play (*off*) · Max reservations per guest (*off*, 1 – 6) |
 | 📱 **Phones & party → Reactions** | Let phones send reactions (*on*) · Play applause (*on*) |
-| ⌨️ **Keyboard shortcuts** | Every rebindable action with its keys — select a key to change it, ＋ to add one, Reset shortcuts (see [§8](#8-keyboard-shortcuts)) |
+| ⌨️ **Keys & controller** | **Use a game controller** (*on*) · every rebindable action with its keys and controller buttons — select a key to change it, ＋ to add one, Reset shortcuts (see [§8](#8-keyboard-shortcuts)) |
 | ⚙️ **Application** | Backup: ⭳ Export app data / ⭱ Import app data… (every setting and library list as one JSON file) · Reset to defaults (asks first; also resets custom shortcuts, the mic latency and the EQ) · Erase all app data |
 
 ---
@@ -838,10 +848,10 @@ left to the browser.
 | **F** | Full screen |
 | **0 – 9** | Open Songs with that number in the search (see [§6](#6-using-the-app--full-walkthrough)) |
 
-**Change any of these** in ⚙ → **Keyboard shortcuts**: select a key to change it (or ＋ to add one)
-and press the new key; a key another action already uses offers **Swap** (or **Move**). Arrows,
-Enter, Back and 0–9 are fixed. **Reset shortcuts** restores this table. Volume and melody up / down
-have no key by default but can be given one. On a Mac, F1–F12 may be the system's brightness /
+**Change any of these** in ⚙ → **Keys & controller**: select a key to change it (or ＋ to add one)
+and press the new key (or a controller button); a key another action already uses offers **Swap** (or
+**Move**). Arrows, Enter, Back and 0–9 are fixed. **Reset shortcuts** restores this table. Volume has
+only the controller's right stick by default, and melody up / down no key at all, but both can be given one. On a Mac, F1–F12 may be the system's brightness /
 media keys unless you hold **fn** (or turn on "Use F1, F2, etc. keys as standard function keys").
 
 **TV remote & media keys**
@@ -860,6 +870,21 @@ media keys unless you hold **fn** (or turn on "Use F1, F2, etc. keys as standard
 
 Your OS's media controls (headset buttons, the lock screen, a keyboard's media keys) map to the same
 play, pause, next, previous and stop.
+
+**Game controller** (see [§6](#-tv-remote-d-pad--keyboard))
+
+| Button | Action |
+|---|---|
+| **D-pad** / **left stick** | Move (hold to repeat) |
+| **A** / **B** | OK / Back (fixed) |
+| **X** | Play / pause |
+| **Y** | Songs open / close |
+| **LB** / **RB** | Restart the song / next song |
+| **LT** / **RT** | Key down / up |
+| **Right stick ↑ / ↓** | Volume up / down |
+| **View** | Open the queue |
+| **Menu** | Settings open / close |
+| **L3** | Melody guide volume (next level) |
 
 **In the Songs search box**
 
@@ -952,6 +977,10 @@ TV and hosts a Wi-Fi hotspot; guests connect and control it from their phones.
    Deck's browser **fullscreen** at `http://localhost:52723/`. It uses a **browser you already have**
    (Flatpak Chromium / Chrome / Brave / Firefox — nothing is installed); force one with
    `KARAEOKE_BROWSER=org.mozilla.firefox ./tools/serve-lan.sh`.
+   **The Deck's controls drive the app** (D-pad, A = OK, B = Back — the table in [§8](#8-keyboard-shortcuts)).
+   In Desktop Mode Steam may turn them into mouse and keys; for a real controller add `serve-lan.sh` as a
+   non-Steam game and run it from Game Mode with a gamepad layout. The kiosk browser starts with sound
+   allowed, because a controller press alone cannot unlock it (Firefox: touch the screen once).
    **To quit with just the controller:** the footer's **Exit** button (⏻, bottom-right, after Full screen —
    reach it with the D-pad or tap it) asks *"Exit Ka-Rae-oke?"*; **Exit** stops the server and the script
    closes the browser. `Ctrl+C` in the terminal does the same. The button only appears on the Deck's own

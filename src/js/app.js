@@ -63,6 +63,7 @@ import { createCalibrateUI } from "./ui/calibrate-ui.js";
 import { keyToAction, resolveBindings, isFunctionKey } from "./ui/keymap.js";
 import { createShortcutsUI } from "./ui/shortcuts-ui.js";
 import { createInputMode } from "./ui/input-mode.js";
+import { createGamepad } from "./ui/gamepad.js";
 import { createNav } from "./ui/nav-dom.js";
 import { createActions } from "./ui/actions.js";
 import { createBackgrounds, resolveMode, shouldShow } from "./backgrounds.js";
@@ -118,6 +119,7 @@ let lib, settingsUI, midiMixer, songSheet, titleCard, shortcutsUI;  // UI module
 let browseUI;                    // the Songs panel's tabs and the rankings view (created at boot)
 let stack, overlays, shell; // the stage-first shell (created at boot — see buildShell)
 let inputMode, nav, actions;     // keys and D-pad (created at boot — see buildKeys)
+let gamepad = null;              // a game controller pressing the same keys (ui/gamepad.js, 2026-11-30)
 // id → the element registered for that overlay, kept beside the overlays.register calls: the
 // D-pad's scope is the top modal's element (nav.getOverlayEl).
 const overlayEls = new Map();
@@ -685,6 +687,12 @@ function buildKeys() {
       return true;
     },
     openQueue: () => openQueueTab(),               // the Songs panel's Queue tab (2026-11-24)
+    // A controller's Menu (2026-11-30): Settings open / closed. Not under the song sheet or a dialog.
+    openSettings: () => {
+      if (sheetOrDialogOnTop()) return false;
+      if (stack.top() === "settings") overlays.close("settings"); else overlays.open("settings");
+      return true;
+    },
     fullscreen: () => { toggleFullscreen(); return true; },
     bgNext: () => {
       if (!bgNext()) return false;
@@ -693,6 +701,9 @@ function buildKeys() {
     },
   });
   document.addEventListener("keydown", routeKey);
+  // A game controller (Xbox, Steam Deck): its presses become the keys above (ui/gamepad.js).
+  gamepad = createGamepad({ enabled: settings.get("keys.gamepad") !== false });
+  gamepad.start();
   wireTypeToSearch();
   wireDigits();
   wireMediaSession();
@@ -1362,6 +1373,7 @@ function onSettingChanged(path) {
     keyTable = resolveBindings(settings.get("keys.bindings"));
     if (shortcutsUI) shortcutsUI.render();
   }
+  if ((path === "*" || path === "keys.gamepad") && gamepad) gamepad.setEnabled(settings.get("keys.gamepad") !== false);
   if (path === "*" || path.startsWith("keypad.")) {
     applyKeypad();
   }

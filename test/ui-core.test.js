@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 
 import { OVERLAY_DEFS, createOverlayStack } from "../src/js/ui/overlay-stack.js";
 import { pickNext } from "../src/js/ui/spatial-nav.js";
-import { ACTIONS, TV_KEYCODES, keyToAction, resolveBindings } from "../src/js/ui/keymap.js";
+import { ACTIONS, TV_KEYCODES, GAMEPAD_KEYS, keyToAction, resolveBindings } from "../src/js/ui/keymap.js";
 
 // The app has no non-modal bar since the playback dock went (2026-11-24), but the stack still
 // supports one (the toast is the other non-modal kind): these tests keep it as a test-only id.
@@ -475,6 +475,7 @@ test("keymap: every mapped action is in ACTIONS", () => {
   const events = [
     ...KEY_TABLE.map(([key]) => K(key)),
     ...Object.keys(TV_KEYCODES).map((kc) => K("Unidentified", { keyCode: Number(kc) })),
+    ...GAMEPAD_KEYS.map((k) => K(k)),            // a controller's buttons (2026-11-30: openSettings is Menu's alone)
   ];
   for (const ev of events) {
     for (const ctx of [STAGE, ROW, ROW_IN_SONGS, TYPING, DIALOG]) {
@@ -484,10 +485,10 @@ test("keymap: every mapped action is in ACTIONS", () => {
       produced.add(h.action);
     }
   }
-  // and the reverse: nothing in ACTIONS is dead — the four with no default key are reached
-  // through a table that binds them
-  const unbound = ["volumeUp", "volumeDown", "melodyUp", "melodyDown"];
+  // and the reverse: nothing in ACTIONS is dead — the two with no default key are reached
+  // through a table that binds them (volume has the controller's right stick since 2026-11-30)
+  const unbound = ["melodyUp", "melodyDown"];
   assert.deepEqual([...produced].sort(), ACTIONS.filter((a) => !unbound.includes(a)).sort());
-  const table = resolveBindings({ volumeUp: ["u"], volumeDown: ["d"], melodyUp: ["F9"], melodyDown: ["F10"] });
-  assert.deepEqual(["u", "d", "F9", "F10"].map((k) => keyToAction(K(k), STAGE, table).action), unbound);
+  const table = resolveBindings({ melodyUp: ["F9"], melodyDown: ["F10"] });
+  assert.deepEqual(["F9", "F10"].map((k) => keyToAction(K(k), STAGE, table).action), unbound);
 });

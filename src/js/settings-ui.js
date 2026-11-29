@@ -40,6 +40,8 @@ const SETTINGS_SCHEMA = [
   // the stage: TV overscan inset + key hints (keys mode only)
   { id: "set-overscan", path: "ui.overscanPct", type: "range", fmt: (v) => `${+v}%` },
   { id: "set-key-hints", path: "ui.keyHints", type: "check" },
+  // a game controller drives the app (2026-11-30)
+  { id: "set-gamepad", path: "keys.gamepad", type: "check" },
   // lyrics
   { id: "set-offset", path: "lyrics.offsetMs", type: "range", fmt: (v) => `${v} ms` },
   { id: "set-bt", path: "bt.enabled", type: "check" }, // Lyrics → Timing in index.html
@@ -228,6 +230,7 @@ const SEARCH_KEYWORDS = {
   "set-enter-action": "enter key return reserve queue play now search",
   "set-keypad": "keypad number pad digits song number code dial remote keys 0 9 123",
   "set-keypad-idle": "keypad number digits idle timeout clear close seconds",
+  "set-gamepad": "gamepad controller game pad joystick xbox steam deck buttons stick dpad d-pad",
   "set-remote": "phone qr code queue guest party mobile control",
   "set-remote-url": "phone qr url tunnel address host",
   "set-remote-push": "phone instant push realtime latency polling stream sse fast",

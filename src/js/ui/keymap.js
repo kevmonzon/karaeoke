@@ -7,8 +7,9 @@
  *   1. a Ctrl / Meta / Alt chord is never ours (browser and OS shortcuts);
  *   2. a missing key name ("" / "Unidentified", as TV browsers send) is looked up by keyCode;
  *   3. Enter is never ours — the focused control activates itself;
- *   4. while typing, only the Back keys and the function keys F1–F24 map (an F-key never types a
- *      character, and unmapped it would reach the browser: F1 help, F3 find, F5 reload);
+ *   4. while typing, only the Back keys, the function keys F1–F24 and a game controller's
+ *      buttons map (an F-key never types a character, and unmapped it would reach the browser:
+ *      F1 help, F3 find, F5 reload; a pad button never types either);
  *   5. on a focused list row, Space / "+" / "=" belong to the row;
  *   6. digits: not under a dialog, not on a row inside Songs (type-to-search takes them);
  *   7. Backspace is Back;
@@ -19,6 +20,10 @@
  * dials a song number, so no binding can take them. Everything rule 8 looks up in the table is a
  * SHORTCUT the user may rebind in Settings (`keys.bindings` holds only the actions they changed;
  * `resolveBindings` merges that over `DEFAULT_BINDINGS`).
+ *
+ * A game controller (ui/gamepad.js, 2026-11-30) presses the same keys: its D-pad and left stick
+ * are the arrows, A is Enter, B is Escape, and every other control is a key named "Gamepad…"
+ * (GAMEPAD_KEYS) that sits in the table like any shortcut, so it can be rebound too.
  */
 
 /** Every action this map can return. */
@@ -26,8 +31,25 @@ export const ACTIONS = Object.freeze([
   "nav", "back", "digit", "playPause", "next", "restart", "stop",
   "keyUp", "keyDown", "tempoUp", "tempoDown", "offsetUp", "offsetDown",
   "melodyToggle", "melodyUp", "melodyDown", "volumeUp", "volumeDown",
-  "openSearch", "searchToggle", "openQueue", "guideToggle", "bgNext", "fullscreen",
+  "openSearch", "searchToggle", "openQueue", "openSettings", "guideToggle", "bgNext", "fullscreen",
 ]);
+
+/**
+ * The key names a game controller's controls press (ui/gamepad.js) besides the fixed ones (the
+ * D-pad and left stick → arrows, A → Enter, B → Escape). Xbox names; a Steam Deck's buttons sit in
+ * the same places. They are ordinary rebindable keys of the binding table.
+ */
+export const GAMEPAD_KEYS = Object.freeze([
+  "GamepadX", "GamepadY", "GamepadLB", "GamepadRB", "GamepadLT", "GamepadRT",
+  "GamepadView", "GamepadMenu", "GamepadL3", "GamepadR3",
+  "GamepadRightUp", "GamepadRightDown", "GamepadRightLeft", "GamepadRightRight",
+]);
+const GAMEPAD_KEY_SET = new Set(GAMEPAD_KEYS);
+
+/** True for a game controller's key name (GAMEPAD_KEYS): it types nothing, so it maps while typing. */
+export function isGamepadKey(key) {
+  return GAMEPAD_KEY_SET.has(key);
+}
 
 /**
  * keyCode → key name, used only when the event carries no key name (TV platforms).
@@ -63,6 +85,7 @@ export const SHORTCUT_ACTIONS = Object.freeze([
   { id: "searchToggle", label: "Song search (open / close)", group: "Panels" },
   { id: "openSearch", label: "Open song search", group: "Panels" },
   { id: "openQueue", label: "Open the queue", group: "Panels" },
+  { id: "openSettings", label: "Open settings", group: "Panels" },
   { id: "volumeUp", label: "Volume up", group: "Sound" },
   { id: "volumeDown", label: "Volume down", group: "Sound" },
   { id: "melodyToggle", label: "Melody volume (next step)", group: "Sound" },
@@ -87,20 +110,21 @@ export const MAX_KEYS_PER_ACTION = 8;
  * action has an entry; [] = no key by default. No key appears twice.
  */
 export const DEFAULT_BINDINGS = deepFreeze({
-  playPause: [" ", "k", "MediaPlayPause", "MediaPlay", "MediaPause"],
-  next: ["n", "MediaTrackNext"],
-  restart: ["p", "MediaTrackPrevious"],
+  playPause: [" ", "k", "MediaPlayPause", "MediaPlay", "MediaPause", "GamepadX"],
+  next: ["n", "MediaTrackNext", "GamepadRB"],
+  restart: ["p", "MediaTrackPrevious", "GamepadLB"],
   stop: ["MediaStop"],
-  searchToggle: ["F1"],
+  searchToggle: ["F1", "GamepadY"],
   openSearch: ["/", "s", "ColorF0Red"],
-  openQueue: ["q", "ColorF1Green"],
-  volumeUp: [],
-  volumeDown: [],
-  melodyToggle: ["m", "F2", "ColorF3Blue"],
+  openQueue: ["q", "ColorF1Green", "GamepadView"],
+  openSettings: ["GamepadMenu"],
+  volumeUp: ["GamepadRightUp"],
+  volumeDown: ["GamepadRightDown"],
+  melodyToggle: ["m", "F2", "ColorF3Blue", "GamepadL3"],
   melodyUp: [],
   melodyDown: [],
-  keyUp: ["+", "=", "ChannelUp", "F4"],
-  keyDown: ["-", "ChannelDown", "F3"],
+  keyUp: ["+", "=", "ChannelUp", "F4", "GamepadRT"],
+  keyDown: ["-", "ChannelDown", "F3", "GamepadLT"],
   tempoUp: [".", "F6"],
   tempoDown: [",", "F5"],
   offsetUp: ["]"],
@@ -150,6 +174,11 @@ const LABELS = new Map([
   ["Escape", "Esc"], ["Esc", "Esc"], ["GoBack", "Back"], ["BrowserBack", "Back"],
   ["ArrowUp", "↑"], ["ArrowDown", "↓"], ["ArrowLeft", "←"], ["ArrowRight", "→"],
   ["ContextMenu", "Menu"],
+  ["GamepadX", "Pad X"], ["GamepadY", "Pad Y"], ["GamepadLB", "Pad LB"], ["GamepadRB", "Pad RB"],
+  ["GamepadLT", "Pad LT"], ["GamepadRT", "Pad RT"], ["GamepadView", "Pad View"], ["GamepadMenu", "Pad Menu"],
+  ["GamepadL3", "Pad L3"], ["GamepadR3", "Pad R3"],
+  ["GamepadRightUp", "Pad right stick ↑"], ["GamepadRightDown", "Pad right stick ↓"],
+  ["GamepadRightLeft", "Pad right stick ←"], ["GamepadRightRight", "Pad right stick →"],
 ]);
 
 const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -301,10 +330,10 @@ export function keyToAction(ev, ctx, table = DEFAULT_BINDINGS) {
     return null;
   }
 
-  // 4. typing: Back, and the F-keys (they type nothing)
+  // 4. typing: Back, the F-keys and a controller's buttons (they type nothing)
   if (typing) {
     if (BACK_KEYS.has(key)) return hit("back");
-    return isFunctionKey(key) ? lookup(table, key) : null;
+    return isFunctionKey(key) || isGamepadKey(key) ? lookup(table, key) : null;
   }
 
   // 5. the focused row owns Space and its "queue" keys

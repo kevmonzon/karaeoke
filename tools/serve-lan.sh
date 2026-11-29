@@ -16,7 +16,11 @@
 #     http://<deck-ip>:<port>/ and http://<deck-ip>:<port>/remote to queue/control;
 #   * closes with the CONTROLLER: serve.py runs with --kiosk, so the footer shows an Exit
 #     button (D-pad or touch, then confirm). Exit stops the server, and this script then
-#     closes the browser (Ctrl+C in the terminal does the same).
+#     closes the browser (Ctrl+C in the terminal does the same);
+#   * a Chromium-family browser starts with --autoplay-policy=no-user-gesture-required:
+#     a game-controller press is not a "user gesture" to a browser, so with only the
+#     Deck's controls the sound could otherwise stay locked (Firefox has no such flag —
+#     touch the screen once there).
 # Force a specific browser with:  KARAEOKE_BROWSER=org.mozilla.firefox ./serve-lan.sh
 # Nothing below changes for normal LAN use on macOS/Windows (kiosk stays off there).
 set -euo pipefail
@@ -81,7 +85,7 @@ BROWSER_PID=""
 launch_flatpak() {   # $1 = app id, $2 = url
   case "$1" in
     *firefox*) flatpak run "$1" --kiosk "$2" & ;;
-    *)         flatpak run "$1" --kiosk --app="$2" & ;;
+    *)         flatpak run "$1" --kiosk --autoplay-policy=no-user-gesture-required --app="$2" & ;;
   esac
   BROWSER_PID=$!; BROWSER_APP="$1"
 }
@@ -102,7 +106,7 @@ open_kiosk_browser() {
     elif command -v "$KARAEOKE_BROWSER" >/dev/null 2>&1; then
       case "$KARAEOKE_BROWSER" in
         *firefox*) launch_native "$KARAEOKE_BROWSER" --kiosk "$url" ;;
-        *)         launch_native "$KARAEOKE_BROWSER" --kiosk --app="$url" ;;
+        *)         launch_native "$KARAEOKE_BROWSER" --kiosk --autoplay-policy=no-user-gesture-required --app="$url" ;;
       esac
       return
     fi
@@ -115,7 +119,7 @@ open_kiosk_browser() {
   fi
   # Native binaries, just in case.
   for bin in chromium chromium-browser google-chrome google-chrome-stable brave-browser; do
-    if command -v "$bin" >/dev/null 2>&1; then launch_native "$bin" --kiosk --app="$url"; return; fi
+    if command -v "$bin" >/dev/null 2>&1; then launch_native "$bin" --kiosk --autoplay-policy=no-user-gesture-required --app="$url"; return; fi
   done
   if command -v firefox >/dev/null 2>&1; then launch_native firefox --kiosk "$url"; return; fi
   if command -v xdg-open >/dev/null 2>&1; then xdg-open "$url" >/dev/null 2>&1 & return; fi
