@@ -17,6 +17,10 @@
  * server leaves out songs with no row, so these are the host's songs in the host's order. A phase-1
  * body has none of the three keys; decodeCompactSongs() then gives null and the phone lists records.
  *
+ * The body also carries "songbooks": the library's songbook list ({tag, name, digits?} rows, in the
+ * number search's order), the same list song-catalog.json holds under "songbooks"."books"; the key is
+ * absent for an older catalogue.
+ *
  * Pure apart from loadCompact's fetch. ~124k rows decode in one pass with no per-row allocation
  * beyond the record itself (the dictionaries are looked up, never copied).
  */
@@ -119,9 +123,9 @@ export function decodeCompactSongs(body) {
 }
 
 /**
- * fetch(url) → JSON → decodeCompact. Returns { songs, rev, grouping } (rev = body.rev ?? the ETag
- * header ?? null; grouping = decodeCompactSongs(body): { songs, artists } of a grouped catalogue,
- * else null — M7) or null on any failure (network, non-2xx, bad JSON, decode null). Never throws.
+ * fetch(url) → JSON → decodeCompact. Returns { songs, rev, grouping, songbooks } (rev = body.rev ??
+ * the ETag header ?? null; songbooks = body.songbooks when it is an array, else null; grouping =
+ * decodeCompactSongs(body): { songs, artists } of a grouped catalogue, else null — M7) or null on any failure (network, non-2xx, bad JSON, decode null). Never throws.
  * A malformed songs part alone is not a failure: grouping is null and the records still load.
  * The browser's HTTP cache does the ETag revalidation (the server sends Cache-Control: no-cache
  * and an ETag, so a returning phone gets a 304 and the cached body, transparently).
@@ -138,7 +142,8 @@ export async function loadCompact(url = "/api/catalog/compact", fetchImpl = glob
     if (!songs) return null;
     let etag = null;
     try { etag = res.headers && typeof res.headers.get === "function" ? res.headers.get("ETag") : null; } catch (_) { etag = null; }
-    return { songs, rev: body.rev ?? etag ?? null, grouping: decodeCompactSongs(body) };
+    return { songs, rev: body.rev ?? etag ?? null, grouping: decodeCompactSongs(body),
+      songbooks: Array.isArray(body.songbooks) ? body.songbooks : null };
   } catch (_) {
     return null;
   }

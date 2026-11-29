@@ -13,6 +13,7 @@ import assert from "node:assert/strict";
 import { Catalog, normName, resolveSongRef, keptRefs, waitForSongList, SONG_LIST_POLL_MS, SONG_LIST_WAIT_MS } from "../src/js/catalog.js";
 import { createSession, SESSION_KEY } from "../src/js/session.js";
 import { createLibraryView, FAVORITES_KEY } from "../src/js/library-view.js";
+import { SAMPLE_SONGBOOKS } from "./sample-songbooks.js";
 
 // --- fixture ------------------------------------------------------------------------------------
 const SOURCES_ROWS = [
@@ -24,7 +25,7 @@ const SOURCES_ROWS = [
  *  with a flag, an untagged file of data/songs/ ("MY"), and a file with no number. */
 function phase1() {
   return {
-    format: 1, built: "2026-11-29T14:02:31+08:00", phase: 1, sources: SOURCES_ROWS,
+    format: 1, built: "2026-11-29T14:02:31+08:00", phase: 1, sources: SOURCES_ROWS, songbooks: { books: SAMPLE_SONGBOOKS },
     files: [
       { kind: "audio", filename: "Ben&Ben - Leaves.mp3", lyrics: "Ben&Ben - Leaves.lrc", from: 0,
         rev: "1234-1700000000", lyrics_rev: "56-1700000001", code: null, name: "Leaves",
@@ -144,7 +145,7 @@ test("record fields", async () => {
     assert.equal(s._search, tagHaystack(s), `${s.id}: the haystack tag() builds`);
     assert.equal(c.getById(s.id), s);
   }
-  assert.equal(midi._search, "roxanne police  5973 sh");
+  assert.equal(midi._search, "roxanne police  5973 sba");
   // the code index: numbers dial, a file with no number does not
   assert.equal(c.get(5973), midi);
   assert.deepEqual(c.lookupCode("12", "MIDI"), [nfd]);
@@ -217,7 +218,7 @@ test("fileUrl and lyricsUrl: /song/<filename>?rev=<rev>, every part encoded", as
   const [audio, midi, nfd] = c.songs;
   assert.equal(Catalog.fileUrl(audio), "/song/Ben%26Ben%20-%20Leaves.mp3?rev=1234-1700000000");
   assert.equal(Catalog.lyricsUrl(audio), "/song/Ben%26Ben%20-%20Leaves.lrc?rev=56-1700000001");
-  assert.equal(Catalog.fileUrl(midi), "/song/05973%20-%20Police%20-%20Roxanne%20-%20SH.kar?rev=0a1b2c3d");
+  assert.equal(Catalog.fileUrl(midi), "/song/05973%20-%20Police%20-%20Roxanne%20-%20SBA.kar?rev=0a1b2c3d");
   assert.equal(Catalog.lyricsUrl(midi), null);
   assert.equal(Catalog.fileUrl(nfd), "/song/12%20-%20Pare%CC%81ng%20-%20OPM%20-%20MIDI.mid?rev=9f9f9f9f",
     "the filename as stored (NFD here), not its id spelling");

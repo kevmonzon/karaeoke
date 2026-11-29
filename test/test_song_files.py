@@ -27,8 +27,11 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), "tools"))
 sys.path.insert(0, HERE)
 
 import song_files as sf  # noqa: E402
+import songbooks  # noqa: E402
 import sample_library as sl  # noqa: E402
 from sample_library import box, full_box, mp4_file, trak  # noqa: E402
+
+SB = songbooks.parse(sl.SAMPLE_SONGBOOKS)       # the made-up library's songbooks
 
 
 def reading(code, artist, name, lang="", source=""):
@@ -131,7 +134,7 @@ class TestNormName(unittest.TestCase):
 
 class TestParseName(unittest.TestCase):
     def test_full_grammar(self):
-        self.assertEqual(sf.parse_name("1 - Bryan Chong - Tahan - International - MIDI.mid"),
+        self.assertEqual(sf.parse_name("1 - Bryan Chong - Tahan - International - MIDI.mid", SB),
                          reading(1, "Bryan Chong", "Tahan", "International", "MIDI"))
 
     def test_the_plans_examples(self):
@@ -147,124 +150,141 @@ class TestParseName(unittest.TestCase):
             "Leaves.mp3": reading(None, "", "Leaves"),
         }
         for filename, want in cases.items():
-            self.assertEqual(sf.parse_name(filename), want, filename)
+            self.assertEqual(sf.parse_name(filename, SB), want, filename)
 
     def test_always_a_dict_with_exactly_these_keys(self):
         for filename in ("", ".mp3", " - ", "-", "   ", "No Code Here - Artist - Title.mid", "SBA"):
-            r = sf.parse_name(filename)
+            r = sf.parse_name(filename, SB)
             self.assertIsInstance(r, dict, filename)
             self.assertEqual(set(r), {"code", "name", "artistName", "langName", "source"})
 
     # -- the separator
 
     def test_a_hyphen_without_spaces_belongs_to_the_name(self):
-        self.assertEqual(sf.parse_name("Jay-Z - 99 Problems.mp3"), reading(None, "Jay-Z", "99 Problems"))
-        self.assertEqual(sf.parse_name("Gloc-9 - Upuan - MY.kar"), reading(None, "Gloc-9", "Upuan", source="MY"))
-        self.assertEqual(sf.parse_name("21-Savage - a lot.mp3"), reading(None, "21-Savage", "a lot"))
-        self.assertEqual(sf.parse_name("Anti-Hero.mp3"), reading(None, "", "Anti-Hero"))
+        self.assertEqual(sf.parse_name("Jay-Z - 99 Problems.mp3", SB), reading(None, "Jay-Z", "99 Problems"))
+        self.assertEqual(sf.parse_name("Gloc-9 - Upuan - MY.kar", SB), reading(None, "Gloc-9", "Upuan", source="MY"))
+        self.assertEqual(sf.parse_name("21-Savage - a lot.mp3", SB), reading(None, "21-Savage", "a lot"))
+        self.assertEqual(sf.parse_name("Anti-Hero.mp3", SB), reading(None, "", "Anti-Hero"))
 
     def test_only_space_hyphen_space_separates(self):
-        self.assertEqual(sf.parse_name("A -B - C.mp3"), reading(None, "A -B", "C"))
-        self.assertEqual(sf.parse_name("A- B - C.mp3"), reading(None, "A- B", "C"))
-        self.assertEqual(sf.parse_name("A – B.mp3"), reading(None, "", "A – B"))   # en dash
+        self.assertEqual(sf.parse_name("A -B - C.mp3", SB), reading(None, "A -B", "C"))
+        self.assertEqual(sf.parse_name("A- B - C.mp3", SB), reading(None, "A- B", "C"))
+        self.assertEqual(sf.parse_name("A – B.mp3", SB), reading(None, "", "A – B"))   # en dash
 
     def test_extra_spaces_around_a_separator_are_trimmed_from_the_fields(self):
-        self.assertEqual(sf.parse_name("A  -  B.mp3"), reading(None, "A", "B"))
+        self.assertEqual(sf.parse_name("A  -  B.mp3", SB), reading(None, "A", "B"))
 
     def test_a_number_joined_by_a_bare_hyphen_is_not_a_dial_number(self):
         # today's regex `^(\d+)\s*-\s*` read 12 here; the exact separator does not
-        self.assertEqual(sf.parse_name("12-Title - SBA.mid"), reading(None, "", "12-Title", source="SBA"))
-        self.assertEqual(sf.parse_name("12 -A - B - SBA.mid"), reading(None, "12 -A", "B", source="SBA"))
+        self.assertEqual(sf.parse_name("12-Title - SBA.mid", SB), reading(None, "", "12-Title", source="SBA"))
+        self.assertEqual(sf.parse_name("12 -A - B - SBA.mid", SB), reading(None, "12 -A", "B", source="SBA"))
 
     # -- the songbook tag
 
     def test_every_songbook_tag_in_exact_capitals(self):
-        for tag in sf.SONGBOOK_TAGS:
-            r = sf.parse_name("7 - Artist - Title - %s.mid" % tag)
+        for tag in sorted(SB.tags):
+            r = sf.parse_name("7 - Artist - Title - %s.mid" % tag, SB)
             self.assertEqual((r["code"], r["artistName"], r["source"]), (7, "Artist", tag), tag)
 
+    def test_only_a_tag_the_library_declares_is_a_tag(self):
+        # the sample library declares SBA; with only the built-in songbooks "x - SBA" is a title
+        self.assertEqual(sf.parse_name("1 - A - B - SBA.kar", SB), reading(1, "A", "B", source="SBA"))
+        self.assertEqual(sf.parse_name("1 - A - B - SBA.kar", songbooks.BUILTIN),
+                         reading(1, "A", "B - SBA"))
+        self.assertEqual(sf.parse_name("1 - A - B - MY.kar", songbooks.BUILTIN),
+                         reading(1, "A", "B", source="MY"))
+        self.assertEqual(sf.parse_name("1 - A - B - OPM - MIDI.kar", songbooks.BUILTIN),
+                         reading(1, "A", "B", "OPM", "MIDI"))
+
+    def test_a_genre_is_read_only_for_a_songbook_with_a_genre_field(self):
+        no_genre = songbooks.parse({"format": 1, "songbooks": [{"tag": "SBC"}]})
+        self.assertEqual(sf.parse_name("1 - A - B - KPOP - SBC.mid", no_genre),
+                         reading(1, "A", "B - KPOP", source="SBC"))
+        self.assertEqual(sf.parse_name("1 - A - B - KPOP - SBC.mid", SB),
+                         reading(1, "A", "B", "KPOP", "SBC"))
+
     def test_a_tag_in_other_capitals_is_part_of_the_title(self):
-        self.assertEqual(sf.parse_name("Song - Midi.mid"), reading(None, "Song", "Midi"))
-        self.assertEqual(sf.parse_name("00001 - A - B - sh.mid"), reading(1, "A", "B - sh"))
-        self.assertEqual(sf.parse_name("00001 - A - B - Sbb.mid"), reading(1, "A", "B - Sbb"))
-        self.assertEqual(sf.parse_name("00001 - A - B - My.mid"), reading(1, "A", "B - My"))
+        self.assertEqual(sf.parse_name("Song - Midi.mid", SB), reading(None, "Song", "Midi"))
+        self.assertEqual(sf.parse_name("00001 - A - B - sba.mid", SB), reading(1, "A", "B - sba"))
+        self.assertEqual(sf.parse_name("00001 - A - B - Sbb.mid", SB), reading(1, "A", "B - Sbb"))
+        self.assertEqual(sf.parse_name("00001 - A - B - My.mid", SB), reading(1, "A", "B - My"))
 
     def test_spaces_around_the_tag_are_ignored(self):
-        self.assertEqual(sf.parse_name("1 - A - B -  SBA .kar"), reading(1, "A", "B", source="SBA"))
+        self.assertEqual(sf.parse_name("1 - A - B -  SBA .kar", SB), reading(1, "A", "B", source="SBA"))
 
     def test_the_tag_is_the_last_field_only(self):
-        self.assertEqual(sf.parse_name("1 - A - SBA - B.kar"), reading(1, "A", "SBA - B"))
+        self.assertEqual(sf.parse_name("1 - A - SBA - B.kar", SB), reading(1, "A", "SBA - B"))
 
     def test_a_name_that_is_only_a_tag_is_a_title(self):
-        self.assertEqual(sf.parse_name("SBA.kar"), reading(None, "", "SBA"))
-        self.assertEqual(sf.parse_name("MIDI.mid"), reading(None, "", "MIDI"))
+        self.assertEqual(sf.parse_name("SBA.kar", SB), reading(None, "", "SBA"))
+        self.assertEqual(sf.parse_name("MIDI.mid", SB), reading(None, "", "MIDI"))
 
     def test_my_is_a_songbook(self):
-        self.assertEqual(sf.parse_name("101 - Ben&Ben - Leaves - MY.kar"),
+        self.assertEqual(sf.parse_name("101 - Ben&Ben - Leaves - MY.kar", SB),
                          reading(101, "Ben&Ben", "Leaves", source="MY"))
 
     # -- the dial number
 
     def test_a_dial_number_needs_two_more_fields_and_a_tag_counts(self):
-        self.assertEqual(sf.parse_name("00099 - Bosom Buddies - SBA.kar"),
+        self.assertEqual(sf.parse_name("00099 - Bosom Buddies - SBA.kar", SB),
                          reading(99, "", "Bosom Buddies", source="SBA"))
-        self.assertEqual(sf.parse_name("311 - Amber.mp3"), reading(None, "311", "Amber"))
-        self.assertEqual(sf.parse_name("311 - Amber - Down.mp3"), reading(311, "Amber", "Down"))
-        self.assertEqual(sf.parse_name("42 - SBA.kar"), reading(None, "", "42", source="SBA"))
-        self.assertEqual(sf.parse_name("00042.mid"), reading(None, "", "00042"))
+        self.assertEqual(sf.parse_name("311 - Amber.mp3", SB), reading(None, "311", "Amber"))
+        self.assertEqual(sf.parse_name("311 - Amber - Down.mp3", SB), reading(311, "Amber", "Down"))
+        self.assertEqual(sf.parse_name("42 - SBA.kar", SB), reading(None, "", "42", source="SBA"))
+        self.assertEqual(sf.parse_name("00042.mid", SB), reading(None, "", "00042"))
 
     def test_dial_number_is_an_int_and_leading_zeros_go(self):
-        self.assertEqual(sf.parse_name("000400 - Stephen Speaks - Passenger Seat - AD - SBC.mid")["code"], 400)
+        self.assertEqual(sf.parse_name("000400 - Stephen Speaks - Passenger Seat - AD - SBC.mid", SB)["code"], 400)
 
     def test_a_digit_artist_after_a_dial_number(self):
-        self.assertEqual(sf.parse_name("00001 - 112 - Crazy Over You - SBA.kar"),
+        self.assertEqual(sf.parse_name("00001 - 112 - Crazy Over You - SBA.kar", SB),
                          reading(1, "112", "Crazy Over You", source="SBA"))
 
     def test_the_number_field_must_be_all_digits(self):
-        self.assertEqual(sf.parse_name("12a - A - B.mid"), reading(None, "12a", "A - B"))
-        self.assertEqual(sf.parse_name(" 12 - A - B.mid"), reading(None, "12", "A - B"))
-        self.assertEqual(sf.parse_name("12  - A - B.mid"), reading(None, "12", "A - B"))
+        self.assertEqual(sf.parse_name("12a - A - B.mid", SB), reading(None, "12a", "A - B"))
+        self.assertEqual(sf.parse_name(" 12 - A - B.mid", SB), reading(None, "12", "A - B"))
+        self.assertEqual(sf.parse_name("12  - A - B.mid", SB), reading(None, "12", "A - B"))
 
     def test_digits_are_the_same_set_todays_parser_used(self):
         # str.isdecimal(), the \d of the regex the builders before song packs used: fullwidth
         # digits are a dial number
-        r = sf.parse_name("１２ - A - B - SBA.kar")
+        r = sf.parse_name("１２ - A - B - SBA.kar", SB)
         self.assertEqual(r["code"], 12)
-        self.assertIsNone(sf.parse_name("² - A - B - SBA.kar")["code"])   # superscript: not decimal
+        self.assertIsNone(sf.parse_name("² - A - B - SBA.kar", SB)["code"])   # superscript: not decimal
 
     # -- genre and title
 
-    def test_genre_only_before_sbc_or_midi_with_three_fields(self):
-        self.assertEqual(sf.parse_name("1 - A - B - KPOP - SBC.mid"), reading(1, "A", "B", "KPOP", "SBC"))
-        self.assertEqual(sf.parse_name("1 - A - B - OPM - MIDI.mid"), reading(1, "A", "B", "OPM", "MIDI"))
-        self.assertEqual(sf.parse_name("1 - A - B - SBC.mid"), reading(1, "A", "B", source="SBC"))
-        self.assertEqual(sf.parse_name("1 - A - B - C - SBA.kar"), reading(1, "A", "B - C", source="SBA"))
-        self.assertEqual(sf.parse_name("1 - A - B - C - SBB.mid"), reading(1, "A", "B - C", source="SBB"))
-        self.assertEqual(sf.parse_name("1 - A - B - C - MY.mid"), reading(1, "A", "B - C", source="MY"))
+    def test_genre_only_before_a_genre_songbook_with_three_fields(self):
+        self.assertEqual(sf.parse_name("1 - A - B - KPOP - SBC.mid", SB), reading(1, "A", "B", "KPOP", "SBC"))
+        self.assertEqual(sf.parse_name("1 - A - B - OPM - MIDI.mid", SB), reading(1, "A", "B", "OPM", "MIDI"))
+        self.assertEqual(sf.parse_name("1 - A - B - SBC.mid", SB), reading(1, "A", "B", source="SBC"))
+        self.assertEqual(sf.parse_name("1 - A - B - C - SBA.kar", SB), reading(1, "A", "B - C", source="SBA"))
+        self.assertEqual(sf.parse_name("1 - A - B - C - SBB.mid", SB), reading(1, "A", "B - C", source="SBB"))
+        self.assertEqual(sf.parse_name("1 - A - B - C - MY.mid", SB), reading(1, "A", "B - C", source="MY"))
 
     def test_without_a_tag_everything_after_the_artist_is_the_title(self):
-        self.assertEqual(sf.parse_name("1 - A - B - C - D.mid"), reading(1, "A", "B - C - D"))
-        self.assertEqual(sf.parse_name("A - B - C.mp3"), reading(None, "A", "B - C"))
+        self.assertEqual(sf.parse_name("1 - A - B - C - D.mid", SB), reading(1, "A", "B - C - D"))
+        self.assertEqual(sf.parse_name("A - B - C.mp3", SB), reading(None, "A", "B - C"))
 
     def test_a_title_with_separators_is_rejoined_and_trimmed(self):
-        self.assertEqual(sf.parse_name("42 - Artist - Some - Long - Title - OPM - MIDI.mid"),
+        self.assertEqual(sf.parse_name("42 - Artist - Some - Long - Title - OPM - MIDI.mid", SB),
                          reading(42, "Artist", "Some - Long - Title", "OPM", "MIDI"))
-        self.assertEqual(sf.parse_name("42 - Artist -  Spaced Title  - SBA.kar"),
+        self.assertEqual(sf.parse_name("42 - Artist -  Spaced Title  - SBA.kar", SB),
                          reading(42, "Artist", "Spaced Title", source="SBA"))
 
     def test_one_field_is_a_title_with_no_artist(self):
-        self.assertEqual(sf.parse_name("Leaves.mp3"), reading(None, "", "Leaves"))
-        self.assertEqual(sf.parse_name("Leaves - SBA.mp3"), reading(None, "", "Leaves", source="SBA"))
+        self.assertEqual(sf.parse_name("Leaves.mp3", SB), reading(None, "", "Leaves"))
+        self.assertEqual(sf.parse_name("Leaves - SBA.mp3", SB), reading(None, "", "Leaves", source="SBA"))
 
     def test_the_extension_goes_by_splitext(self):
-        self.assertEqual(sf.parse_name("A - B.C.mp3")["name"], "B.C")
-        self.assertEqual(sf.parse_name("A - B.tar.gz")["name"], "B.tar")
-        self.assertEqual(sf.parse_name("A - B")["name"], "B")
-        self.assertEqual(sf.parse_name("Ft. Somebody - Title.mp3")["artistName"], "Ft. Somebody")
+        self.assertEqual(sf.parse_name("A - B.C.mp3", SB)["name"], "B.C")
+        self.assertEqual(sf.parse_name("A - B.tar.gz", SB)["name"], "B.tar")
+        self.assertEqual(sf.parse_name("A - B", SB)["name"], "B")
+        self.assertEqual(sf.parse_name("Ft. Somebody - Title.mp3", SB)["artistName"], "Ft. Somebody")
 
     def test_names_are_read_as_given_not_normalised(self):
-        self.assertEqual(sf.parse_name("Beyoncé - Café.mp3"), reading(None, "Beyoncé", "Café"))
-        self.assertEqual(sf.parse_name("Ctrl\x81Char - Song.mp3")["artistName"], "Ctrl\x81Char")
+        self.assertEqual(sf.parse_name("Beyoncé - Café.mp3", SB), reading(None, "Beyoncé", "Café"))
+        self.assertEqual(sf.parse_name("Ctrl\x81Char - Song.mp3", SB)["artistName"], "Ctrl\x81Char")
 
 
 # ---------------------------------------------------------------- pair_files
@@ -691,7 +711,7 @@ class TestSampleLibrary(unittest.TestCase):
                             for f, want in self.expected["folders"].items() for s in want["songs"])
         self.assertEqual(sorted(self.expected["names"]), main_files)
         for rel, want in self.expected["names"].items():
-            self.assertEqual(sf.parse_name(rel.rsplit("/", 1)[-1]), want, rel)
+            self.assertEqual(sf.parse_name(rel.rsplit("/", 1)[-1], SB), want, rel)
 
     def test_files_never_pair_across_folders(self):
         clash = "30001 - Clash Artist - Clash Song - SBB"

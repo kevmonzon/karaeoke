@@ -13,8 +13,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { Catalog, SOURCES } from "../src/js/catalog.js";
+import { Catalog } from "../src/js/catalog.js";
+import { numberOrder } from "../src/js/songbooks.js";
 import { searchTiers, enterDecision, createLibraryView } from "../src/js/library-view.js";
+import { SAMPLE_SONGBOOKS } from "./sample-songbooks.js";
 
 // --- fixture ------------------------------------------------------------------------------------
 function stubFetch(map) {
@@ -60,7 +62,7 @@ function songCatalog(...lists) {
     artistName: r.artistName ?? "", langName: r.langName ?? "",
     ...("source" in r ? { source: r.source } : {}), song: null,
   }));
-  return { format: 1, built: "2026-11-29T12:00:00+08:00", phase: 1, sources: [], files,
+  return { format: 1, built: "2026-11-29T12:00:00+08:00", phase: 1, sources: [], songbooks: { books: SAMPLE_SONGBOOKS }, files,
            songs: null, artists: null, notices: [] };
 }
 const FILES = { "/song-catalog.json": songCatalog(MIDI, VIDEO, AUDIO) };
@@ -121,7 +123,7 @@ function makeView(catalog, { client = null, fuzzy = true, below = 20, lib = fake
 // --- searchTiers: the number tier ---------------------------------------------------------------
 test("a digits-only query lists exact numbers first, in songbook order", async () => {
   const c = await loadCatalog();
-  const { rows, numeric } = searchTiers({ catalog: c, query: "123", sources: SOURCES });
+  const { rows, numeric } = searchTiers({ catalog: c, query: "123", sources: numberOrder() });
   assert.equal(numeric, true);
   // SBA, SBB, (SBC none), MIDI, then the record with no songbook — not file order.
   assert.deepEqual(names(rows.slice(0, 4)),

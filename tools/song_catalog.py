@@ -9,6 +9,8 @@ Settings → Library. Two phases, each written atomically (temp file + os.replac
 
 DOCUMENT (format 1; compact JSON: no indentation, separators (",", ":"), ensure_ascii=False)
   {"format": 1, "built": "<ISO 8601 local time>", "phase": 1 | 2,
+   "songbooks": songbooks.catalog_entry(): the library's songbooks (songbooks.py, DATA_DIR/
+                songbooks.json) — their names, digits, orders and rules; both phases,
    "sources": SongIndex.sources,
    "files":   [{"kind": "midi" | "audio" | "video", "filename": str, "lyrics": str (only when paired),
                 "from": int (index into sources), "folder": str (only when not ""), "rev": str,
@@ -29,6 +31,7 @@ DOCUMENT (format 1; compact JSON: no indentation, separators (",", ":"), ensure_
    "artists": [{"key", "name", "spellings"}] | null,
    "notices": [{"level": "problem" | "note", "path": str, "text": str}]}  # index + pairing + mp4
                                                                            # + answers (M9)
+                                                                           # + songbooks.json
 
 FILES come from SongIndex.entries(), paired per (source, folder) with song_files.pair_files();
 lyrics files paired to a song are not "files" of their own. MP4_FAMILY entries that are stored are
@@ -46,8 +49,8 @@ during the build (gone, changed) gets no facts, so it is read again next time.
 Pack files never read their bytes here: their facts come from the manifest (PACK MANIFEST).
 
 PLAYS FIRST (Rae, 28 Nov; the "last chosen copy" part lives in the browser): among a song's copies,
-  not broken (health != "broken")  ->  audio/video before MIDI  ->  songbook MY, SBA, MIDI, SBB,
-  SBC, then any other  ->  has lyrics (audio: paired lyrics; MIDI: lyric_lines > 0, unknown
+  not broken (health != "broken")  ->  audio/video before MIDI  ->  songbook in the library's
+  plays_first order (songbooks.py), then any other  ->  has lyrics (audio: paired lyrics; MIDI: lyric_lines > 0, unknown
   counts as having none; video: always, the words are in the picture)  ->  lowest number (no number last)  ->  files order.
 
 PACK MANIFEST (karaeoke-pack.json at a pack's top level; optional; tools/pack.py writes it, see its
@@ -61,9 +64,15 @@ docstring for the whole shape):
   malformed manifest -> one "problem".
   "songbook" (M8) is the source of the pack's UNTAGGED files: a packed "My songs" file
   (tools/pack.py my-songs writes "MY") keeps source "MY". A songbook tag in a filename still wins.
-  It must be one of song_files.SONGBOOK_TAGS ("" or absent: none); anything else is malformed.
+  A string that is one of the library's songbooks is that songbook ("" or absent: none). Any
+  other string is not malformed: the pack's untagged files have none, and the pack gets ONE "note"
+  (NOTICE_UNKNOWN_SONGBOOK) at its source path. A value that is not a string is malformed.
   "answers" (M9: how many rows the pack's karaeoke-answers.csv holds) is one of the keys ignored
   here; the answers themselves are read from that file (REVIEW ANSWERS).
+
+SONGBOOKS: build() reads songbooks.load(data_dir) once. A songbooks.json that cannot be used is one
+"problem" at path "songbooks.json" (NOTICE_BAD_SONGBOOKS), in both phases, and the build goes on
+with songbooks.BUILTIN (only MY and MIDI). changed() also compares the catalog's "songbooks" entry.
 
 REVIEW ANSWERS (M9): the rows song_groups.group() gets are library_answers(): the answers every
 pack carries (karaeoke-answers.csv at its top level, written by tools/pack.py) merged with
@@ -107,15 +116,17 @@ import tempfile
 import song_facts
 import song_groups
 import song_index
-from song_files import (MP4_FAMILY, NOTICE_HEVC, SONGBOOK_TAGS, mp4_tracks, norm_name, pair_files,
-                        parse_name)
+import songbooks as songbooks_mod
+from song_files import MP4_FAMILY, NOTICE_HEVC, mp4_tracks, norm_name, pair_files, parse_name
+from songbooks import NOTICE_BAD_SONGBOOKS
 
 CATALOG_NAME = "song-catalog.json"
 ANSWERS_NAME = "review-answers.csv"
 FORMAT = 1
-SONGBOOK_ORDER = ("MY", "SBA", "MIDI", "SBB", "SBC")
 NOTICE_BAD_MANIFEST = "the pack's song list cannot be read; facts left out"
 NOTICE_BAD_ANSWERS = "the review answers cannot be read; not used for grouping"   # M9
+NOTICE_UNKNOWN_SONGBOOK = ("the pack's songbook {tag} is not one of this library's songbooks; "
+                           "its untagged files have none")
 # M9: a pack's karaeoke-answers.csv must have these columns (tools/pack.py writes the review file's
 # whole header); without one the pack's answers are malformed (library_answers).
 PACK_ANSWER_COLUMNS = (song_groups.ANSWER_ID, "Keyed by", "Files A", "Files B")
@@ -126,7 +137,6 @@ _PHASE_TEXT = {1: "Reading files…", 2: "Grouping songs…"}
 _PROGRESS_EVERY = 2000                      # phase 1 reports about every this many index entries
 _FACTS_PROGRESS_EVERY = 100                 # … and every this many data/songs/ files it reads (M8)
 _HEALTH = ("ok", "check", "broken")
-_SONGBOOK_RANK = {tag: i for i, tag in enumerate(SONGBOOK_ORDER)}
 _DIGIT_RUN = re.compile(r"([0-9]+)")
 
 
@@ -213,65 +223,77 @@ def build(data_dir: str, *, index=None, progress=None, phase2: bool = True) -> d
     # pack; their notices are the library's, so both phases list them.
     answer_notices = []
     answers = library_answers(index, data_dir, answer_notices.append)
-    sources, files, notices = _read_files(index, report, cache=cache)
+    sb, reason = songbooks_mod.load(data_dir)       # once: both phases and the manifests use it
+    if reason is not None:
+        answer_notices.append(_notice("problem", songbooks_mod.FILE_NAME,
+                                      NOTICE_BAD_SONGBOOKS.format(reason=reason)))
+    sources, files, notices = _read_files(index, report, sb, cache=cache)
     if answer_notices:
         notices = sorted(notices + answer_notices, key=lambda n: (n["path"], n["text"], n["level"]))
-    doc = _document(built, 1, sources, files, None, None, notices)
+    doc = _document(built, 1, sb, sources, files, None, None, notices)
     _write_atomic(path, doc)
     if not phase2:
         return doc
 
     report(2, 0, len(files))                # the phase-1 file is on disk from here on
-    songs, artists = _group(data_dir, files, report, answers=answers)
-    doc = _document(built, 2, sources, files, songs, artists, notices)
+    songs, artists = _group(data_dir, files, report, answers=answers, songbooks=sb)
+    doc = _document(built, 2, sb, sources, files, songs, artists, notices)
     _write_atomic(path, doc)
     report.finish(2)
     return doc
 
 
-def plays_first(files: list, copies: list) -> int:
-    """The copy (an index into files, one of copies) that plays first by PLAYS FIRST above."""
+def plays_first(files: list, copies: list, songbooks) -> int:
+    """The copy (an index into files, one of copies) that plays first by PLAYS FIRST above.
+    `songbooks` is the library's songbooks.Songbooks (its plays_first order)."""
     if not copies:
         raise ValueError("a song with no copies")
-    return min(copies, key=lambda c: _plays_first_rank(files[c]) + (c,))
+    return min(copies, key=lambda c: _plays_first_rank(files[c], songbooks) + (c,))
 
 
-def ranked_copies(files: list, copies: list) -> list:
+def ranked_copies(files: list, copies: list, songbooks) -> list:
     """copies (indexes into files) in PLAYS FIRST order: the first plays first (= plays_first()),
     the song sheet lists the rest in this order (M7)."""
-    return sorted(copies, key=lambda c: _plays_first_rank(files[c]) + (c,))
+    return sorted(copies, key=lambda c: _plays_first_rank(files[c], songbooks) + (c,))
 
 
-def changed(catalog: dict, index) -> bool:
+def changed(catalog: dict, index, songbooks=None) -> bool:
     """True when the library on disk differs from what the catalog was built from: any source
     added, removed, with another digest, or in another winning order (compare SongIndex.sources
     with catalog["sources"], both in winning order). The order counts because a pack made newer
     (rewritten, touched) wins every name it shares with an older pack, and a pack's digest does
-    not hold its modified time."""
+    not hold its modified time. With `songbooks` (the library's songbooks.Songbooks) the catalog's
+    "songbooks" entry must also equal songbooks.catalog_entry(songbooks)."""
     try:
         old = [(row["path"], row["digest"]) for row in catalog["sources"]]
     except (TypeError, KeyError):
         return True                         # not a catalog this module wrote
+    if songbooks is not None and catalog.get("songbooks") != songbooks_mod.catalog_entry(songbooks):
+        return True
     return old != [(row["path"], row["digest"]) for row in index.sources]
 
 
 # ---------------------------------------------------------------- phase 1: the files
 
 
-def _read_files(index, report, cache=None) -> tuple:
-    """(sources, files, notices) of a scanned index, per the FILES rules above. `cache` is
-    _previous_facts() (FACTS); None or {} reads every data/songs/ file."""
+def _read_files(index, report, songbooks, cache=None) -> tuple:
+    """(sources, files, notices) of a scanned index, per the FILES rules above. `songbooks` is the
+    library's songbooks.Songbooks. `cache` is _previous_facts() (FACTS); None or {} reads every
+    data/songs/ file."""
     sources = index.sources
     entries = index.entries()
     notices = list(index.notices)
-    facts, songbooks = {}, {}
+    facts, pack_books = {}, {}
     # Manifests first, before any read below can make the index re-scan a pack.
     for i, row in enumerate(sources):
         try:
             doc = index.read_manifest(i)
             if doc is not None:
                 facts[i] = _manifest_facts(doc)
-                songbooks[i] = _manifest_songbook(doc)
+                pack_books[i], unknown = _manifest_songbook(doc, songbooks)
+                if unknown is not None:
+                    notices.append(_notice("note", row["path"],
+                                           NOTICE_UNKNOWN_SONGBOOK.format(tag=unknown)))
         except (OSError, ValueError):
             notices.append(_notice("problem", row["path"] + "/" + song_index.PACK_MANIFEST,
                                    NOTICE_BAD_MANIFEST))
@@ -293,8 +315,8 @@ def _read_files(index, report, cache=None) -> tuple:
                 report(1, base + k, total)
 
         files.extend(_folder_files(index, sources, entries[start:end], facts.get(first.source),
-                                   notices, songbook=songbooks.get(first.source, ""),
-                                   cache=cache, read_one=read_one))
+                                   notices, songbooks,
+                                   songbook=pack_books.get(first.source, ""), cache=cache, read_one=read_one))
         start = end
         if start >= next_report:
             report(1, start, total)
@@ -304,11 +326,12 @@ def _read_files(index, report, cache=None) -> tuple:
     return sources, files, notices
 
 
-def _folder_files(index, sources, group, facts, notices, *, songbook="", cache=None,
+def _folder_files(index, sources, group, facts, notices, songbooks, *, songbook="", cache=None,
                   read_one=None) -> list:
     """The "files" rows of one folder of one source (`group`: its entries, sorted by filename).
     Appends that folder's pairing and HEVC notices to `notices`. `facts`: the pack manifest's
-    (_manifest_facts) or None; `songbook`: the manifest's (the source of untagged pack files);
+    (_manifest_facts) or None; `songbooks`: the library's songbooks.Songbooks; `songbook`: the
+    manifest's (the source of untagged pack files);
     `cache`: _previous_facts(), for data/songs/ files (FACTS); read_one(k) is called after the
     k-th file whose facts were read from its bytes (progress: a big folder takes seconds)."""
     src = group[0].source
@@ -343,7 +366,7 @@ def _folder_files(index, sources, group, facts, notices, *, songbook="", cache=N
     for song in songs:
         name = song["filename"]
         entry = by_name[name]
-        parsed = parse_name(name)
+        parsed = parse_name(name, songbooks)
         rec = {"kind": song["kind"], "filename": name}
         if song["lyrics"]:
             rec["lyrics"] = song["lyrics"]
@@ -456,22 +479,27 @@ def _previous_facts(path) -> dict:
     return out
 
 
-def _manifest_songbook(doc) -> str:
-    """The manifest's "songbook" (the source of the pack's untagged files), "" when it has none;
-    ValueError when it is not one of SONGBOOK_TAGS (see PACK MANIFEST above)."""
+def _manifest_songbook(doc, songbooks) -> tuple:
+    """(songbook, unknown): the manifest's "songbook" (the source of the pack's untagged files) and
+    the string it named that is not one of the library's songbooks (else None). "" or absent ->
+    ("", None); a songbook of the library -> (it, None); any other string -> ("", that string).
+    ValueError when it is not a string (see PACK MANIFEST above)."""
     songbook = doc.get("songbook", "")
-    if not isinstance(songbook, str) or (songbook and songbook not in SONGBOOK_TAGS):
+    if not isinstance(songbook, str):
         raise ValueError("manifest songbook %r" % (songbook,))
-    return songbook
+    if not songbook or songbook in songbooks.tags:
+        return songbook, None
+    return "", songbook
 
 
 def _manifest_facts(doc) -> dict:
     """{(folder key, filename key): {fact: value}} from a parsed manifest; ValueError when it is
-    malformed (see "Filled in" above; a bad "songbook" too)."""
+    malformed (see "Filled in" above; a "songbook" that is not a string too)."""
     fmt = doc.get("format")
     if type(fmt) is not int or fmt != FORMAT:
         raise ValueError("manifest format %r" % (fmt,))
-    _manifest_songbook(doc)
+    if not isinstance(doc.get("songbook", ""), str):
+        raise ValueError("manifest songbook %r" % (doc.get("songbook"),))
     rows = doc.get("files", [])
     if not isinstance(rows, list):
         raise ValueError("manifest files is not a list")
@@ -516,11 +544,14 @@ def _facts_of(row) -> dict:
 # ---------------------------------------------------------------- phase 2: songs and artists
 
 
-def _group(data_dir, files, report, answers=None) -> tuple:
+def _group(data_dir, files, report, answers=None, songbooks=None) -> tuple:
     """(songs, artists) from song_groups.group() over `files`; sets each file's "song".
     answers: the review answers to group with, used exactly as given (nothing is read); None reads
     the library's own: library_answers(song_index.SongIndex(data_dir).scan(), data_dir), its
-    notices dropped (build() reads them once, with its own index, and keeps the notices)."""
+    notices dropped (build() reads them once, with its own index, and keeps the notices).
+    songbooks: the library's songbooks.Songbooks; None reads songbooks.load(data_dir)."""
+    if songbooks is None:
+        songbooks = songbooks_mod.load(data_dir)[0]
     if answers is None:
         answers = library_answers(song_index.SongIndex(data_dir).scan(), data_dir)
     # The label is the file's place in ONE fixed order, MIDI by filename, then audio, then video,
@@ -534,11 +565,12 @@ def _group(data_dir, files, report, answers=None) -> tuple:
              "artistName": f["artistName"], "name": f["name"], "langName": f["langName"]}
             for i, f in enumerate(files)]
     result = song_groups.group(rows, answers,
-                               progress=lambda done, total, text="": report(2, done, total))
+                               progress=lambda done, total, text="": report(2, done, total),
+                               songbooks=songbooks)
     songs = []
     for s_i, found in enumerate(result["songs"]):
         song = {k: v for k, v in found.items() if k != "anchor"}
-        song["copies"] = ranked_copies(files, song["copies"])
+        song["copies"] = ranked_copies(files, song["copies"], songbooks)
         song["plays_first"] = song["copies"][0]
         for c in song["copies"]:
             files[c]["song"] = s_i
@@ -549,7 +581,7 @@ def _group(data_dir, files, report, answers=None) -> tuple:
 _KIND_RANK = {"midi": 0, "audio": 1, "video": 2}
 
 
-def _plays_first_rank(f) -> tuple:
+def _plays_first_rank(f, songbooks) -> tuple:
     """The PLAYS FIRST sort key of one file row (lower plays first), before files order."""
     kind = f.get("kind")
     if kind == "audio":
@@ -563,7 +595,7 @@ def _plays_first_rank(f) -> tuple:
     numbered = type(code) is int
     return (f.get("health") == "broken",
             kind not in ("audio", "video"),
-            _SONGBOOK_RANK.get(f.get("source"), len(SONGBOOK_ORDER)),
+            songbooks.plays_rank(f.get("source")),
             not lyrics,
             not numbered,
             code if numbered else 0)
@@ -606,9 +638,10 @@ def _notice(level: str, path: str, text: str) -> dict:
     return {"level": level, "path": path, "text": text}
 
 
-def _document(built, phase, sources, files, songs, artists, notices) -> dict:
-    return {"format": FORMAT, "built": built, "phase": phase, "sources": sources, "files": files,
-            "songs": songs, "artists": artists, "notices": notices}
+def _document(built, phase, songbooks, sources, files, songs, artists, notices) -> dict:
+    return {"format": FORMAT, "built": built, "phase": phase,
+            "songbooks": songbooks_mod.catalog_entry(songbooks), "sources": sources,
+            "files": files, "songs": songs, "artists": artists, "notices": notices}
 
 
 def _encode(doc) -> bytes:

@@ -73,10 +73,11 @@ For your own songs only `Artist - Title` matters. The rest is optional.
   `Ben&Ben - Leaves (Live).mp3`.
 - A number at the front is a **dial number** only when two more fields follow it.
   `123 - Ben&Ben - Leaves.mp3` is number 123. `311 - Amber.mp3` is the artist "311" and the title "Amber".
-- A **songbook** tag can be the last field, in exact capitals: `SBA`, `SBB`, `SBC`, `MIDI` or
-  `MY`. Your files need none: an untagged file in `data/songs/` is in My songs. `Midi` or `sh` in
-  any other case is part of the title.
-- A **genre** field goes only before `SBC` or `MIDI`: `… - OPM - MIDI.mid`.
+- A **songbook** tag can be the last field, in exact capitals: `MIDI`, `MY`, or a songbook declared
+  in `data/songbooks.json` ([README §5.2](README.md#52-naming-a-song-file)). Your files need none: an
+  untagged file in `data/songs/` is in My songs. `Midi` or `my` in any other case is part of the title.
+- A **genre** field goes only before `MIDI`, or before a songbook declared with `genre_field`:
+  `… - OPM - MIDI.mid`.
 
 | File name | Number | Artist | Title | Songbook |
 |---|---|---|---|---|
@@ -85,7 +86,7 @@ For your own songs only `Artist - Title` matters. The rest is optional.
 | `Leaves.mp3` | | (none) | Leaves | My songs |
 | `123 - Ben&Ben - Leaves.mp3` | 123 | Ben&Ben | Leaves | My songs |
 | `311 - Amber.mp3` | | 311 | Amber | My songs |
-| `05973 - Police - Roxanne - SBA.kar` | 5973 | Police | Roxanne | SBA |
+| `05973 - Police - Roxanne - SBA.kar` | 5973 | Police | Roxanne | Songbook A (tag `SBA`, declared in `data/songbooks.json`) |
 | `1 - Bryan Chong - Tahan - International - MIDI.mid` | 1 | Bryan Chong | Tahan (genre International) | MIDI |
 
 ## What the app tidies up
@@ -95,7 +96,7 @@ Your file names are never changed. The song list tidies only what it **shows** (
 
 - An accent typed as a backtick before its letter: ``Jos`e Mari Chan`` shows as **José Mari Chan**.
   Garbled accents such as `BeyoncÃ©` show as **Beyoncé**.
-- `R,Carlos` shows as **R. Carlos**. `Pag~Ibig` shows as **Pag-Ibig** (the SBA songbook writes `~`
+- `R,Carlos` shows as **R. Carlos**. `Pag~Ibig` shows as **Pag-Ibig** (some songbooks write `~`
   for `-`).
 - Curly quotes become straight ones, and extra spaces go.
 - A title of two words or more in all capitals shows in Title Case, unless another copy spells it
@@ -134,8 +135,8 @@ To keep two files apart that would join, put a version in brackets on one of the
 
 **Which copy plays first.** It is the copy you last chose in that song's sheet (each browser
 remembers its own). Before you choose, the order is: a copy that is not broken; a recording (audio
-or video) before MIDI; then by songbook — My songs, SBA, MIDI, SBB, SBC; a copy with lyrics
-before one without; the lowest number.
+or video) before MIDI; then by songbook, in the `plays_first` order of `data/songbooks.json` (default: My songs, your
+songbooks, MIDI); a copy with lyrics before one without; the lowest number.
 
 ## Your review answers
 

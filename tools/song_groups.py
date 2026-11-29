@@ -103,7 +103,7 @@ def _split_cell(cell) -> list:
     return [n.rstrip("\r") for n in (cell or "").split(ANSWERS_SEP) if n.rstrip("\r")]
 
 
-def group(files: list, answers: list, progress=None) -> dict:
+def group(files: list, answers: list, progress=None, *, songbooks) -> dict:
     """Group the catalog's files into songs and artists.
 
     files     [{"label": str, "filename": str, "source": str, "code": int | None,
@@ -111,11 +111,13 @@ def group(files: list, answers: list, progress=None) -> dict:
               label: unique per file, opaque; ordering and tie-breaks must not depend on it
               except where the reviewed rules ordered by masterlist row (then: by the label read
               as an int when it is all digits, else by position in `files`).
-              source: the songbook tag (SBA, SBB, SBC, MIDI, MY, or "").
+              source: the songbook tag (MY, MIDI, a songbook the library declares, or "").
               Other fields: song_files.parse_name() output.
     answers   read_review_answers() output; files_a / files_b name files by filename. A filename
               not in `files` is ignored (as the reviewed rules ignored rows not in the masterlist).
     progress  optional callable(done: int, total: int, text: str), called now and then.
+    songbooks the library's songbooks.Songbooks (required, by keyword): the junk-head repair of an
+              audio title applies to the songbooks it lists in audio_title_junk.
 
     Returns {
       "songs":   [{"key": str, "family": str, "title": str, "version": str, "show": str,
@@ -148,7 +150,7 @@ def group(files: list, answers: list, progress=None) -> dict:
     for i in order:
         by_name[sf.norm_name(files[i]["filename"])].append(i)
     rulings = [_ruling(a, by_name) for a in answers]
-    res = _build(rows, rulings, rank, tell)
+    res = _build(rows, rulings, rank, tell, songbooks)
 
     tell(7, "describing songs")
     A = res["A"]
@@ -232,7 +234,7 @@ def _keywords(s: dict, copies: list, F: dict, R: dict, A: dict) -> list:
     for v in values:
         v = (v or "").strip()
         if v in genres and not _genre_is_a_word(v):
-            continue                       # SBC codes (AD, G2, AB, "- AD"): not search words
+            continue                       # two-character genre codes (AD, G2, AB, "- AD"): not search words
         k = v.casefold()
         if v and k not in seen and k not in skip:
             seen.add(k)
@@ -242,7 +244,7 @@ def _keywords(s: dict, copies: list, F: dict, R: dict, A: dict) -> list:
 
 def _genre_is_a_word(genre: str) -> bool:
     """A genre worth searching for has 3 or more letters or digits (OPM, International);
-    SBC's two-character codes (AD, G2, AB, AC) do not."""
+    two-character genre codes (AD, G2, AB, AC) do not."""
     return sum(ch.isalnum() for ch in genre) >= 3
 
 
@@ -325,7 +327,7 @@ def repair(s: str) -> str:
     s = fix_mojibake(s)
     s = re.sub(r"\b([A-Z]),\s*(?=[A-Z`])", r"\1. ", s)   # R,Carlos -> R. Carlos (initials)
     s = fix_backticks(s)
-    s = re.sub(r"(?<=\w)~(?=\w)", "-", s)                # SBA writes '~' for '-': Pag~Ibig, Gloc~9
+    s = re.sub(r"(?<=\w)~(?=\w)", "-", s)                # some songbooks write '~' for '-': Pag~Ibig, Gloc~9
     return tidy(s)
 
 
@@ -509,9 +511,10 @@ SHORTISH = ("initials or short form", "short or cut-off name", "end of the name"
 
 
 # --------------------------------------------------------------------------- the build
-def _build(rows, rulings, rank, tell):
+def _build(rows, rulings, rank, tell, songbooks):
     """port: the v2 build(). rows: one per file, in rank order, row = the file's index; rank: index
-    -> sort key, used wherever the rules said int(row); tell(step, text): progress."""
+    -> sort key, used wherever the rules said int(row); tell(step, text): progress; songbooks: the
+    library's songbooks.Songbooks."""
     log = []
     R = {r["row"]: r for r in rows}
     order = [r["row"] for r in rows]
@@ -522,8 +525,8 @@ def _build(rows, rulings, rank, tell):
     for r in rows:
         src = r["fn_source"]
         t = r["fn_title"]
-        # port: the rules said folder == "audio_lyrics", the library's only folder of audio files
-        if r["audio"] and src == "SBB" and re.match(r"^[^\x00-\x7f\x20-\x7e]", t):
+        # port: an audio file (by its extension) of a songbook with audio_title_junk
+        if r["audio"] and src in songbooks.audio_title_junk and re.match(r"^[^\x00-\x7f\x20-\x7e]", t):
             t = re.sub(r"^(?:[^\x00-\x7f]|[\x00-\x1f]|\d){1,3}(?=[A-Za-z])", "", t)   # junk bytes before the title
         c = stage1(r["fn_artist"], src)
         gbk_bad += c["damaged"]
@@ -758,7 +761,7 @@ def _build(rows, rulings, rank, tell):
                 lead.append(head)
             if any(h in known_long for h in lead):
                 return None                               # 'The Weeknd Jennie Lily-Rose De…': another artist leads
-            return "end of the name"                      # SBA surname-only credits: 'Trainor'
+            return "end of the name"                      # surname-only credits: 'Trainor'
         return None
 
     def needs_two(ka, kb):

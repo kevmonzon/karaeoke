@@ -25,6 +25,11 @@ results. Folder keys are POSIX paths relative to root, "" for root itself:
                kind + norm_name(filename), as future ids will (the same file in two subfolders)
     "files"    ["folder/filename"] every file written, sorted
 
+SAMPLE_SONGBOOKS is the made-up library's DATA_DIR/songbooks.json (songbooks.py): three songbooks,
+SBA, SBB (its audio titles can start with junk bytes) and SBC (its names carry a genre field).
+write_songbooks(root) writes it, and build_data_dir() does. songbooks.parse(SAMPLE_SONGBOOKS) is
+what a test hands to parse_name, group or plays_first.
+
 folder_files(root) walks a built library back into {folder: [filenames]}, the input
 pair_files() takes one folder at a time.
 
@@ -45,6 +50,46 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
 
 import song_files as sf  # noqa: E402
+
+# ---------------------------------------------------------------- the songbooks
+
+SAMPLE_SONGBOOKS = {
+    "format": 1,
+    "songbooks": [{"tag": "SBA", "name": "Songbook A", "number_digits": 5},
+                  {"tag": "SBB", "name": "Songbook B", "number_digits": 5, "audio_title_junk": True},
+                  {"tag": "SBC", "name": "Songbook C", "number_digits": 6, "genre_field": True}],
+    "plays_first": ["MY", "SBA", "MIDI", "SBB", "SBC"],
+    "number_order": ["MY", "SBA", "SBB", "SBC", "MIDI"],
+}
+
+
+def write_songbooks(root: str, doc=None) -> str:
+    """Write `doc` (default SAMPLE_SONGBOOKS) as root/songbooks.json; returns its path."""
+    import json
+    path = os.path.join(root, "songbooks.json")
+    os.makedirs(root, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(SAMPLE_SONGBOOKS if doc is None else doc, fh)
+    return path
+
+
+_SONGBOOKS_DIR = []
+
+
+def songbooks_data_dir() -> str:
+    """A data folder holding only the sample songbooks.json, made once per process and removed at
+    exit: the KARAEOKE_DATA_DIR of tests that run tools/pack.py's command line (its default data
+    folder), so no test reads the project's own data/."""
+    if not _SONGBOOKS_DIR:
+        import atexit
+        import shutil
+        import tempfile
+        root = tempfile.mkdtemp(prefix="karaeoke-songbooks-")
+        atexit.register(shutil.rmtree, root, True)
+        write_songbooks(root)
+        _SONGBOOKS_DIR.append(root)
+    return _SONGBOOKS_DIR[0]
+
 
 # ---------------------------------------------------------------- tiny file contents
 
@@ -151,7 +196,7 @@ LIBRARY = {
         ("101 - Ben&Ben - Leaves.kar", MIDI_BYTES),      # another stem: no pairing
         ("Leaves.mp3", MP3_BYTES),                       # title only
         ("Song - Midi.mid", MIDI_BYTES),                 # "Midi" is a title, not a tag
-        ("Jay-Z - 99 Problems - sh.mp3", MP3_BYTES),     # "sba" too; Jay-Z keeps its hyphen
+        ("Jay-Z - 99 Problems - sba.mp3", MP3_BYTES),     # "sba" too; Jay-Z keeps its hyphen
         ("Lonely - Lyrics.lrc", LRC_BYTES),              # lyrics alone
         ("Old Song - Tape.wma", WMA_BYTES),              # unsupported
         (".DS_Store", b"\x00\x00\x00\x01Bud1"),           # hidden + IGNORE_NAMES
@@ -232,7 +277,7 @@ EXPECTED_FOLDERS = {
             _song("midi", "101 - Ben&Ben - Leaves.kar"),
             _song("audio", "311 - Amber.mp3"),
             _song("audio", "Ben&Ben - Leaves.mp3", "Ben&Ben - Leaves.lrc"),
-            _song("audio", "Jay-Z - 99 Problems - sh.mp3"),
+            _song("audio", "Jay-Z - 99 Problems - sba.mp3"),
             _song("audio", "Leaves.mp3"),
             _song("midi", "Song - Midi.mid"),
         ],
@@ -320,7 +365,7 @@ EXPECTED_NAMES = {
     "101 - Ben&Ben - Leaves.kar": _r(101, "Ben&Ben", "Leaves"),
     "311 - Amber.mp3": _r(None, "311", "Amber"),
     "Ben&Ben - Leaves.mp3": _r(None, "Ben&Ben", "Leaves"),
-    "Jay-Z - 99 Problems - sh.mp3": _r(None, "Jay-Z", "99 Problems - sh"),
+    "Jay-Z - 99 Problems - sba.mp3": _r(None, "Jay-Z", "99 Problems - sba"),
     "Leaves.mp3": _r(None, "", "Leaves"),
     "Song - Midi.mid": _r(None, "Song", "Midi"),
     "kar/00001 - 112 - Crazy Over You - SBA.kar": _r(1, "112", "Crazy Over You", source="SBA"),
@@ -595,6 +640,7 @@ def build_data_dir(root: str) -> dict:
 
     import song_index as si                           # local: build() and M2's tests never need it
 
+    write_songbooks(root)
     files, deflated, skipped = {}, [], []
     counts = {"songs": 0}
     for folder, name, data in DATA_SONGS:

@@ -49,6 +49,20 @@ import song_files as sf  # noqa: E402
 import song_index as si  # noqa: E402
 import test_pack_answers as tpa  # noqa: E402  (M9: the review-answers helpers)
 
+
+def setUpModule():
+    """pack.py's default data folder (its command line, and the calls that name none) is a folder
+    holding only the sample songbooks.json."""
+    global _env
+    _env = mock.patch.dict(os.environ, {"KARAEOKE_DATA_DIR": sl.songbooks_data_dir()})
+    _env.start()
+
+
+def tearDownModule():
+    _env.stop()
+
+
+
 VERSION = "2026-11-29"
 MANIFEST_KEYS = ["format", "id", "title", "version", "songbook", "part", "parts", "made_by", "files"]
 ROW_KEYS = ["filename", "kind", "lyrics", "content_hash", "length_s", "lyric_lines", "health",
@@ -284,7 +298,7 @@ class TestBuiltPack(PackCase):
     def test_manifest_with_every_key(self):
         path = os.path.join(self.out, "x.zip")
         with mock.patch.object(pack, "MAX_ENTRIES", 2):                 # one song per part
-            code, report = build(self.src, path, songbook="SBA", pack_id="sh-pack",
+            code, report = build(self.src, path, songbook="SBA", pack_id="sba-pack",
                                  title="SBA Pack")
         self.assertEqual(code, 0, report)
         self.assertFalse(os.path.exists(path))
@@ -292,7 +306,7 @@ class TestBuiltPack(PackCase):
             doc = manifest_of(os.path.join(self.out, "x-%d.zip" % n))
             self.assertEqual(list(doc), MANIFEST_KEYS)
             self.assertEqual((doc["id"], doc["title"], doc["songbook"], doc["part"], doc["parts"]),
-                             ("sh-pack", "SBA Pack", "SBA", n, 2))
+                             ("sba-pack", "SBA Pack", "SBA", n, 2))
 
     def test_content_hash_of_every_song(self):
         path, _ = self.packed()
@@ -509,7 +523,7 @@ class TestRefusals(unittest.TestCase):
     def test_a_problem_file_of_another_songbook_is_not_selected(self):
         write(self.a, "00001 - Ok - Song - SBA.kar", sl.MIDI_BYTES)
         write(self.a, "00002 - Lone - Lyrics - SBB.lrc", sl.LRC_BYTES)
-        code, report = build(self.a, os.path.join(self.root, "sh.zip"), songbook="SBA")
+        code, report = build(self.a, os.path.join(self.root, "sba.zip"), songbook="SBA")
         self.assertEqual(code, 0, report)
         self.refused(pack.R_UNUSED, sources=[self.a], songbook="SBB")
 

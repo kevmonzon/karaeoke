@@ -41,7 +41,7 @@
  * guests' live digits are gone), and its rows print no song number — no dial code, no songbook chip.
  * Digits typed into the search field still find songs by number (the number tier above). The code
  * still travels inside ref { i, code }: it is how the host checks which song a row means. The one
- * place numbers show is the song sheet's copies list (M7, the plan's mockup: "MIDI · SBA 05973"),
+ * place numbers show is the song sheet's copies list (M7, the plan's mockup: "MIDI · Songbook A 05973"),
  * where they are how a guest tells one copy from another.
  *
  * LYRICS: the host publishes a lyric DOCUMENT for the song it is playing (lyrics-doc.js); the
@@ -49,7 +49,8 @@
  * scroll). Only the CLOCK rides the live channel, disciplined by the server-measured snapshot
  * `age` — see src/js/sync-clock.js. The phone never downloads a song file.
  */
-import { Catalog, SOURCES, normalizeCode } from "./catalog.js";
+import { Catalog, normalizeCode } from "./catalog.js";
+import { setSongbooks, numberOrder } from "./songbooks.js";
 import { orderNumberMatches, mergeTiers, tokenize, MAX_CLOSE } from "./search-core.js";
 import { createSearchClient } from "./search-client.js";
 import { loadCompact } from "./compact-catalog.js";
@@ -182,6 +183,8 @@ async function loadSongbook() {
   const r = await loadCompact();
   if (!r) { songbook = "off"; refreshSearch(); return; }
   try { performance.mark("songbook:decoded"); } catch (_) {}
+  // The library's songbook names and number order, before the songs are adopted or drawn.
+  setSongbooks(r.songbooks);
   // The code maps (number search) are built just after the first paint, not inside adopt — they
   // are most of its time, and a phone on a slow CPU should be searchable sooner (plan R31).
   catalog.adopt(r.songs, { deferCodeIndex: true });
@@ -1127,7 +1130,7 @@ function focusRow(i) {
 // records in no song. `total` = the exact tier's length before the SEARCH_LIMIT cut.
 function phoneTiers(q) {
   if (/^\d+$/.test(q.trim())) {
-    const exact = orderNumberMatches(catalog.lookupCode(normalizeCode(q), "all"), SOURCES);
+    const exact = orderNumberMatches(catalog.lookupCode(normalizeCode(q), "all"), numberOrder());
     const rows = mergeTiers(exact, catalog.search(q, SEARCH_LIMIT));
     return { rows, numeric: true, total: rows.length };
   }

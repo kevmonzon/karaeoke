@@ -61,6 +61,7 @@ import webbrowser
 from song_files import IGNORE_NAMES
 import song_index
 import song_catalog
+import songbooks
 import pack
 
 HERE = os.path.dirname(os.path.abspath(__file__))   # …/tools (this script lives in tools/)
@@ -816,7 +817,9 @@ def _sse_serve(slot, code, role, write, peer_closed=lambda: False) -> None:
 # Made from DATA_DIR/song-catalog.json (_compact_song_rows, song packs M5). Since M7 a grouped
 # (phase 2) catalogue also carries its songs — the copies of one song, as row indices — and
 # its artists, so the phone lists songs as the TV does ("songs", "song_cols", "artists").
-_COMPACT_SOURCES = ("", "SBA", "SBB", "SBC", "MIDI")
+# The library's songbooks (the catalog's "songbooks" entry, its "books" list) ride along as
+# "songbooks": the screen names and number digits of every tag the dictionary meets.
+_COMPACT_SOURCES = ("",)           # every other tag is appended as it is met
 _COMPACT_KINDS = ("midi", "video", "audio")
 _COMPACT_COLS = ("code", "name", "artist", "source", "kind", "lang")
 _COMPACT_SONG_COLS = ("title", "artist", "version", "show", "family", "artists", "featured",
@@ -858,7 +861,7 @@ def _compact_song_rows(doc) -> dict:
         src = f.get("source")
         src = src if isinstance(src, str) else ""
         si = src_ix.get(src)
-        if si is None:                # "MY", or a tag this server does not know yet: append it
+        if si is None:                # a tag not met yet: append it
             si = src_ix[src] = len(sources)
             sources.append(src)
         lang = f.get("langName")
@@ -876,6 +879,9 @@ def _compact_song_rows(doc) -> dict:
                      si, _COMPACT_KINDS.index(f["kind"]), li])
     body = {"v": 1, "sources": sources, "kinds": list(_COMPACT_KINDS), "langs": langs,
             "cols": list(_COMPACT_COLS), "rows": rows}
+    entry = doc.get("songbooks") if isinstance(doc, dict) else None
+    if isinstance(entry, dict) and isinstance(entry.get("books"), list):
+        body["songbooks"] = entry["books"]
     if isinstance(doc, dict) and isinstance(doc.get("songs"), list):
         body.update(_compact_songs(doc["songs"], doc.get("artists"), row_of))
     return body
@@ -1352,7 +1358,7 @@ _library_state = {"building": False, "progress": None, "error": None, "pack": No
 _catalog_body_lock = threading.Lock()    # one gzip of the catalog at a time
 _catalog_body_cache = None               # ((path, size, mtime_ns), gzip body, etag)
 _catalog_info_lock = threading.Lock()    # one parse of the catalog at a time
-_catalog_info_cache = None               # ((path, size, mtime_ns), summary, notices, sources)
+_catalog_info_cache = None               # ((path, size, mtime_ns), summary, notices, sources, songbooks)
 _library_changed_lock = threading.Lock() # one fresh scan at a time
 _library_changed_cache = None            # (monotonic secs, catalog key, changed?)
 
@@ -1399,10 +1405,11 @@ def _song_catalog_body():
 
 
 def _catalog_summary(doc) -> tuple:
-    """(summary, notices, sources) of a parsed catalog: the counts GET /api/library/status shows,
-    the notices with problems first (each level in the catalog's order), the sources list."""
+    """(summary, notices, sources, songbooks) of a parsed catalog: the counts GET /api/library/status
+    shows, the notices with problems first (each level in the catalog's order), the sources list
+    and the catalog's "songbooks" entry (None when it has none)."""
     if not isinstance(doc, dict):
-        return None, [], None
+        return None, [], None, None
 
     def count(name):
         value = doc.get(name)
@@ -1420,17 +1427,17 @@ def _catalog_summary(doc) -> tuple:
     summary = {"phase": doc.get("phase"), "built": doc.get("built"), "files": count("files") or 0,
                "songs": count("songs"), "artists": count("artists"), "sources": len(sources),
                "problems": len(problems), "notes": len(notes), "my_songs": my_songs}
-    return summary, problems + notes, sources
+    return summary, problems + notes, sources, doc.get("songbooks")
 
 
 def _catalog_info() -> tuple:
-    """(key, summary, notices, sources) of the catalog on disk, cached by size + mtime. summary is
-    None (and sources None) when there is no catalog or it cannot be read."""
+    """(key, summary, notices, sources, songbooks) of the catalog on disk, cached by size + mtime.
+    summary is None (and sources None) when there is no catalog or it cannot be read."""
     global _catalog_info_cache
     path = _song_catalog_path()
     key = _file_key(path)
     if key is None:
-        return None, None, [], None
+        return None, None, [], None, None
     cached = _catalog_info_cache
     if cached is not None and cached[0] == key:
         return cached
@@ -1438,7 +1445,7 @@ def _catalog_info() -> tuple:
         key = _file_key(path)
         cached = _catalog_info_cache
         if key is None:
-            return None, None, [], None
+            return None, None, [], None, None
         if cached is not None and cached[0] == key:
             return cached
         try:
@@ -1447,18 +1454,20 @@ def _catalog_info() -> tuple:
                 key = (path, st.st_size, st.st_mtime_ns)
                 doc = json.loads(fh.read())
         except FileNotFoundError:
-            return None, None, [], None
+            return None, None, [], None, None
         except (OSError, ValueError, RecursionError):
             doc = None                        # unreadable: shown as "no song list", cached
         _catalog_info_cache = (key,) + _catalog_summary(doc)
         return _catalog_info_cache
 
 
-def _library_changed(key, sources) -> bool:
+def _library_changed(key, sources, books=None) -> bool:
     """Do the songs on disk differ from what the catalog was built from? A fresh SongIndex scan
-    compared by song_catalog.changed(), reused for LIBRARY_CHANGED_TTL seconds while the catalog
-    file stays the same. False without a catalog, and never scanned while a build runs (the build
-    is about to answer it)."""
+    and a fresh read of DATA_DIR/songbooks.json compared by song_catalog.changed() with the
+    catalog's sources and "songbooks" entry (`books`), reused for LIBRARY_CHANGED_TTL seconds
+    while the catalog file stays the same (an edited songbooks.json shows within that time).
+    False without a catalog, and never scanned while a build runs (the build is about to answer
+    it)."""
     global _library_changed_cache
     if sources is None:
         return False
@@ -1472,7 +1481,9 @@ def _library_changed(key, sources) -> bool:
         if _library_build_lock.locked():
             return False
         try:
-            value = song_catalog.changed({"sources": sources}, song_index.SongIndex(DATA_DIR).scan())
+            value = song_catalog.changed({"sources": sources, "songbooks": books},
+                                         song_index.SongIndex(DATA_DIR).scan(),
+                                         songbooks=songbooks.load(DATA_DIR)[0])
         except OSError:
             value = False                     # data/songs/ unreadable: no hint rather than a wrong one
         _library_changed_cache = (time.monotonic(), key, value)
@@ -1487,8 +1498,8 @@ def _library_status(local: bool) -> dict:
         error = _library_state["error"]
         last_pack = _library_state.get("pack")
         last_pack = json.loads(json.dumps(last_pack)) if last_pack is not None else None
-    key, summary, _notices, sources = _catalog_info()
-    changed = False if building else _library_changed(key, sources)
+    key, summary, _notices, sources, books = _catalog_info()
+    changed = False if building else _library_changed(key, sources, books)
     s = summary or {}
     return {"ok": True, "exists": summary is not None, "phase": s.get("phase"),
             "built": s.get("built"), "files": s.get("files"), "songs": s.get("songs"),
@@ -1500,7 +1511,7 @@ def _library_status(local: bool) -> dict:
 
 def _library_notices() -> dict:
     """GET /api/library/notices: the first LIBRARY_NOTICES_MAX, problems first."""
-    _key, _summary, notices, _sources = _catalog_info()
+    _key, _summary, notices, _sources, _books = _catalog_info()
     return {"ok": True, "total": len(notices), "notices": notices[:LIBRARY_NOTICES_MAX]}
 
 

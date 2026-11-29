@@ -9,7 +9,8 @@ does) the way the app does — the song packs in song_packs/ and your own files 
 three files named below, and writes nothing (not even song-catalog.json).
 
   1. lists the library as the app's catalog does: song_index.SongIndex(DATA_DIR).scan(), then
-     song_catalog's phase-1 file list (_read_files: per-folder pairing, parse_name, the winning
+     song_catalog's phase-1 file list (_read_files with DATA_DIR's songbooks.json, songbooks.load:
+     per-folder pairing, parse_name, the winning
      copy of a name shadowed elsewhere). One entry per song file (an audio song is its audio file;
      its lyrics are not an entry of their own). Prints the sources and the index's notices;
   2. labels each entry with its masterlist row number (joined by filename) and runs group() with
@@ -66,6 +67,7 @@ sys.dont_write_bytecode = True                       # leave no __pycache__ behi
 import song_catalog as sc  # noqa: E402
 import song_groups as sg  # noqa: E402
 import song_index as si  # noqa: E402
+import songbooks as sbk  # noqa: E402
 from song_files import parse_name  # noqa: E402
 
 ORACLE_STEM = "2026-11-29-karaeoke-song-groups"
@@ -90,12 +92,19 @@ def _quiet(*_args, **_kw):
     """song_catalog's progress hook, silenced."""
 
 
+def library_songbooks():
+    """The songbooks of DATA_DIR as the app reads them (songbooks.load; BUILTIN when
+    songbooks.json cannot be used, as the app does)."""
+    return sbk.load(DATA_DIR)[0]
+
+
 def list_library(index=None):
     """(sources, files, notices): the app's phase-1 catalog of DATA_DIR, read in place (through
-    `index`, a scanned song_index.SongIndex of DATA_DIR; a fresh one when None)."""
+    `index`, a scanned song_index.SongIndex of DATA_DIR; a fresh one when None), with the
+    songbooks of DATA_DIR."""
     if index is None:
         index = si.SongIndex(DATA_DIR).scan()
-    return sc._read_files(index, _quiet)
+    return sc._read_files(index, _quiet, library_songbooks())
 
 
 def library_answers(index) -> tuple:
@@ -116,11 +125,12 @@ def parse_renamed(value: str) -> tuple:
     return old, new
 
 
-def apply_renames(sources: list, files: list, renames: list) -> list:
+def apply_renames(sources: list, files: list, renames: list, songbooks) -> list:
     """Count each renamed file under its name before the rename. For each (old, new) the one
     catalog file named `new` gets `old` back as its filename, and its name fields (code, name,
     artistName, langName, source) as song_catalog._folder_files parses them from `old`. Returns
-    the problems, one line each; `files` is changed in place only when there are none."""
+    the problems, one line each; `files` is changed in place only when there are none.
+    `songbooks` is the library's songbooks.Songbooks (library_songbooks())."""
     problems = []
     have = Counter(f["filename"] for f in files)
     olds = Counter(old for old, _ in renames)
@@ -142,7 +152,7 @@ def apply_renames(sources: list, files: list, renames: list) -> list:
     by_name = {f["filename"]: f for f in files}
     for old, new in renames:
         f = by_name[new]
-        parsed = parse_name(old)
+        parsed = parse_name(old, songbooks)
         untagged = "MY" if sources[f["from"]]["path"] == si.SONGS_DIR else ""
         f["filename"] = old
         for key in ("code", "name", "artistName", "langName"):
@@ -157,14 +167,15 @@ def app_group(files: list, answers: list) -> tuple:
     result is group()'s own return value, "anchor" included."""
     seen = {}
     real = sg.group
+    books = library_songbooks()
 
-    def run(rows, _answers, progress=None):
+    def run(rows, _answers, progress=None, *, songbooks):
         seen["rows"] = rows
-        seen["result"] = real(rows, answers)
+        seen["result"] = real(rows, answers, songbooks=songbooks)
         return seen["result"]
     sg.group = run                          # song_catalog calls song_groups.group by module
     try:
-        sc._group(DATA_DIR, [dict(f) for f in files], _quiet, answers=answers)
+        sc._group(DATA_DIR, [dict(f) for f in files], _quiet, answers=answers, songbooks=books)
     finally:
         sg.group = real
     return seen["rows"], seen["result"]
@@ -328,6 +339,9 @@ def main(argv=None) -> int:
     index = si.SongIndex(DATA_DIR).scan()
     sources, catalog_files, notices = list_library(index)
     print("DATA_DIR %s" % DATA_DIR)
+    reason = sbk.load(DATA_DIR)[1]
+    if reason is not None:
+        print(sbk.NOTICE_BAD_SONGBOOKS.format(reason=reason), file=sys.stderr)
     per_source = Counter(f["from"] for f in catalog_files)
     print("library: %s song files from %d sources · read as the app does in %.1f s" % (
         format(len(catalog_files), ","), len(sources), time.perf_counter() - t))
@@ -339,7 +353,7 @@ def main(argv=None) -> int:
     for n in [n for n in notices if n["level"] == "problem"][:MAX_EXAMPLES]:
         print("      problem: %s: %s" % (n["path"], n["text"]))
     as_named = [dict(f) for f in catalog_files]   # the library as it is named now, for run 3
-    problems = apply_renames(sources, catalog_files, renames)
+    problems = apply_renames(sources, catalog_files, renames, library_songbooks())
     if problems:
         for line in problems:
             print(line, file=sys.stderr)
@@ -390,7 +404,7 @@ def main(argv=None) -> int:
     # ---- run 1: masterlist row numbers as labels, compared with the reviewed build
     run1_files = labelled(app_rows, [row_of[r["filename"]] for r in app_rows])
     t = time.perf_counter()
-    res1 = sg.group(run1_files, answers)
+    res1 = sg.group(run1_files, answers, songbooks=library_songbooks())
     t_run1 = time.perf_counter() - t
     snap1 = snapshot_result(res1, run1_files)
     print()

@@ -17,7 +17,10 @@ import {
 } from "../src/js/search-core.js";
 import { createSearchWorker } from "../src/js/workers/search-worker.js";
 import { createSearchClient } from "../src/js/search-client.js";
-import { SOURCES } from "../src/js/catalog.js";
+import { setSongbooks, numberOrder } from "../src/js/songbooks.js";
+import { SAMPLE_SONGBOOKS } from "./sample-songbooks.js";
+
+setSongbooks(SAMPLE_SONGBOOKS);
 
 // A small library: [title, artist].
 const LIB = [
@@ -292,18 +295,18 @@ test("orderNumberMatches: SBA, SBB, SBC, MIDI, then unknown; MIDI before audio",
   const input = [
     song("none", "", "midi"),
     song("midi-book", "MIDI", "midi"),
-    song("tj-audio", "SBC", "audio"),
+    song("sbc-audio", "SBC", "audio"),
     song("odd", "ELSEWHERE", "midi"),
-    song("tj-midi", "SBC", "midi"),
-    song("plat", "SBB", "midi"),
-    song("sh-video", "SBA", "video"),
-    song("sh-midi", "SBA", "midi"),
-    song("tj-midi-2", "SBC", "midi"),
-    song("tj-yt", "SBC", "youtube"),
+    song("sbc-midi", "SBC", "midi"),
+    song("sbb", "SBB", "midi"),
+    song("sba-video", "SBA", "video"),
+    song("sba-midi", "SBA", "midi"),
+    song("sbc-midi-2", "SBC", "midi"),
+    song("sbc-yt", "SBC", "youtube"),
   ];
-  const out = orderNumberMatches(input, SOURCES).map((s) => s.name);
+  const out = orderNumberMatches(input, numberOrder()).map((s) => s.name);
   assert.deepEqual(out, [
-    "sh-midi", "sh-video", "plat", "tj-midi", "tj-midi-2", "tj-audio", "tj-yt", "midi-book", "none", "odd",
+    "sba-midi", "sba-video", "sbb", "sbc-midi", "sbc-midi-2", "sbc-audio", "sbc-yt", "midi-book", "none", "odd",
   ]);
   assert.equal(input[0].name, "none");                          // the input is not reordered
 });

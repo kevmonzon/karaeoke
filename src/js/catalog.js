@@ -9,23 +9,17 @@
  * catalog.groups (null until the server's second phase has grouped the songs), and
  * `id = `${kind}:${normName(filename)}`` — a stable identity that survives renumbering and moves
  * between packs, and never clobbers a song of another kind.
- * `source` is the songbook the file came from (one of SOURCES), "MY" for an untagged file of
+ * `source` is a songbook tag the library declares (songbooks.js), "MY" for an untagged file of
  * data/songs/ (it stays "MY" in the pack Pack my songs makes of them), or "".
  */
 
 import { buildGroups } from "./song-groups.js";
+import { setSongbooks } from "./songbooks.js";
 
 // Above this many matches, skip the relevance sort and return in catalog order — keeps a
 // broad single-word query (thousands of hits) snappy per keystroke. Narrow (multi-token)
 // queries — the ones ranking actually helps — are well under this.
 const SEARCH_RANK_CAP = 2000;
-
-/** The songbooks a record's `source` can name: tools/song_files.py SONGBOOK_TAGS, in the order a
- *  number search lists them (library-view.js searchTiers, the phone's tiers): "MY" — your own songs,
- *  the untagged files of data/songs/ and the packs Pack my songs makes (M8) — first, then SBA,
- *  SBB, SBC, MIDI. (A song's copies are ranked by song_catalog's PLAYS FIRST order, not
- *  this one.) */
-export const SOURCES = ["MY", "SBA", "SBB", "SBC", "MIDI"];
 
 /** A typed dial number → the form `String(song.code)` takes: digits only, leading zeros
  *  dropped ("00123" → "123", "000" → "0", "12a" → "12", "" → ""). */
@@ -80,6 +74,8 @@ export class Catalog {
    * usable entry of doc.files, in order (see fileRecord); the first record keeps an id that two
    * records share (a valid document never has two). Keeps the document's groups, artists, sources
    * and phase, and (phase 2) builds `library` — the songs with their copies (song-groups.js, M7).
+   * Every load sets the songbook table from doc.songbooks.books (songbooks.js setSongbooks); a
+   * document without it leaves only the built-in songbooks.
    * @returns total number of songs loaded.
    */
   async load(url = "/song-catalog.json") {
@@ -94,6 +90,7 @@ export class Catalog {
       throw new Error(`${url} is not a song catalog`);
     }
 
+    setSongbooks(doc.songbooks && doc.songbooks.books);
     this.songs = [];
     this.byCode.clear();
     this.byId.clear();

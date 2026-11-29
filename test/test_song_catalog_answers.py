@@ -44,9 +44,13 @@ sys.path.insert(0, os.path.join(ROOT, "test"))
 
 import song_catalog as sc  # noqa: E402
 import song_files as sf  # noqa: E402
+import sample_library as sl  # noqa: E402
+import songbooks  # noqa: E402
 import song_groups as sg  # noqa: E402
 import song_index as si  # noqa: E402
 from test_song_catalog import fake_group, patch_group  # noqa: E402
+
+SB = songbooks.parse(sl.SAMPLE_SONGBOOKS)       # the made-up library's songbooks
 
 BASE_MTIME = 1795867200.0          # 2026-11-28T12:00:00Z
 HEADER = ["Answer id", "Kind", "Read as", "A", "B", "Artist", "How", "Check id (28 Nov)", "Your answer",
@@ -338,7 +342,7 @@ def catalog_rows(names):
     out = []
     for name in names:
         f = {"kind": "midi", "filename": name, "song": None}
-        f.update(sf.parse_name(name))
+        f.update(sf.parse_name(name, SB))
         out.append(f)
     return out
 
@@ -369,7 +373,7 @@ class TestGroupAnswers(unittest.TestCase):
 
     def test_the_positional_parameters_stay(self):
         self.assertEqual(list(inspect.signature(sc._group).parameters),
-                         ["data_dir", "files", "report", "answers"])
+                         ["data_dir", "files", "report", "answers", "songbooks"])
 
 
 class TestBuild(unittest.TestCase):
@@ -458,10 +462,10 @@ class TestRealGrouping(unittest.TestCase):
         return sc.build(lib.root)
 
     def test_answers_inside_the_packs_group_as_the_data_file_does(self):
-        plain = [("sh.zip", AFFIRMATION[:2] + SWIFT, None, BASE_MTIME),
+        plain = [("sba.zip", AFFIRMATION[:2] + SWIFT, None, BASE_MTIME),
                  ("midi.zip", AFFIRMATION[2:], None, BASE_MTIME + 1)]
         with_file = self.build(plain, data=csv_bytes(self.ROWS))
-        in_packs = self.build([("sh.zip", AFFIRMATION[:2] + SWIFT, csv_bytes(self.ROWS), BASE_MTIME),
+        in_packs = self.build([("sba.zip", AFFIRMATION[:2] + SWIFT, csv_bytes(self.ROWS), BASE_MTIME),
                                ("midi.zip", AFFIRMATION[2:], csv_bytes(self.ROWS[:1] + self.ROWS[1:]), BASE_MTIME + 1)])
         none = self.build(plain)
         self.assertEqual(self.grouped(in_packs), self.grouped(with_file))
@@ -471,7 +475,7 @@ class TestRealGrouping(unittest.TestCase):
         self.assertIn("Taylor Swifft", [a["name"] for a in none["artists"]])
 
     def test_a_data_file_row_overrides_the_packs_row_of_its_id(self):
-        packs = [("sh.zip", AFFIRMATION[:2] + SWIFT, csv_bytes(self.ROWS), BASE_MTIME),
+        packs = [("sba.zip", AFFIRMATION[:2] + SWIFT, csv_bytes(self.ROWS), BASE_MTIME),
                  ("midi.zip", AFFIRMATION[2:], csv_bytes(self.ROWS[:1]), BASE_MTIME + 1)]
         keep = row("RA00002", "artist: one letter apart", "keep apart", a="Taylor Swifft", b="Taylor Swift")
         overridden = self.build(packs, data=csv_bytes([keep]))
@@ -490,7 +494,7 @@ class TestManifestAnswersKey(unittest.TestCase):
             with self.subTest(answers=value):
                 doc = {"format": 1, "made_by": "tools/pack.py", "answers": value, "files": files}   # N1's place
                 self.assertEqual(sc._manifest_facts(doc), sc._manifest_facts(plain))
-                self.assertEqual(sc._manifest_songbook(doc), "")
+                self.assertEqual(sc._manifest_songbook(doc, SB), ("", None))
 
     def test_a_built_pack_with_an_answers_count_keeps_its_facts(self):
         lib = Lib(self)

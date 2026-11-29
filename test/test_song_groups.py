@@ -29,7 +29,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "tools"))
 
 import song_files as sf  # noqa: E402
+import sample_library as sl  # noqa: E402
+import songbooks  # noqa: E402
 import song_groups as sg  # noqa: E402
+
+SB = songbooks.parse(sl.SAMPLE_SONGBOOKS)       # the made-up library's songbooks
 
 
 def library(names, labels=None):
@@ -37,7 +41,7 @@ def library(names, labels=None):
     out = []
     for i, n in enumerate(names):
         entry = {"label": labels[i] if labels else "f%d" % i, "filename": n}
-        entry.update(sf.parse_name(n))
+        entry.update(sf.parse_name(n, SB))
         out.append(entry)
     return out
 
@@ -50,7 +54,7 @@ def answer(kind, action, a="", b="", files_a=None, files_b=None, artist=""):
 
 def run(names, answers=(), labels=None):
     files = library(names, labels)
-    return sg.group(files, list(answers)), files
+    return sg.group(files, list(answers), songbooks=SB), files
 
 
 def song_files_of(res, files):
@@ -273,7 +277,7 @@ class Answers(unittest.TestCase):
         answers = [answer("song: earlier-guess credit", "credit", artist="Take That", files_a=AFFIRMATION[:1], files_b=[]),
                    answer("artist: one letter apart", "merge", a="Taylor Swifft", b="Taylor Swift")]
         before = copy.deepcopy(answers)
-        sg.group(library(AFFIRMATION + SWIFT), answers)
+        sg.group(library(AFFIRMATION + SWIFT), answers, songbooks=SB)
         self.assertEqual(answers, before)
 
 
@@ -501,14 +505,14 @@ class Shape(unittest.TestCase):
 
     def test_progress(self):
         calls = []
-        sg.group(library(EVERYTHING), [], progress=lambda done, total, text: calls.append((done, total, text)))
+        sg.group(library(EVERYTHING), [], progress=lambda done, total, text: calls.append((done, total, text)), songbooks=SB)
         self.assertGreater(len(calls), 2)
         self.assertEqual([c[0] for c in calls], sorted(c[0] for c in calls))
         self.assertEqual(calls[-1][0], calls[-1][1])
         self.assertTrue(all(isinstance(c[2], str) and c[2] for c in calls))
 
     def test_no_files(self):
-        self.assertEqual(sg.group([], []), {"songs": [], "artists": [], "checks": [], "log": sg.group([], [])["log"]})
+        self.assertEqual(sg.group([], [], songbooks=SB), {"songs": [], "artists": [], "checks": [], "log": sg.group([], [], songbooks=SB)["log"]})
 
 
 class TestGenreKeywords(unittest.TestCase):
@@ -522,7 +526,7 @@ class TestGenreKeywords(unittest.TestCase):
                  {"label": "3", "filename": "000401 - Other - Song - - AD - SBC.mid",
                   "source": "SBC", "code": 401, "artistName": "Other", "name": "Song",
                   "langName": "- AD"}]
-        songs = {s["title"]: s for s in sg.group(files, [])["songs"]}
+        songs = {s["title"]: s for s in sg.group(files, [], songbooks=SB)["songs"]}
         self.assertEqual(len(songs["Passenger Seat"]["copies"]), 2)
         self.assertIn("OPM", songs["Passenger Seat"]["keywords"])
         self.assertNotIn("AD", songs["Passenger Seat"]["keywords"])

@@ -9,7 +9,8 @@ does — the song packs in song_packs/ and your own files in songs/ — plus the
 writes nothing (not even song-catalog.json).
 
   1. lists the library as the app's catalog does: song_index.SongIndex(DATA_DIR).scan(), then
-     song_catalog's phase-1 file list (_read_files: per-folder pairing, the winning copy of a
+     song_catalog's phase-1 file list (_read_files with DATA_DIR's songbooks.json, songbooks.load:
+     per-folder pairing, the winning copy of a
      name shadowed elsewhere). One entry per song file, with its paired lyrics file;
   2. reads every song file through the index as the catalog does (song_catalog.entry_reader: a
      stored entry by range, a deflated pack entry inflated — so no pack is ever extracted) and
@@ -59,6 +60,7 @@ sys.dont_write_bytecode = True                       # leave no __pycache__ behi
 import song_catalog as sc  # noqa: E402
 import song_facts as sfa  # noqa: E402
 import song_index as si  # noqa: E402
+import songbooks as sbk  # noqa: E402
 
 MAX_EXAMPLES = 20
 MP3_TOLERANCE = 0.5                                  # seconds
@@ -292,8 +294,11 @@ def main(argv=None) -> int:
 
     t = time.perf_counter()
     index = si.SongIndex(DATA_DIR).scan()
-    sources, files, notices = sc._read_files(index, _quiet)
+    books, reason = sbk.load(DATA_DIR)
+    sources, files, notices = sc._read_files(index, _quiet, books)
     print("DATA_DIR %s" % DATA_DIR)
+    if reason is not None:
+        print(sbk.NOTICE_BAD_SONGBOOKS.format(reason=reason), file=sys.stderr)
     per_source = Counter(f["from"] for f in files)
     print("library: %s song files from %d sources · read as the app does in %.1f s" % (
         format(len(files), ","), len(sources), time.perf_counter() - t))

@@ -325,6 +325,7 @@ test("listKeyPlan is unchanged by M6 (the artist list uses it as is)", () => {
 import { Catalog } from "../src/js/catalog.js";
 import { createLibraryView, countLabel } from "../src/js/library-view.js";
 import { UNKNOWN_ARTIST } from "../src/js/library-browse.js";
+import { SAMPLE_SONGBOOKS } from "./sample-songbooks.js";
 
 const REC = (code, name, artistName, source, file) => ({ code, name, artistName, langName: "", type: "MIDI", source, file });
 const MIDI = [
@@ -347,7 +348,7 @@ function songCatalog(...lists) {
     artistName: r.artistName ?? "", langName: r.langName ?? "",
     ...("source" in r ? { source: r.source } : {}), song: null,
   }));
-  return { format: 1, built: "2026-11-29T12:00:00+08:00", phase: 1, sources: [], files,
+  return { format: 1, built: "2026-11-29T12:00:00+08:00", phase: 1, sources: [], songbooks: { books: SAMPLE_SONGBOOKS }, files,
            songs: null, artists: null, notices: [] };
 }
 const FILES = { "/song-catalog.json": songCatalog(MIDI, AUDIO) };

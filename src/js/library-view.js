@@ -33,7 +33,8 @@
  * copies); a choice in the song sheet updates its one song in place (chooseCopy).
  */
 import { jsonStore } from "./store.js";
-import { Catalog, resolveSongRef, keptRefs, SOURCES, normalizeCode, digitsOnly } from "./catalog.js";
+import { Catalog, resolveSongRef, keptRefs, normalizeCode, digitsOnly } from "./catalog.js";
+import { numberOrder } from "./songbooks.js";
 import { orderNumberMatches, mergeTiers } from "./search-core.js";
 import { buildArtistIndex, songsByArtist, filterArtists } from "./library-browse.js";
 import { createChosenCopies, searchGroups, groupArtistIndex, groupsByArtist } from "./song-groups.js";
@@ -112,14 +113,15 @@ export function songTotal(catalog) {
  * then keyword matches): one row per song, the record `pick(group)` gives (the copy that plays
  * first here; default copies[0]), and a keyword match's hint in `hints`; then any record that
  * belongs to no song and matches as Catalog.search would. An empty query lists every song.
+ * `sources` is the songbook order of a number search (default: songbooks.js numberOrder(), read at search time).
  * @param {{catalog: object, query: string, sources?: string[], pick?: (group: object) => object}} o
  * @returns {{ rows: object[], numeric: boolean, grouped: boolean, hints: Map<object,string>|null }}
  *   grouped: the rows stand for songs (library-ui renderRows groupRows)
  */
-export function searchTiers({ catalog, query, sources = SOURCES, pick = firstCopy }) {
+export function searchTiers({ catalog, query, sources, pick = firstCopy }) {
   const q = String(query ?? "");
   if (/^\d+$/.test(q.trim())) {
-    const exact = orderNumberMatches(catalog.lookupCode(normalizeCode(q), "all"), sources);
+    const exact = orderNumberMatches(catalog.lookupCode(normalizeCode(q), "all"), sources || numberOrder());
     return { rows: mergeTiers(exact, catalog.search(q)), numeric: true, grouped: false, hints: null };
   }
   const lib = catalog.library;
@@ -329,7 +331,7 @@ export function createLibraryView({
       if (announce) say(rows.length);
       return;
     }
-    const tiers = searchTiers({ catalog, query, sources: SOURCES, pick: pickOf });
+    const tiers = searchTiers({ catalog, query, pick: pickOf });
     const wanted = closeWanted(query, tiers);
     // A re-render of the same search (the YouTube append, a fuzzy toggle) reuses the close
     // tier it already has — re-asking would drop it for a frame and move the YouTube rows.
@@ -703,7 +705,7 @@ export function createLibraryView({
         case "artists": return this.showArtists(artistFilter);
         case "artist":
           // M7: the songs arriving re-key the artists (song-catalog.json's own keys): an artist the
-          // new index no longer names goes back to the artist list rather than an empty one.
+          // new index does not list goes back to the artist list rather than an empty one.
           if (!artistIndex().some((a) => a.key === artistShown)) return this.showArtists(artistFilter);
           return this.showArtistSongs(artistShown);
         case "none": return undefined;

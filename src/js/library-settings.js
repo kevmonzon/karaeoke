@@ -36,6 +36,8 @@
  * bottom the D-pad moves on (the key router's "list edge" protocol).
  */
 
+import { songbookName } from "./songbooks.js";
+
 export const POLL_BUILDING_MS = 2000;
 export const POLL_OPEN_MS = 60000;
 export const NOTICES_SHOWN = 200;
@@ -185,9 +187,6 @@ export async function requestRebuild({ fetchFn = defaultFetch } = {}) {
 // ---------------------------------------------------------------- Add songs (M8): the pure parts
 
 const KIND_NAME = Object.freeze({ midi: "MIDI", audio: "Audio", video: "Video" });
-// A songbook as the check names it, as the copies name it (ui/song-sheet.js and
-// remote-browse.js SONGBOOK_NAME — keep the three tables equal).
-const SONGBOOK_NAME = Object.freeze({ MY: "My songs", SBA: "Songbook A", SBB: "Songbook B", SBC: "Songbook C" });
 const own = (o, k) => !!o && typeof o === "object" && Object.prototype.hasOwnProperty.call(o, k);
 const str = (v) => (typeof v === "string" ? v : v == null ? "" : String(v));
 const strings = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string" && x) : []);
@@ -221,14 +220,15 @@ function readName(o) {
   return nameText(written ? { ...o, version: "" } : o);
 }
 
-/** A file's "read" → "Police – Roxanne · No. 5973 · SBA" (songbook MY reads "My songs"). The read
- *  title is the file's own, brackets and all ("Leaves (Acoustic)"): its version is not added twice. */
+/** A file's "read" → "Police – Roxanne · No. 5973 · Songbook A" (the songbook's name, as the library
+ *  declares it: songbooks.js; MY reads "My songs"). The read title is the file's own, brackets and
+ *  all ("Leaves (Acoustic)"): its version is not added twice. */
 export function readText(read) {
   const o = read && typeof read === "object" ? read : {};
   const bits = [readName(o)];
   if (o.code !== null && o.code !== undefined && o.code !== "") bits.push(`No. ${str(o.code)}`);
   const book = str(o.songbook);
-  if (book) bits.push(own(SONGBOOK_NAME, book) ? SONGBOOK_NAME[book] : book);
+  if (book) bits.push(songbookName(book));
   return bits.filter(Boolean).join(" · ");
 }
 

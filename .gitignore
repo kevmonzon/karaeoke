@@ -13,6 +13,8 @@
 /data/songs
 /data/song-catalog.json
 /data/review-answers.csv
+# Your songbooks: the tags your filenames end in and how each reads (tools/songbooks.py).
+/data/songbooks.json
 /data/.trash
 # RETIRED before song packs (2026-11-29): the three song folders and the three catalogs built
 # from them. Nothing reads them any more; they stay ignored so a leftover copy on someone's disk

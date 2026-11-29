@@ -27,8 +27,12 @@ TOOLS = os.path.join(os.path.dirname(HERE), "tools")
 sys.path.insert(0, TOOLS)
 
 import song_files as sf  # noqa: E402
+import sample_library as sl  # noqa: E402
+import songbooks  # noqa: E402
 import song_groups as sg  # noqa: E402
 import song_index as si  # noqa: E402
+
+SB = songbooks.parse(sl.SAMPLE_SONGBOOKS)       # the made-up library's songbooks
 
 _writes_bytecode = sys.dont_write_bytecode
 _spec = importlib.util.spec_from_file_location("check_library_groups",
@@ -44,7 +48,7 @@ SOURCES = [{"path": "song_packs/2026-11-29-sba.zip"}, {"path": "songs"}]
 
 def row(filename, source=0, untagged=""):
     """One phase-1 catalog row, as song_catalog._folder_files writes it."""
-    parsed = sf.parse_name(filename)
+    parsed = sf.parse_name(filename, SB)
     return {"kind": "midi", "filename": filename, "from": source, "rev": "1-1",
             "code": parsed["code"], "name": parsed["name"], "artistName": parsed["artistName"],
             "langName": parsed["langName"], "source": parsed["source"] or untagged, "song": None}
@@ -69,7 +73,7 @@ class TestApplyRenames(unittest.TestCase):
     def test_the_renamed_file_is_counted_under_its_old_name(self):
         other = row("41712 - Jamir Garcia - Dapat Tama - SBA.kar")
         files = [other, row(NEW)]
-        self.assertEqual(clg.apply_renames(SOURCES, files, [(OLD, NEW)]), [])
+        self.assertEqual(clg.apply_renames(SOURCES, files, [(OLD, NEW)], SB), [])
         want = row(OLD)
         for key in ("filename", "code", "name", "artistName", "langName", "source"):
             self.assertEqual(files[1][key], want[key], key)
@@ -80,14 +84,14 @@ class TestApplyRenames(unittest.TestCase):
     def test_an_untagged_file_in_songs_keeps_my(self):
         files = [row("Some Artist - New Title.mid", source=1, untagged="MY")]
         self.assertEqual(clg.apply_renames(SOURCES, files, [("Some Artist - Old Title.mid",
-                                                             "Some Artist - New Title.mid")]), [])
+                                                             "Some Artist - New Title.mid")], SB), [])
         self.assertEqual(files[0]["source"], "MY")
         self.assertEqual(files[0]["name"], "Old Title")
 
     def test_a_tagged_old_name_in_a_pack_keeps_its_songbook(self):
         files = [row("Some Artist - New Title.mid")]
         clg.apply_renames(SOURCES, files, [("Some Artist - Old Title - SBC.mid",
-                                            "Some Artist - New Title.mid")])
+                                            "Some Artist - New Title.mid")], SB)
         self.assertEqual(files[0]["source"], "SBC")
 
     def test_renames_that_do_not_fit_the_library_change_nothing(self):
@@ -102,7 +106,7 @@ class TestApplyRenames(unittest.TestCase):
         for what, (files, renames) in cases.items():
             with self.subTest(what=what):
                 before = [dict(f) for f in files]
-                problems = clg.apply_renames(SOURCES, files, renames)
+                problems = clg.apply_renames(SOURCES, files, renames, SB)
                 self.assertTrue(problems)
                 self.assertEqual(files, before)
 
@@ -179,6 +183,7 @@ class TestAnswersDefault(unittest.TestCase):
         self.data = os.path.join(self.tmp, "data")
         os.makedirs(os.path.join(self.data, si.SONGS_DIR))
         os.makedirs(os.path.join(self.data, si.PACK_DIR))
+        sl.write_songbooks(self.data)
         self.answers_path = os.path.join(self.tmp, "answers.csv")
         with open(self.answers_path, "wb") as fh:
             fh.write(answers_csv())

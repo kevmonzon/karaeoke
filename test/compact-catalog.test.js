@@ -17,7 +17,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { decodeCompact, decodeCompactSongs, loadCompact, SONG_COLS } from "../src/js/compact-catalog.js";
-import { Catalog, SOURCES, normalizeCode } from "../src/js/catalog.js";
+import { Catalog, normalizeCode } from "../src/js/catalog.js";
+import { setSongbooks, numberOrder } from "../src/js/songbooks.js";
+import { SAMPLE_SONGBOOKS } from "./sample-songbooks.js";
+
+setSongbooks(SAMPLE_SONGBOOKS);
 import { buildGroups } from "../src/js/song-groups.js";
 import { orderNumberMatches, mergeTiers } from "../src/js/search-core.js";
 import { createSearchClient } from "../src/js/search-client.js";
@@ -54,7 +58,7 @@ const LIB = body([
 /** The phone's tier 1 + 2, as library-view.js searchTiers computes them on the host. */
 function tiers(catalog, q) {
   if (/^\d+$/.test(q.trim())) {
-    return mergeTiers(orderNumberMatches(catalog.lookupCode(normalizeCode(q), "all"), SOURCES), catalog.search(q));
+    return mergeTiers(orderNumberMatches(catalog.lookupCode(normalizeCode(q), "all"), numberOrder()), catalog.search(q));
   }
   return catalog.search(q);
 }
@@ -128,7 +132,7 @@ test("_search is the haystack catalog.js builds for the same record", () => {
                                     langName: s.langName, source: s.source, kind: s.kind }));
   new Catalog().adopt(plain);
   plain.forEach((p, k) => assert.equal(songs[k]._search, p._search, `row ${k}`));
-  assert.equal(songs[0]._search, "barcelona freddie mercury english 123 sh");
+  assert.equal(songs[0]._search, "barcelona freddie mercury english 123 sba");
   assert.equal(songs[4]._search, "ikaw yeng constantino opm 77");         // no songbook → nothing appended
 });
 

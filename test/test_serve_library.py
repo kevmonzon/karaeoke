@@ -182,7 +182,7 @@ class LibraryTest(unittest.TestCase):
         self.addCleanup(p.stop)
         self.server = LibraryServer(self, self.data_dir)
 
-    def group(self, files, answers, progress=None):
+    def group(self, files, answers, progress=None, *, songbooks=None):
         """The grouping every build here uses; a test may swap it for a slower or failing one."""
         return fake_group(files, answers, progress)
 
@@ -347,7 +347,7 @@ class TestRebuild(LibraryTest):
         super().setUp()
         self.addCleanup(self.gate.set)           # never leave a build parked
 
-    def group(self, files, answers, progress=None):
+    def group(self, files, answers, progress=None, *, songbooks=None):
         if self.fail:
             raise RuntimeError(self.fail)
         if self.slow:

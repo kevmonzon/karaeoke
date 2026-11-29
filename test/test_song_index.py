@@ -109,7 +109,8 @@ def raw_zip(members, zip64=False, prefix=b"") -> bytes:
 
 
 class Lib:
-    """A temporary DATA_DIR: songs/ and song_packs/, written atomically like the pack tool will."""
+    """A temporary DATA_DIR: songs/ and song_packs/, written atomically like the pack tool will, and
+    the made-up library's songbooks.json (sample_library.SAMPLE_SONGBOOKS)."""
 
     def __init__(self, test):
         self._tmp = tempfile.TemporaryDirectory()
@@ -119,6 +120,7 @@ class Lib:
         self.packs = os.path.join(self.root, si.PACK_DIR)
         os.makedirs(self.songs)
         os.makedirs(self.packs)
+        sl.write_songbooks(self.root)
 
     def song(self, rel, data, mtime=None):
         path = os.path.join(self.songs, *rel.split("/"))

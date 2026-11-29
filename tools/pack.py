@@ -24,14 +24,16 @@ BUILD
     selected name together and REFUSES (exit 1, nothing written) when:
       - two selected files have the same name after song_files.norm_name (they would be one entry);
       - a MIDI song and an audio or video song share a stem (norm_name of the name without its
-        extension) — the plan's rule: today 218 SBC stems are a .mid in kar_raw/ AND an
-        .mp3 + .lrc in audio_lyrics/, and one pack would swallow or hide one of them;
+        extension) — a .mid in one folder and an .mp3 + .lrc in another would be one stem, and
+        one pack would swallow or hide one of them;
       - the flat pairing differs from the per-folder pairing in any song or lyrics file;
       - a selected file would not be used (a song_files "problem" notice: lyrics alone, a format
         not supported), or its name is one song_index would skip as unsafe.
     Every refusal is listed (up to 50 names per reason, then a count), not just the first.
-  * --songbook SB keeps only songs whose main file's parse_name()["source"] is SB; a song's lyrics
-    file goes with its song. The manifest's "songbook" is SB (omitted without --songbook).
+  * --songbook SB keeps only songs whose main file's parse_name()["source"] is SB (one of the
+    library's songbooks: MY, MIDI, and those of DATA_DIR/songbooks.json — songbooks.py; DATA_DIR is
+    KARAEOKE_DATA_DIR, else <project>/data, as serve.py finds it; any other SB exits 2 with the
+    tags listed); a song's lyrics file goes with its song. The manifest's "songbook" is SB (omitted without --songbook).
   * Compression: MIDI (.mid .midi .kar) and lyrics (.lrc .vtt .srt .txt) are deflated (zlib level
     6); everything else (audio, video) is stored. Entries are written in filename order (sorted by
     the exact name), the manifest first. An entry's date is the source file's modified time
@@ -119,7 +121,7 @@ Filled in (M6, lane A):
     name in the output folder (NAME.zip or NAME-<n>.zip this build does not write, say from an
     earlier build split differently) are left as they are and listed as a warning.
   * --out must name a .zip whose name does not start with "." (exit 2 otherwise); --songbook must
-    be one of song_files.SONGBOOK_TAGS; --split a positive int.
+    be one of the library's songbooks; --split a positive int.
   * content_hash: a MIDI that is neither MThd nor a raw DEFLATE stream (or inflates past
     song_index.INFLATE_CAP) is hashed as is. Facts: the first CSV row of a name counts; values
     left out are counted per column over the joined songs.
@@ -261,7 +263,8 @@ import song_catalog  # noqa: E402
 import song_facts  # noqa: E402
 import song_groups  # noqa: E402
 import song_index  # noqa: E402
-from song_files import (AUDIO_EXTS, MP4_FAMILY, NOTICE_HEVC, SONGBOOK_TAGS, IGNORE_NAMES,  # noqa: E402
+import songbooks as songbooks_mod  # noqa: E402
+from song_files import (AUDIO_EXTS, MP4_FAMILY, NOTICE_HEVC, IGNORE_NAMES,  # noqa: E402
                         mp4_tracks, norm_name, pair_files, parse_name)
 
 MANIFEST = "karaeoke-pack.json"       # == song_index.PACK_MANIFEST
@@ -355,8 +358,18 @@ def _skipped(name: str) -> bool:
     return name.startswith(".") or name.lower() in IGNORE_NAMES
 
 
-def _picked(name: str, songbook) -> bool:
-    return songbook is None or parse_name(name)["source"] == songbook
+def _picked(name: str, songbook, songbooks) -> bool:
+    return songbook is None or parse_name(name, songbooks)["source"] == songbook
+
+
+def _songbooks_of(data_dir=None):
+    """(Songbooks, reason) of data_dir/songbooks.json (the default data folder when None)."""
+    return songbooks_mod.load(os.path.abspath(data_dir or default_data_dir()))
+
+
+def _tags_text(songbooks) -> str:
+    """The library's tags as an error lists them, in number_order."""
+    return ", ".join(songbooks.number_order)
 
 
 def _stem_key(name: str) -> str:
@@ -563,9 +576,9 @@ def _song_line(s) -> str:
     return "%s %s%s" % (s["kind"], s["filename"], " + " + s["lyrics"] if s["lyrics"] else "")
 
 
-def _checks(lib: _Library, songbook) -> tuple:
+def _checks(lib: _Library, songbook, songbooks) -> tuple:
     """(selected songs, pack files {path: _File}, refusal classes [(reason, [lines])])."""
-    selected = [s for s in lib.songs if _picked(s["filename"], songbook)]
+    selected = [s for s in lib.songs if _picked(s["filename"], songbook, songbooks)]
     files = {}
     for s in selected:
         files[s["main"].path] = s["main"]
@@ -618,7 +631,7 @@ def _checks(lib: _Library, songbook) -> tuple:
             lines.append("%s — in one pack: %s" % (n["name"], n["text"]))
     refusals.append((R_PAIRING, lines))
 
-    unused = [p for p in lib.problems if _picked(p["file"].name, songbook)]
+    unused = [p for p in lib.problems if _picked(p["file"].name, songbook, songbooks)]
     refusals.append((R_UNUSED, ["%s: %s" % (p["file"].path, p["text"])
                                 for p in sorted(unused, key=lambda p: p["file"].path)]))
 
@@ -1091,8 +1104,9 @@ def _file_hash(f: _File, kind: str) -> str:
 
 def build(sources, out, *, songbook=None, pack_id=None, title=None, version=None, facts=None,
           split=DEFAULT_SPLIT, dry_run=False, force=False, out_stream=sys.stdout,
-          pack_songbook=None, result=None, answers=None) -> int:
+          pack_songbook=None, result=None, answers=None, songbooks=None) -> int:
     """BUILD above. Returns the exit code.
+    songbooks      the library's songbooks.Songbooks (None: DATA_DIR/songbooks.json as read now).
     pack_songbook  (M8, my-songs) the manifest's "songbook" without selecting by it: every song of
                    SRC is packed and untagged ones read as this songbook (song_catalog, C2).
     answers        (M9) a review-answers CSV path (--answers), or an _Answers already read.
@@ -1103,11 +1117,14 @@ def build(sources, out, *, songbook=None, pack_id=None, title=None, version=None
     if result is None:
         result = {}
     result.update(refusals=[], error=None, finals=[], songs=0, answers=[])
+    if songbooks is None:
+        songbooks = _songbooks_of()[0]
     try:
-        out_path, meta = _build_args(sources, out, songbook, pack_id, title, version, split)
+        out_path, meta = _build_args(sources, out, songbook, pack_id, title, version, split,
+                                     songbooks)
         if pack_songbook is not None:
-            if pack_songbook not in SONGBOOK_TAGS:
-                raise _InputError("the pack songbook must be one of %s" % ", ".join(SONGBOOK_TAGS))
+            if pack_songbook not in songbooks.tags:
+                raise _InputError("the pack songbook must be one of %s" % _tags_text(songbooks))
             meta["songbook"] = pack_songbook
         table = answers if isinstance(answers, _Answers) or answers is None \
             else _read_answers(answers)
@@ -1124,7 +1141,7 @@ def build(sources, out, *, songbook=None, pack_id=None, title=None, version=None
     out_dir, out_name = os.path.split(out_path)
     stem, ext = os.path.splitext(out_name)
 
-    selected, pack_files, refusals = _checks(lib, songbook)
+    selected, pack_files, refusals = _checks(lib, songbook, songbooks)
     result["songs"] = len(selected)
 
     # facts and song-list rows (content_hash placeholder until the build computes it)
@@ -1378,12 +1395,12 @@ def _date_time_from_version(version: str) -> tuple:
     return max(_DATE_MIN, min(_DATE_MAX, t))
 
 
-def _build_args(sources, out, songbook, pack_id, title, version, split) -> tuple:
+def _build_args(sources, out, songbook, pack_id, title, version, split, songbooks) -> tuple:
     """(absolute out path, manifest meta). Raises _InputError for bad usage or a missing input."""
     if not sources:
         raise _InputError("no SRC given")
-    if songbook is not None and songbook not in SONGBOOK_TAGS:
-        raise _InputError("--songbook must be one of %s" % ", ".join(SONGBOOK_TAGS))
+    if songbook is not None and songbook not in songbooks.tags:
+        raise _InputError("--songbook must be one of %s" % _tags_text(songbooks))
     if type(split) is not int or split <= 0:
         raise _InputError("--split must be a positive number of bytes")
     out_path = os.path.abspath(os.fspath(out))
@@ -1731,12 +1748,15 @@ _V_ORDER = (V_BAD_ZIP, V_INDEX, V_FOLDERS, V_TWICE, V_NO_FILE, V_TWO_FILES, V_BY
             V_TWO_ZIPS, V_NOT_PACKED, V_PACKED_TWICE, V_SRC_PAIRING, V_NOT_SELECTED)
 
 
-def verify(zips, against, *, songbook=None, out_stream=sys.stdout) -> int:
-    """VERIFY above. Returns the exit code."""
+def verify(zips, against, *, songbook=None, out_stream=sys.stdout, songbooks=None) -> int:
+    """VERIFY above. Returns the exit code. songbooks: the library's songbooks.Songbooks (None:
+    DATA_DIR/songbooks.json as read now)."""
     started = time.perf_counter()
+    if songbooks is None:
+        songbooks = _songbooks_of()[0]
     try:
-        if songbook is not None and songbook not in SONGBOOK_TAGS:
-            raise _InputError("--songbook must be one of %s" % ", ".join(SONGBOOK_TAGS))
+        if songbook is not None and songbook not in songbooks.tags:
+            raise _InputError("--songbook must be one of %s" % _tags_text(songbooks))
         if not zips or not against:
             raise _InputError("give at least one ZIP and one SRC")
         for z in zips:
@@ -1747,7 +1767,7 @@ def verify(zips, against, *, songbook=None, out_stream=sys.stdout) -> int:
         print("pack.py verify: %s" % exc, file=out_stream)
         return 2
     expected = [{"kind": s["kind"], "filename": s["filename"], "lyrics": s["lyrics"]}
-                for s in lib.songs if _picked(s["filename"], songbook)]
+                for s in lib.songs if _picked(s["filename"], songbook, songbooks)]
     labels = [os.path.basename(os.fspath(z)) for z in zips]
     if len(set(labels)) != len(labels):
         labels = [os.path.abspath(os.fspath(z)) for z in zips]
@@ -1784,9 +1804,12 @@ def _cell(value) -> str:
     return "" if value is None else str(value)
 
 
-def export(zips, out, *, force=False, out_stream=sys.stdout) -> int:
-    """EXPORT above. Returns the exit code."""
+def export(zips, out, *, force=False, out_stream=sys.stdout, songbooks=None) -> int:
+    """EXPORT above. Returns the exit code. songbooks: the library's songbooks.Songbooks (None:
+    DATA_DIR/songbooks.json as read now)."""
     started = time.perf_counter()
+    if songbooks is None:
+        songbooks = _songbooks_of()[0]
     out_path = os.path.abspath(os.fspath(out))
     out_dir, out_name = os.path.split(out_path)
     if not zips:
@@ -1834,7 +1857,7 @@ def export(zips, out, *, force=False, out_stream=sys.stdout) -> int:
                     facts = {}
             for s in songs:
                 info = s["info"]
-                parsed = parse_name(s["filename"])
+                parsed = parse_name(s["filename"], songbooks)
                 fact = facts.get((norm_name(s["folder"]), norm_name(s["filename"])), {})
                 language = fact.get("language")
                 rows.append({
@@ -2355,20 +2378,24 @@ _READ_ERRORS = (OSError, ValueError, zipfile.BadZipFile, zlib.error, EOFError, R
                 NotImplementedError)
 
 
-def check(src, data_dir=None, *, max_files=None) -> dict:
+def check(src, data_dir=None, *, max_files=None, songbooks=None) -> dict:
     """ADD (the add-songs check): the REPORT of one folder or .zip against the library in
     data_dir (default_data_dir() when None). Reads only: nothing is written anywhere.
+    songbooks: the library's songbooks.Songbooks (None: data_dir's songbooks.json).
     max_files: more files than this in SRC -> InputError (the server's bound).
     Raises InputError when SRC is missing, not a folder or a .zip, or cannot be read."""
     given = os.fspath(src)
     if not given:
         raise _InputError("no SRC given")
     top = os.path.abspath(given)
+    data_dir = os.path.abspath(data_dir or default_data_dir())
+    if songbooks is None:
+        songbooks = _songbooks_of(data_dir)[0]
     if os.path.isdir(top):
         found, problems = _check_folder(top, max_files)
         untagged = "MY"                                 # copied into data/songs/: My songs
     elif os.path.isfile(top) and os.path.splitext(top)[1].lower() == ".zip":
-        found, problems, untagged = _check_zip(top, max_files)
+        found, problems, untagged = _check_zip(top, max_files, songbooks)
     elif os.path.exists(top):
         raise _InputError("SRC is not a folder or a .zip: %s" % given)
     else:
@@ -2376,7 +2403,6 @@ def check(src, data_dir=None, *, max_files=None) -> dict:
     found.sort(key=lambda r: (r["folder"], r["name"]))
     problems.sort(key=lambda p: (p["path"], p["text"]))
 
-    data_dir = os.path.abspath(data_dir or default_data_dir())
     doc, why = _load_catalog(data_dir)
     phase = doc["phase"] if doc is not None and type(doc.get("phase")) is int \
         and doc["phase"] in (1, 2) else None
@@ -2394,7 +2420,7 @@ def check(src, data_dir=None, *, max_files=None) -> dict:
             by_hash.setdefault(h, []).append(f["filename"])
 
     for r in found:
-        p = parse_name(r["name"])
+        p = parse_name(r["name"], songbooks)
         r["parsed"] = p
         r["songbook"] = p["source"] or untagged
     new_rows = [_group_row(r) for r in found]
@@ -2421,7 +2447,7 @@ def check(src, data_dir=None, *, max_files=None) -> dict:
             # catalog build reads them
             answers = song_catalog.library_answers(song_index.SongIndex(data_dir).scan(), data_dir)
             songs, artists = song_catalog._group(data_dir, rows, song_catalog._Progress(None),
-                                                 answers=answers)
+                                                 answers=answers, songbooks=songbooks)
         except Exception as exc:  # noqa: BLE001  — a library the rules cannot read: say so per file
             failed = NOTE_GROUPING_FAILED.format(why=str(exc)[:200] or exc.__class__.__name__)
     known = set()
@@ -2458,7 +2484,7 @@ def check(src, data_dir=None, *, max_files=None) -> dict:
                 notes.extend(NOTE_NEW_ARTIST.format(name=n) for n in fresh)
         else:
             shown = None
-        own, repairs = _describe(r, shown)
+        own, repairs = _describe(r, shown, songbooks)
         if shown is None:
             shown = own
         if failed:
@@ -2612,7 +2638,7 @@ def _zip_hash(zf, info, kind: str) -> str:
     return h.hexdigest()[:12]
 
 
-def _check_zip(path: str, limit) -> tuple:
+def _check_zip(path: str, limit, songbooks) -> tuple:
     """(rows, problems, songbook of untagged songs) of a .zip SRC, read by the pack rules: entry
     names are names (song_index._pack_source: unsafe names, encrypted entries and other methods
     are problems), paired per folder, the manifest's "songbook" for untagged songs."""
@@ -2643,7 +2669,7 @@ def _check_zip(path: str, limit) -> tuple:
                 if not isinstance(doc, dict):
                     raise ValueError("not a JSON object")
                 song_catalog._manifest_facts(doc)
-                if isinstance(doc.get("songbook"), str) and doc["songbook"] in SONGBOOK_TAGS:
+                if isinstance(doc.get("songbook"), str) and doc["songbook"] in songbooks.tags:
                     untagged = doc["songbook"]
             except (_READ_ERRORS + (RecursionError,)):
                 problems.append({"path": MANIFEST, "text": song_catalog.NOTICE_BAD_MANIFEST})
@@ -2692,14 +2718,14 @@ def _repair_steps(label: str, text: str) -> tuple:
     return s, out
 
 
-def _describe(r, shown) -> tuple:
+def _describe(r, shown, songbooks) -> tuple:
     """(own names {title, artist, version}, repairs [str]) of one new file: song_groups' reading
     of its name step by step (song_groups._build, step 1), then where the song's shown names
     (`shown`, None when not grouped) differ from the file's own."""
     p, source, name = r["parsed"], r["songbook"], r["name"]
     repairs = []
     t = p["name"]
-    if (os.path.splitext(name)[1].lower() in AUDIO_EXTS and source == "SBB"
+    if (os.path.splitext(name)[1].lower() in AUDIO_EXTS and source in songbooks.audio_title_junk
             and re.match(r"^[^\x00-\x7f\x20-\x7e]", t)):
         cut = _JUNK_HEAD.sub("", t)
         if cut != t:
@@ -2827,11 +2853,11 @@ def _print_check(report: dict, out) -> None:
             print("    %s: %s" % (p["path"] or ".", p["text"]), file=out)
 
 
-def add(src, data_dir=None, *, as_json=False, out_stream=sys.stdout) -> int:
+def add(src, data_dir=None, *, as_json=False, out_stream=sys.stdout, songbooks=None) -> int:
     """ADD above, for the command line. Returns the exit code (0 ran, 2 bad SRC)."""
     started = time.perf_counter()
     try:
-        report = check(src, data_dir)
+        report = check(src, data_dir, songbooks=songbooks)
     except _InputError as exc:
         print("pack.py add: %s" % exc, file=out_stream)
         return 2
@@ -2951,13 +2977,15 @@ def _reason_lines(classes) -> list:
     return out
 
 
-def my_songs(data_dir=None, *, date=None, out_stream=sys.stdout) -> tuple:
+def my_songs(data_dir=None, *, date=None, out_stream=sys.stdout, songbooks=None) -> tuple:
     """PACK MY SONGS: data_dir/songs -> data_dir/song_packs/<date>-my-songs.zip, then the
     originals -> data_dir/.trash/<date>/songs in one rename and an empty songs/ again.
     Returns (exit code, result) — result as GET /api/library/status "pack" shows it:
     {"ok", "pack": file name(s) or None, "songs", "trash": the originals' folder relative to
     data_dir or None, "error", "reasons": [str]}; paths in it are relative to data_dir."""
     data_dir = os.path.abspath(data_dir or default_data_dir())
+    if songbooks is None:
+        songbooks = _songbooks_of(data_dir)[0]
     result = {"ok": False, "pack": None, "songs": 0, "trash": None, "error": None, "reasons": []}
 
     def rel(text):
@@ -2989,7 +3017,7 @@ def my_songs(data_dir=None, *, date=None, out_stream=sys.stdout) -> tuple:
         lib = _library([songs_dir])
     except _InputError as exc:
         return fail(2, str(exc))
-    selected, _files, refusals = _checks(lib, None)
+    selected, _files, refusals = _checks(lib, None, songbooks)
     if not lib.songs:
         return fail(1, NOTHING_TO_PACK, _reason_lines([c for c in refusals if c[0] != R_EMPTY]))
     if refusals:
@@ -3020,7 +3048,7 @@ def my_songs(data_dir=None, *, date=None, out_stream=sys.stdout) -> tuple:
     built = {}
     code = build([songs_dir], os.path.join(pack_dir, stem + ".zip"), pack_id=stem, title=MY_TITLE,
                  version=date, facts=facts, pack_songbook=MY_SONGBOOK, out_stream=out_stream,
-                 result=built, answers=answers)
+                 result=built, answers=answers, songbooks=songbooks)
     if code != 0:
         return fail(1, "%s; nothing moved" % (built.get("error") or "the pack was not written"),
                     _reason_lines(built.get("refusals") or []))
@@ -3081,7 +3109,7 @@ def main(argv=None) -> int:
     b = sub.add_parser("build", help="make a song pack from SRC folders or files")
     b.add_argument("sources", nargs="+", metavar="SRC")
     b.add_argument("--out", required=True, metavar="DIR/NAME.zip")
-    b.add_argument("--songbook", choices=SONGBOOK_TAGS, metavar="SB")
+    b.add_argument("--songbook", metavar="SB")
     b.add_argument("--id", dest="pack_id", metavar="ID")
     b.add_argument("--title", metavar="T")
     b.add_argument("--version", metavar="YYYY-MM-DD")
@@ -3093,7 +3121,7 @@ def main(argv=None) -> int:
     v = sub.add_parser("verify", help="check zips byte for byte against SRC")
     v.add_argument("zips", nargs="+", metavar="ZIP")
     v.add_argument("--against", nargs="+", required=True, metavar="SRC")
-    v.add_argument("--songbook", choices=SONGBOOK_TAGS, metavar="SB")
+    v.add_argument("--songbook", metavar="SB")
     e = sub.add_parser("export", help="list zips as a masterlist-style CSV")
     e.add_argument("zips", nargs="+", metavar="ZIP")
     e.add_argument("--out", required=True, metavar="SHEET.csv")
@@ -3117,20 +3145,26 @@ def main(argv=None) -> int:
     except SystemExit as exc:                   # argparse: --help (0) or bad usage (2)
         return exc.code if isinstance(exc.code, int) else 2
     out = sys.stdout                            # now, not when the functions were defined
+    if a.command in ("add", "my-songs", "build", "verify", "export"):
+        # the command's songbooks: add and my-songs read --data DIR, every other command the
+        # default data folder; a songbooks.json that cannot be used is said once, on stderr
+        songbooks, reason = _songbooks_of(getattr(a, "data", None))
+        if reason is not None:
+            print(songbooks_mod.NOTICE_BAD_SONGBOOKS.format(reason=reason), file=sys.stderr)
     if a.command == "add":
-        return add(a.source, a.data, as_json=a.json, out_stream=out)
+        return add(a.source, a.data, as_json=a.json, out_stream=out, songbooks=songbooks)
     if a.command == "my-songs":
-        return my_songs(a.data, date=a.date, out_stream=out)[0]
+        return my_songs(a.data, date=a.date, out_stream=out, songbooks=songbooks)[0]
     if a.command == "build":
         return build(a.sources, a.out, songbook=a.songbook, pack_id=a.pack_id, title=a.title,
                      version=a.version, facts=a.facts, split=a.split, dry_run=a.dry_run,
-                     force=a.force, out_stream=out, answers=a.answers)
+                     force=a.force, out_stream=out, answers=a.answers, songbooks=songbooks)
     if a.command == "add-answers":
         return add_answers(a.zips, a.answers, a.out, force=a.force, out_stream=out)
     if a.command == "verify":
-        return verify(a.zips, a.against, songbook=a.songbook, out_stream=out)
+        return verify(a.zips, a.against, songbook=a.songbook, out_stream=out, songbooks=songbooks)
     if a.command == "export":
-        return export(a.zips, a.out, force=a.force, out_stream=out)
+        return export(a.zips, a.out, force=a.force, out_stream=out, songbooks=songbooks)
     parser.print_usage(sys.stderr)
     return 2
 

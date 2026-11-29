@@ -44,7 +44,24 @@ import sample_library as sl  # noqa: E402
 import song_catalog as sc  # noqa: E402
 import song_facts  # noqa: E402
 import song_files as sf  # noqa: E402
+import songbooks  # noqa: E402
 import song_index as si  # noqa: E402
+
+SB = songbooks.parse(sl.SAMPLE_SONGBOOKS)       # the made-up library's songbooks
+
+
+def setUpModule():
+    """pack.py's default data folder (its command line, and the calls that name none) is a folder
+    holding only the sample songbooks.json."""
+    global _env
+    _env = mock.patch.dict(os.environ, {"KARAEOKE_DATA_DIR": sl.songbooks_data_dir()})
+    _env.start()
+
+
+def tearDownModule():
+    _env.stop()
+
+
 
 REPORT_KEYS = ["ok", "source", "phase", "summary", "files", "problems"]
 SUMMARY_KEYS = ["files", "songs", "new_songs", "joins", "exact_copies", "replaces", "problems"]
@@ -101,6 +118,7 @@ def make_library(root) -> str:
     """root/data: data/songs/ (OWN), data/song_packs/PACK_NAME (PACKED) and its catalog."""
     data = os.path.join(root, "data")
     src = os.path.join(root, "to-pack")
+    sl.write_songbooks(data)
     for name, contents in PACKED.items():
         write(src, name, contents)
     for rel, contents in OWN.items():
@@ -520,7 +538,7 @@ class TestZip(AddCase):
         self.assertEqual(strip(from_zip), strip(from_folder), "a pack reads as the folder it was made of")
         self.assertEqual(len(from_zip["files"]), len(pack._library([folder]).songs))
         self.assertTrue(set(made["files"]) >= {f["name"] for f in from_zip["files"]})
-        self.assertEqual({f["read"]["songbook"] for f in from_zip["files"]} - set(sf.SONGBOOK_TAGS),
+        self.assertEqual({f["read"]["songbook"] for f in from_zip["files"]} - set(SB.tags),
                          {""}, "no songbook in the manifest: untagged songs have none")
 
     def test_a_song_list_that_cannot_be_read(self):

@@ -16,6 +16,7 @@ import {
   watchForGroupedList, reresolveInPlace, createLibraryView, songTotal,
   GROUPED_POLL_MS, GROUPED_MAX_FAILURES, GROUPED_MAX_RELOADS,
 } from "../src/js/library-view.js";
+import { SAMPLE_SONGBOOKS } from "./sample-songbooks.js";
 
 const flush = async (n = 4) => { for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r)); };
 
@@ -166,8 +167,8 @@ function catalogDoc(phase) {
     { key: "solo/lonely/", family: "solo/lonely", title: "Lonely", version: "", show: "", artist: "Solo", artists: [1], featured: [], keywords: [], copies: [2] },
   ];
   const artists = [{ key: "police", name: "The Police", spellings: [] }, { key: "solo", name: "Solo", spellings: [] }];
-  return phase === 2 ? { format: 1, phase: 2, files, songs, artists, sources: [], notices: [] }
-    : { format: 1, phase: 1, files, songs: null, artists: null, sources: [], notices: [] };
+  return phase === 2 ? { format: 1, phase: 2, songbooks: { books: SAMPLE_SONGBOOKS }, files, songs, artists, sources: [], notices: [] }
+    : { format: 1, phase: 1, songbooks: { books: SAMPLE_SONGBOOKS }, files, songs: null, artists: null, sources: [], notices: [] };
 }
 async function load(c, phase) {
   const prev = global.fetch;

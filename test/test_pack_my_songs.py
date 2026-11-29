@@ -48,6 +48,19 @@ import song_index as si  # noqa: E402
 import test_pack_answers as tpa  # noqa: E402  (M9: the review-answers helpers)
 from test_song_catalog import fake_group  # noqa: E402
 
+
+def setUpModule():
+    """pack.py's default data folder (its command line, and the calls that name none) is a folder
+    holding only the sample songbooks.json."""
+    global _env
+    _env = mock.patch.dict(os.environ, {"KARAEOKE_DATA_DIR": sl.songbooks_data_dir()})
+    _env.start()
+
+
+def tearDownModule():
+    _env.stop()
+
+
 DATE = "2026-11-29"
 PACK = DATE + "-my-songs.zip"
 RESULT_KEYS = ["ok", "pack", "songs", "trash", "error", "reasons"]

@@ -11,7 +11,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { createSongSheet, copyFacts, formatLength, ALSO_MAX, SONGBOOK_NAME } from "../src/js/ui/song-sheet.js";
+import { createSongSheet, copyFacts, formatLength, ALSO_MAX } from "../src/js/ui/song-sheet.js";
+import { setSongbooks } from "../src/js/songbooks.js";
+import { SAMPLE_SONGBOOKS } from "./sample-songbooks.js";
+
+setSongbooks(SAMPLE_SONGBOOKS);
 
 // --- a minimal fake DOM (song-sheet.test.js's, plus focus and boxes) ---------------------------
 class El {
@@ -113,14 +117,13 @@ test("copyFacts: format, songbook + number as the filename writes it, length, ow
 });
 
 test("copyFacts: your own songs (MY) print their songbook as \"My songs\" (M8)", () => {
-  assert.deepEqual(SONGBOOK_NAME, { MY: "My songs", SBA: "Songbook A", SBB: "Songbook B", SBC: "Songbook C" });
   assert.equal(copyFacts({ kind: "audio", code: null, source: "MY", filename: "Ben&Ben - Leaves.mp3" }).number, "My songs");
   assert.equal(copyFacts({ kind: "midi", code: 7, source: "MY", filename: "007 - Me - Mine.mid" }).number, "My songs 007",
     "the number as the filename writes it, as every songbook");
   assert.equal(copyFacts({ kind: "midi", code: 7, source: "MY" }).number, "My songs 7", "no filename: the dial code");
   for (const [tag, shown] of [["SBA", "Songbook A"], ["SBB", "Songbook B"], ["SBC", "Songbook C"], ["MIDI", "MIDI"]]) {
     assert.equal(copyFacts({ kind: "midi", code: 1, source: tag, filename: "1 - A - T.mid" }).number, `${shown} 1`,
-      `${tag}: shown as ${shown} (its name; an unlisted tag as itself)`);
+      `${tag}: shown as ${shown} (the table's name; a tag it lacks shows as itself)`);
   }
   assert.equal(copyFacts({ kind: "midi", code: 1, source: "my", filename: "1 - A - T.mid" }).number, "my 1", "only the exact tag");
   assert.equal(copyFacts({ kind: "midi", code: 1, source: "toString", filename: "1 - A - T.mid" }).number, "toString 1",

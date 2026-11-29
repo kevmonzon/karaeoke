@@ -46,6 +46,20 @@ import song_catalog as sc  # noqa: E402
 import song_files as sf  # noqa: E402
 import song_index as si  # noqa: E402
 
+
+def setUpModule():
+    """pack.py's default data folder (its command line, and the calls that name none) is a folder
+    holding only the sample songbooks.json."""
+    global _env
+    _env = mock.patch.dict(os.environ, {"KARAEOKE_DATA_DIR": sl.songbooks_data_dir()})
+    _env.start()
+
+
+def tearDownModule():
+    _env.stop()
+
+
+
 VERSION = "2026-11-29"
 HEADER = ["Answer id", "Kind", "Read as", "A", "B", "Artist", "How", "Check id (28 Nov)",
           "Your answer", "Your note", "Proposal", "From file", "Keyed by", "Files A", "Files B",

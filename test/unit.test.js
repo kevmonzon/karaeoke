@@ -39,6 +39,7 @@ import { createLibraryView, mergeSearchRows, emptyHint, EMPTY_LIBRARY, FAVORITES
 import { createRemoteGlue, REMOTE_SETTABLE, HOST_ROOM_KEY } from "../src/js/remote-glue.js";
 import { resolveSongRef } from "../src/js/catalog.js";
 import { readFileSync } from "node:fs";
+import { SAMPLE_SONGBOOKS } from "./sample-songbooks.js";
 
 // --- snapNote ---------------------------------------------------------------
 test("snapNote: chromatic rounds to the nearest semitone", () => {
@@ -204,7 +205,7 @@ function songCatalog(...lists) {
     artistName: r.artistName ?? "", langName: r.langName ?? "",
     ...("source" in r ? { source: r.source } : {}), song: null,
   }));
-  return { format: 1, built: "2026-11-29T12:00:00+08:00", phase: 1, sources: [], files,
+  return { format: 1, built: "2026-11-29T12:00:00+08:00", phase: 1, sources: [], songbooks: { books: SAMPLE_SONGBOOKS }, files,
            songs: null, artists: null, notices: [] };
 }
 function stubFetch(map) {

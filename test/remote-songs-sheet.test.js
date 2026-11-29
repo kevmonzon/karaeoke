@@ -20,9 +20,13 @@ import { Catalog } from "../src/js/catalog.js";
 import { buildGroups, createChosenCopies, CHOSEN_KEY } from "../src/js/song-groups.js";
 import {
   createSongSheet, songCommand, copyFormat, copyNumber, copyLineText, relatedSongs, ALSO_SUNG_MAX,
-  REMOTE_CHOSEN_KEY, NUMBER_DIGITS, FORMAT_LABEL, SONGBOOK_NAME,
+  REMOTE_CHOSEN_KEY, FORMAT_LABEL,
 } from "../src/js/remote-browse.js";
-import { copyFacts as tvCopyFacts, SONGBOOK_NAME as TV_SONGBOOK_NAME } from "../src/js/ui/song-sheet.js";
+import { copyFacts as tvCopyFacts } from "../src/js/ui/song-sheet.js";
+import { setSongbooks } from "../src/js/songbooks.js";
+import { SAMPLE_SONGBOOKS } from "./sample-songbooks.js";
+
+setSongbooks(SAMPLE_SONGBOOKS);
 
 const SRC = ["", "SBA", "SBB", "SBC", "MIDI", "MY"];
 const KINDS = ["midi", "video", "audio"];
@@ -81,8 +85,6 @@ function sheetWith(storage = memoryStorage()) {
 
 // ---------------------------------------------------------------------------------------------
 test("your own songs (MY) print as \"My songs\", the same line as the TV's sheet (M8)", () => {
-  assert.deepEqual(SONGBOOK_NAME, { MY: "My songs", SBA: "Songbook A", SBB: "Songbook B", SBC: "Songbook C" });
-  assert.deepEqual(SONGBOOK_NAME, TV_SONGBOOK_NAME, "one table on both screens");
   assert.equal(copyNumber({ source: "MY", code: 7 }), "My songs 7", "MY numbers are not padded");
   assert.equal(copyNumber({ source: "my", code: 7 }), "my 7", "only the exact tag");
   assert.equal(copyNumber({ source: "constructor", code: 7 }), "constructor 7", "no inherited names");
@@ -113,7 +115,6 @@ test("a copy line: format, songbook + number as the filename spells it, the arti
   assert.equal(copyFormat(records[0]), "MIDI");
   assert.equal(copyFormat({ kind: "video" }), "Video");
   assert.equal(copyFormat({ kind: "youtube" }), "");
-  assert.deepEqual(NUMBER_DIGITS, { SBA: 5, SBB: 5, SBC: 6 });
   assert.equal(copyNumber(records[0]), "Songbook A 05973");
   assert.equal(copyNumber(records[2]), "Songbook B 00001");
   assert.equal(copyNumber(records[6]), "MIDI 1686", "MIDI numbers are not padded");

@@ -98,7 +98,7 @@ process.stdout.write(JSON.stringify({ host: view(host.library, (r) => at.get(r))
 """
 
 
-def group_in_threes(files, answers, progress=None):
+def group_in_threes(files, answers, progress=None, *, songbooks=None):
     """fake_group() with every three songs merged into one (the sample has 16 files, nearly all by
     different artists), so the library has songs with several copies — song_catalog then ranks them
     by plays-first — plus a version, show, keywords and a featured artist on the first song, so
@@ -183,13 +183,16 @@ class TestRows(CompactTest):
         self.assertEqual(list(body)[:2], ["v", "rev"])
         self.assertEqual(body["kinds"], KINDS)
         self.assertEqual(body["cols"], ["code", "name", "artist", "source", "kind", "lang"])
-        self.assertEqual(body["sources"][:5], ["", "SBA", "SBB", "SBC", "MIDI"])
+        met = list(dict.fromkeys([""] + [f["source"] for f in doc["files"]]))
+        self.assertEqual(body["sources"], met, "\"\" first, then every tag as the files meet it")
+        self.assertEqual(body["songbooks"], doc["songbooks"]["books"], "the library's songbooks ride along")
         self.assertEqual(body["langs"][0], "")
         self.assertEqual(len(body["rows"]), len(doc["files"]))
         self.assertEqual([r[1] for r in body["rows"]], [f["name"] for f in doc["files"]])
         for values in (body["sources"], body["langs"]):
             self.assertEqual(len(values), len(set(values)), "each value once")
-        self.assertEqual(sorted(body), sorted(["v", "rev", "sources", "kinds", "langs", "cols", "rows"]),
+        self.assertEqual(sorted(body), sorted(["v", "rev", "sources", "kinds", "langs", "cols", "rows",
+                                               "songbooks"]),
                          "phase 1: exactly the body of before M7, no songs keys")
 
     def test_row_i_decodes_to_record_i(self):
@@ -407,7 +410,7 @@ class TestHttp(CompactTest):
         # The answer the route gave before song packs with no catalogues at all: 200 and no rows
         # (catalog.js then shows the host's own state; the phone an empty list).
         # (No song-catalog.json: no songs either, so no songs keys — M7.)
-        empty = {"v": 1, "sources": ["", "SBA", "SBB", "SBC", "MIDI"], "kinds": KINDS,
+        empty = {"v": 1, "sources": [""], "kinds": KINDS,
                  "langs": [""], "cols": ["code", "name", "artist", "source", "kind", "lang"], "rows": []}
         status, h, body = self.compact()
         self.assertEqual(status, 200)

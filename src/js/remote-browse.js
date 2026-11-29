@@ -22,6 +22,7 @@
  */
 import { buildArtistIndex, songsByArtist, filterArtists, UNKNOWN_ARTIST, UNKNOWN_ARTIST_LABEL } from "./library-browse.js";
 import { groupArtistIndex, groupsByArtist, searchGroups } from "./song-groups.js";
+import { songbookName, numberDigits } from "./songbooks.js";
 
 /** The Search tab's sub-tabs, in order. */
 export const SEARCH_TABS = Object.freeze(["all", "artists"]);
@@ -123,19 +124,6 @@ export const ALSO_SUNG_MAX = 8;
 /** A copy's format as the sheet names it. */
 export const FORMAT_LABEL = Object.freeze({ midi: "MIDI", audio: "Audio", video: "Video" });
 
-/**
- * How many digits a songbook prints its numbers with: as its filenames do (the real library's
- * SBA and SBB files are "05973 - …", SBC's "000400 - …"; MIDI's are not padded).
- */
-export const NUMBER_DIGITS = Object.freeze({ SBA: 5, SBB: 5, SBC: 6 });
-
-/**
- * A songbook as a copy line names it ("Songbook A" …, "My songs" for your own; an
- * unlisted tag as itself) — the TV sheet's table (ui/song-sheet.js SONGBOOK_NAME), so both screens
- * print the same line.
- */
-export const SONGBOOK_NAME = Object.freeze({ MY: "My songs", SBA: "Songbook A", SBB: "Songbook B", SBC: "Songbook C" });
-
 /** Pure: is this list item a song (a group of buildGroups) rather than a record? */
 export function isGroup(item) {
   return !!item && typeof item === "object" && Array.isArray(item.copies);
@@ -166,18 +154,19 @@ export function copyFormat(record) {
 }
 
 /**
- * Pure: a copy's songbook and number as its filename spells them — "SBA 05973", "MIDI 1686",
- * "SBC 000400"; the songbook alone when it has no number ("My songs"), the number alone when it
- * has no songbook, "" for neither. Songbook "MY" prints as "My songs" (M8). The plan's sheet mockup
- * shows these (Rae approved them for the copies list, though song rows print no numbers since 24 Nov).
+ * Pure: a copy's songbook and number as the library declares them (songbooks.js) — "Songbook A 05973",
+ * "MIDI 1686": the songbook's name (an unlisted tag as itself) and the number padded to the
+ * songbook's digits (none for a songbook that sets no digits); the songbook alone when it has no
+ * number ("My songs"), the number alone when it has no songbook, "" for neither. The TV sheet's copy
+ * line (ui/song-sheet.js copyFacts) names songbooks the same way.
  */
 export function copyNumber(record) {
   if (!record || typeof record !== "object") return "";
   const source = typeof record.source === "string" ? record.source : "";
   const code = record.code === "" || record.code == null ? "" : String(record.code);
-  const digits = NUMBER_DIGITS[source];
+  const digits = numberDigits(source);
   const num = digits && /^\d+$/.test(code) ? code.padStart(digits, "0") : code;
-  const book = Object.prototype.hasOwnProperty.call(SONGBOOK_NAME, source) ? SONGBOOK_NAME[source] : source;
+  const book = songbookName(source);
   return [book, num].filter(Boolean).join(" ");
 }
 

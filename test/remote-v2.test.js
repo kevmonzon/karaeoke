@@ -587,7 +587,7 @@ test("the phone has no number pad and its rows print no song numbers", () => {
   assert.doesNotMatch(js, /src-chip|el\("span", "code"|#\$\{/, "no dial code, songbook chip or #number on screen");
   assert.doesNotMatch(css, /\.numpad|\.pad-toggle|\.src-chip|\.song \.code|\.song \.num\b/);
   // The number tier stays: digits typed into the field still find songs by number.
-  assert.match(js, /orderNumberMatches\(catalog\.lookupCode\(normalizeCode\(q\), "all"\), SOURCES\)/);
+  assert.match(js, /orderNumberMatches\(catalog\.lookupCode\(normalizeCode\(q\), "all"\), numberOrder\(\)\)/);
   // M7: numbers reach the screen only through the sheet's copies list.
   assert.equal(js.split("copyLineText(").length - 1, 1, "one caller: drawCopies");
   assert.ok(js.indexOf("copyLineText(") > js.indexOf("function drawCopies("), "inside the sheet's copies list");

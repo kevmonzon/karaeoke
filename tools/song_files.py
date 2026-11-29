@@ -9,16 +9,17 @@ access here except through the `read` callable handed to mp4_tracks(). Stdlib on
 NAMING  [number - ]Artist - Title[ (Version)][ - genre - SONGBOOK].ext
   * The separator is exactly " - " (space, hyphen, space). A hyphen without spaces belongs to the
     name (Jay-Z, Gloc-9, 21-Savage).
-  * SONGBOOK is the last field, only in exact capitals: SBA, SBB, SBC, MIDI, MY. Surrounding
-    spaces are ignored. "Midi" or "sba" is part of the title.
+  * SONGBOOK is the last field, only in exact capitals, and only a tag the library knows: MY, MIDI
+    and every songbook the library declares in DATA_DIR/songbooks.json (songbooks.py). Surrounding
+    spaces are ignored. With SBA declared, "x - SBA" ends in a tag; "Midi" or "sba" is part of the
+    title, and so is any capitals the library does not declare.
   * A leading all-digit field is the dial number only when at least two more fields follow it in
     the stem (a songbook tag counts as a field): "00099 - Bosom Buddies - SBA" -> number 99;
     "311 - Amber" -> artist 311, title Amber.
-  * SBC / MIDI with >= 3 fields left: artist - title… - genre (the genre is the last field).
+  * A songbook with a genre field (MIDI always; a declared one with genre_field) with >= 3 fields
+    left: artist - title… - genre (the genre is the last field).
     Any other case with >= 2 fields left: artist - title… (everything after the artist is the title).
     One field left: title only, no artist.
-  * Every name in the library on 29 Nov 2026 read exactly as the three catalog builders before
-    song packs read it (proven on the real library in M2, by a check retired with the builders).
 
 PAIRING  (pair_files, one folder of one source at a time — never across folders or sources)
   Files whose names differ only in the extension belong together.
@@ -29,7 +30,7 @@ PAIRING  (pair_files, one folder of one source at a time — never across folder
     lyrics alone (.lrc .vtt .srt .txt)       -> not a song: a "problem" notice
     anything else (.wma .avi .mkv .cdg …)    -> not supported: a "problem" notice
   Lyrics priority beside audio: .lrc > .kar/.mid/.midi > .vtt/.srt > .txt (ties by filename).
-  A .mid/.kar beside audio with no better lyrics IS that song's lyrics (today's SBB audio).
+  A .mid/.kar beside audio with no better lyrics IS that song's lyrics.
   A .mid/.kar not picked as lyrics stays its own MIDI song, with a "note".
   No file is dropped silently: every file becomes a song, the lyrics of a song, or a notice —
   except IGNORE_NAMES and hidden files (a name starting with "."), which are skipped.
@@ -42,9 +43,6 @@ from __future__ import annotations
 import os
 import struct
 import unicodedata
-
-SONGBOOK_TAGS = ("SBA", "SBB", "SBC", "MIDI", "MY")
-GENRE_SONGBOOKS = frozenset(("SBC", "MIDI"))       # the only songbooks whose names carry a genre
 
 MIDI_EXTS = (".mid", ".midi", ".kar")
 AUDIO_EXTS = (".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg", ".oga", ".opus", ".weba")
@@ -69,7 +67,6 @@ NOTICE_NO_PICTURE = "no picture track: played as audio"
 NOTICE_HEVC = "HEVC video: may not play on this machine"
 
 _SEP = " - "
-_TAG_SET = frozenset(SONGBOOK_TAGS)
 _MP4_READ_CAP = 64 * 1024 * 1024    # total bytes mp4_tracks() may ask `read` for
 _MP4_MAX_TOP_BOXES = 100000         # a wall of tiny top-level boxes is not a real file
 _HEVC_ENTRIES = (b"hvc1", b"hev1")
@@ -84,14 +81,15 @@ def norm_name(filename: str) -> str:
     return unicodedata.normalize("NFC", kept)
 
 
-def parse_name(filename: str) -> dict:
-    """Read one filename (no folder part) by the NAMING rules above.
+def parse_name(filename: str, songbooks) -> dict:
+    """Read one filename (no folder part) by the NAMING rules above. `songbooks` is the library's
+    songbooks.Songbooks (songbooks.BUILTIN knows only MY and MIDI); it is required.
 
     Returns {"code": int | None, "name": str, "artistName": str, "langName": str, "source": str}
       code       the dial number, None when there is none
       name       the title (re-joined with " - " when it had several fields), ends trimmed
       artistName "" when the name has no artist
-      langName   the genre field, read only before a SBC / MIDI tag, else ""
+      langName   the genre field, read only before the tag of a songbook with a genre field, else ""
       source     the songbook tag, or "" when the name carries none (the caller decides what an
                  untagged file in data/songs/ shows as, e.g. "MY")
     Always returns a dict (never None): a name with no number is still a song.
@@ -106,12 +104,12 @@ def parse_name(filename: str) -> dict:
 
     source = ""
     # A tag is the LAST field, so a stem needs a second field before one can be popped.
-    if len(fields) >= 2 and fields[-1].strip() in _TAG_SET:
+    if len(fields) >= 2 and fields[-1].strip() in songbooks.tags:
         source = fields[-1].strip()
         fields = fields[:-1]
 
     artist = lang = ""
-    if source in GENRE_SONGBOOKS and len(fields) >= 3:
+    if source in songbooks.genre and len(fields) >= 3:
         artist, name, lang = fields[0], _SEP.join(fields[1:-1]), fields[-1]
     elif len(fields) >= 2:
         artist, name = fields[0], _SEP.join(fields[1:])

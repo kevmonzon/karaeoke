@@ -38,10 +38,13 @@ sys.path.insert(0, os.path.join(ROOT, "test"))
 import sample_library as sl  # noqa: E402
 import song_catalog as sc  # noqa: E402
 import song_files as sf  # noqa: E402
+import songbooks  # noqa: E402
 import song_index as si  # noqa: E402
 from test_song_index import Lib, member, raw_zip  # noqa: E402
 
-DOC_KEYS = ["format", "built", "phase", "sources", "files", "songs", "artists", "notices"]
+SB = songbooks.parse(sl.SAMPLE_SONGBOOKS)       # the made-up library's songbooks
+
+DOC_KEYS = ["format", "built", "phase", "songbooks", "sources", "files", "songs", "artists", "notices"]
 FILE_KEYS = ["kind", "filename", "lyrics", "from", "folder", "rev", "lyrics_rev", "code", "name",
              "artistName", "langName", "source", "song", "length_s", "lyric_lines", "health",
              "content_hash", "flags"]
@@ -55,7 +58,7 @@ def sha12(data: bytes) -> str:
     return hashlib.sha1(data).hexdigest()[:12]
 
 
-def fake_group(files, answers, progress=None):
+def fake_group(files, answers, progress=None, *, songbooks=None):
     """A stand-in for song_groups.group(): one song per (artist, title), case-folded; one artist
     per spelling. Exactly the documented return shape, anchor and checks included."""
     if progress:
@@ -184,7 +187,7 @@ class TestDocument(unittest.TestCase):
                 lyrics = index.lookup(f["lyrics"])
                 self.assertEqual((lyrics.source, lyrics.folder, lyrics.rev),
                                  (f["from"], f.get("folder", ""), f["lyrics_rev"]), f["lyrics"])
-            parsed = sf.parse_name(f["filename"])
+            parsed = sf.parse_name(f["filename"], SB)
             for k in ("code", "name", "artistName", "langName"):
                 self.assertEqual(f[k], parsed[k], (f["filename"], k))
 
@@ -201,8 +204,8 @@ class TestDocument(unittest.TestCase):
             self.assertEqual(list(song), SONG_KEYS)
             self.assertNotIn("anchor", song)
             self.assertIn(song["plays_first"], song["copies"])
-            self.assertEqual(song["plays_first"], sc.plays_first(files, song["copies"]))
-            self.assertEqual(song["copies"], sc.ranked_copies(files, song["copies"]),
+            self.assertEqual(song["plays_first"], sc.plays_first(files, song["copies"], SB))
+            self.assertEqual(song["copies"], sc.ranked_copies(files, song["copies"], SB),
                              "copies are ranked by PLAYS FIRST (M7)")
             self.assertEqual(song["copies"][0], song["plays_first"])
             for c in song["copies"]:
@@ -235,7 +238,7 @@ class TestDocument(unittest.TestCase):
     def test_my_only_for_untagged_files_in_data_songs(self):
         files = by_filename(self.doc)
         for f in files.values():
-            tagged = sf.parse_name(f["filename"])["source"]
+            tagged = sf.parse_name(f["filename"], SB)["source"]
             if tagged:
                 self.assertEqual(f["source"], tagged)
             elif f["from"] == 0:
@@ -309,7 +312,7 @@ class TestPhases(unittest.TestCase):
             if state["phase"] == 2 and not caught:
                 caught.append(json.loads(read_catalog(root).decode("utf-8")))
 
-        def group(files, answers, progress=None):
+        def group(files, answers, progress=None, *, songbooks=None):
             self.assertTrue(caught, "phase 1 was written before group() ran")
             return fake_group(files, answers, progress)
 
@@ -588,7 +591,7 @@ def row(kind="midi", source="SBA", code=1, **extra):
 
 class TestPlaysFirst(unittest.TestCase):
     def first(self, *rows):
-        return sc.plays_first(list(rows), list(range(len(rows))))
+        return sc.plays_first(list(rows), list(range(len(rows))), SB)
 
     def test_not_broken_first(self):
         self.assertEqual(self.first(row("audio", "MY", 1, lyrics="a.lrc", health="broken"),
@@ -607,7 +610,7 @@ class TestPlaysFirst(unittest.TestCase):
 
     def test_songbook_order(self):
         order = ["MY", "SBA", "MIDI", "SBB", "SBC"]
-        self.assertEqual(list(sc.SONGBOOK_ORDER), order)
+        self.assertEqual(list(SB.plays_first), order, "the library's plays_first decides")
         for i, better in enumerate(order):
             for worse in order[i + 1:] + ["", "KPOP"]:
                 self.assertEqual(self.first(row(source=worse, code=1, lyric_lines=9),
@@ -637,15 +640,15 @@ class TestPlaysFirst(unittest.TestCase):
     def test_files_order_last(self):
         self.assertEqual(self.first(row(), row()), 0)
         files = [row()] * 6
-        self.assertEqual(sc.plays_first(files, [5, 2, 4]), 2)
+        self.assertEqual(sc.plays_first(files, [5, 2, 4], SB), 2)
         self.assertEqual(self.first(row(code=None), row(code=None)), 0)
 
     def test_ranked_copies_list_every_copy_in_plays_first_order(self):
         files = [row(), row("audio", "SBB", 5, lyrics="a"), row("midi", "SBA", 9, lyric_lines=3),
                  row("midi", "SBA", 2, lyric_lines=3), row("midi", "SBC", 1, lyric_lines=3)]
-        self.assertEqual(sc.ranked_copies(files, [0, 4, 3, 2, 1]), [1, 3, 2, 0, 4])   # songbook before lyrics
-        self.assertEqual(sc.ranked_copies(files, [4, 2])[0], sc.plays_first(files, [4, 2]))
-        self.assertEqual(sc.ranked_copies(files, []), [])
+        self.assertEqual(sc.ranked_copies(files, [0, 4, 3, 2, 1], SB), [1, 3, 2, 0, 4])   # songbook before lyrics
+        self.assertEqual(sc.ranked_copies(files, [4, 2], SB)[0], sc.plays_first(files, [4, 2], SB))
+        self.assertEqual(sc.ranked_copies(files, [], SB), [])
 
     def test_the_built_song_lists_its_copies_ranked(self):
         # files order puts the SBC copy first; PLAYS FIRST puts the SBA one (songbook order)
@@ -653,19 +656,19 @@ class TestPlaysFirst(unittest.TestCase):
         files = []
         for name in ("01 - Some Artist - Some Song - SBC.mid", "02 - Some Artist - Some Song - SBA.kar"):
             f = {"kind": "midi", "filename": name, "song": None, "lyric_lines": 9}
-            f.update(parse_name(name))
+            f.update(parse_name(name, SB))
             files.append(f)
         with tempfile.TemporaryDirectory() as tmp:
-            songs, _artists = sc._group(tmp, files, lambda *a: None)
+            songs, _artists = sc._group(tmp, files, lambda *a: None, songbooks=SB)
         self.assertEqual(len(songs), 1)
         self.assertEqual(songs[0]["copies"], [1, 0])
         self.assertEqual(songs[0]["plays_first"], 1)
 
     def test_always_one_of_the_copies(self):
         files = [row("audio", "MY", 1, lyrics="a")] + [row()] * 3
-        self.assertEqual(sc.plays_first(files, [1, 3]), 1, "the best file overall is not a copy")
+        self.assertEqual(sc.plays_first(files, [1, 3], SB), 1, "the best file overall is not a copy")
         with self.assertRaises(ValueError):
-            sc.plays_first(files, [])
+            sc.plays_first(files, [], SB)
 
 
 # ---------------------------------------------------------------- changed()
@@ -761,12 +764,13 @@ class TestAtomicWrite(unittest.TestCase):
         patch_group(self)
         sc.build(self.root)
         self.assertEqual(temp_files(self.root), [])
-        self.assertEqual(sorted(os.listdir(self.root)), [sc.CATALOG_NAME, "song_packs", "songs"])
+        self.assertEqual(sorted(os.listdir(self.root)),
+                         [sc.CATALOG_NAME, "song_packs", "songbooks.json", "songs"])
 
     def test_a_failing_phase_2_leaves_the_phase_1_file(self):
         phase1 = []
 
-        def group(files, answers, progress=None):
+        def group(files, answers, progress=None, *, songbooks=None):
             phase1.append(read_catalog(self.root))
             raise RuntimeError("grouping broke")
 
@@ -1072,6 +1076,8 @@ class TestManifestSongbook(unittest.TestCase):
             (self.NAMES[1], sl.MIDI_BYTES, True),
             (self.NAMES[2], sl.MIDI_BYTES + b"tj", True)])
         built = sc.build(lib.root, phase2=False)
+        self.notes = [n for n in built["notices"] if n["level"] == "note"
+                      and n["text"].startswith("the pack's songbook")]
         return by_filename(built), bad_manifest_notices(built)
 
     def sources(self, files):
@@ -1089,23 +1095,38 @@ class TestManifestSongbook(unittest.TestCase):
         self.assertEqual(self.sources(self.build()[0]), ["", "SBA", "SBC"])
         self.assertEqual(self.sources(self.build(songbook="")[0]), ["", "SBA", "SBC"])
 
-    def test_a_songbook_that_is_not_a_tag_is_a_malformed_manifest(self):
-        for value in ("KPOP", "my", " MY", 5, None, ["MY"], True):
+    def test_a_songbook_that_is_not_a_string_is_a_malformed_manifest(self):
+        for value in (5, None, ["MY"], True):
             with self.subTest(value=value):
                 files, problems = self.build(songbook=value)
                 self.assertEqual(len(problems), 1)
                 self.assertEqual(self.sources(files), ["", "SBA", "SBC"])
                 self.assertNotIn("health", files[self.NAMES[0]], "no facts from that pack")
 
-    def test_manifest_facts_refuses_a_bad_songbook_too(self):
+    def test_a_songbook_the_library_does_not_declare_is_one_note_and_the_facts_stay(self):
+        for value in ("KPOP", "my", " MY"):
+            with self.subTest(value=value):
+                files, problems = self.build(songbook=value)
+                self.assertEqual(problems, [], "not a malformed manifest")
+                self.assertEqual(self.sources(files), ["", "SBA", "SBC"], "its untagged files have none")
+                self.assertEqual(files[self.NAMES[0]]["health"], "ok", "the pack's facts are used")
+                self.assertEqual(self.notes, [{"level": "note", "path": "song_packs/2026-11-29-my-songs.zip",
+                                               "text": sc.NOTICE_UNKNOWN_SONGBOOK.format(tag=value)}])
+
+    def test_manifest_facts_refuses_only_a_songbook_that_is_not_a_string(self):
         # tools/pack.py verify checks a pack's song list with _manifest_facts
         self.assertEqual(sc._manifest_facts({"format": 1, "songbook": "MY", "files": []}), {})
+        self.assertEqual(sc._manifest_facts({"format": 1, "songbook": "KPOP", "files": []}), {})
         with self.assertRaises(ValueError):
-            sc._manifest_facts({"format": 1, "songbook": "KPOP", "files": []})
-        self.assertEqual(sc._manifest_songbook({"format": 1}), "")
-        self.assertEqual(sc._manifest_songbook({"songbook": "MY"}), "MY")
-        self.assertEqual(sorted(t for t in sf.SONGBOOK_TAGS if sc._manifest_songbook({"songbook": t})),
-                         sorted(sf.SONGBOOK_TAGS))
+            sc._manifest_facts({"format": 1, "songbook": 5, "files": []})
+        self.assertEqual(sc._manifest_songbook({"format": 1}, SB), ("", None))
+        self.assertEqual(sc._manifest_songbook({"songbook": ""}, SB), ("", None))
+        self.assertEqual(sc._manifest_songbook({"songbook": "MY"}, SB), ("MY", None))
+        self.assertEqual(sc._manifest_songbook({"songbook": "SBA"}, SB), ("SBA", None))
+        self.assertEqual(sc._manifest_songbook({"songbook": "SBA"}, songbooks.BUILTIN), ("", "SBA"))
+        self.assertEqual(sc._manifest_songbook({"songbook": "KPOP"}, SB), ("", "KPOP"))
+        with self.assertRaises(ValueError):
+            sc._manifest_songbook({"songbook": 5}, SB)
 
     def test_data_songs_untagged_files_stay_my_whatever_a_pack_says(self):
         lib = Lib(self)

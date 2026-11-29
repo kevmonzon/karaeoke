@@ -42,7 +42,7 @@ offline after first-run setup.
 | 🎹 | **MIDI synthesis** via SpessaSynth (WebAssembly + AudioWorklet) — no external audio files per song |
 | 🖥️ | **Stage-first everywhere** — one full-screen stage on every device; Songs (with the queue as its last tab), Mixer and Settings slide in from the right, a quiet status line and corner buttons sit along the bottom, and a home screen (QR + room code) shows when nothing is playing |
 | 📜 | **Videoke lyrics** — two fixed rows that take turns, outlined text and a count-in after each break (or the classic smooth-scrolling column), with a per-syllable wipe parsed from each song's own MIDI meta events |
-| 🔎 | **Forgiving search** — typo-tolerant (≈ close matches), a number finds that number in **every songbook** (My songs, SBA, SBB, SBC, MIDI), plus **Artists** and **Rankings** tabs |
+| 🔎 | **Forgiving search** — typo-tolerant (≈ close matches), a number finds that number in **every songbook** (My songs, your own songbooks, MIDI), plus **Artists** and **Rankings** tabs |
 | 🎮 | **TV remote / D-pad / keyboard** — everything works with arrows, OK and Back alone; colour keys, media keys and number keys are shortcuts |
 | 🎙️ | **Live microphone** mixed with the music: echo, reverb, chorus, pitch-shift, **real-time auto-tune**, feedback/noise control, and a **latency calibration** |
 | 🏆 | **Score** — every note judged (PERFECT … MISS) against the song's own guide melody, three difficulties, a full-stage score card and a **leaderboard** |
@@ -173,6 +173,7 @@ and both are read **in place** (nothing is copied or unpacked):
 |---|---|
 | **`data/song_packs/`** | **Song packs** — ordinary `.zip` files of songs, made with `tools/pack.py` ([§5.3](#53-song-packs--datasong_packs)) |
 | **`data/songs/`** | **Your own song files**, loose, in any sub-folders you like — songbook **My songs** |
+| **`data/songbooks.json`** | Optional: **your songbooks** — the tags your filenames end in, what each is called on screen ([§5.2](#52-naming-a-song-file)) |
 
 After adding or removing songs, **rebuild the song list** ([§5.4](#54-rebuild-the-song-list)). To see
 first what the app will make of new files, **check** them ([§5.5](#55-check-files-first)); to turn
@@ -214,11 +215,44 @@ Examples: `05973 - Police - Roxanne - SBA.kar` · `1 - Bryan Chong - Tahan - Int
 - **number** (optional) is the videoke **dial number** — a leading all-digit field followed by at least
   two more fields (`311 - Amber` is artist *311*). It is not unique: the same number can exist in
   several songbooks, and a number search lists them all (§6).
-- **SONGBOOK** (optional) is the last field, in exact capitals: **SBA**, **SBB**, **SBC**,
-  **MIDI** or **MY**. An untagged file in `data/songs/` is in **MY**, shown as **My songs** (and it
-  stays My songs when Pack my songs packs it). A number search lists the songbooks in order — My
-  songs first, then SBA, SBB, SBC, MIDI — and typing a songbook's name finds its songs. Only
-  SBC and MIDI names carry a **genre** before it (`… - OPM - MIDI`).
+- **SONGBOOK** (optional) is the last field, in exact capitals: **MIDI**, **MY**, or a songbook
+  you declare in `data/songbooks.json` (below). An untagged file in `data/songs/` is in **MY**, shown
+  as **My songs** (and it stays My songs when Pack my songs packs it). Any other last field is part
+  of the title. Typing a songbook's tag finds its songs. MIDI names, and those of a songbook declared
+  with `genre_field`, carry a **genre** before it (`… - OPM - MIDI`).
+
+#### Your songbooks: `data/songbooks.json`
+
+The app knows two songbooks by itself, **MY** and **MIDI**. Declare the others your files use in
+`data/songbooks.json` (optional, git-ignored like the rest of your library), then rebuild the song list:
+
+```json
+{
+  "format": 1,
+  "songbooks": [
+    {"tag": "SBA", "name": "Songbook A", "number_digits": 5},
+    {"tag": "SBB", "name": "Songbook B", "number_digits": 5, "audio_title_junk": true},
+    {"tag": "SBC", "name": "Songbook C", "number_digits": 6, "genre_field": true}
+  ],
+  "plays_first":  ["MY", "SBA", "MIDI", "SBB", "SBC"],
+  "number_order": ["MY", "SBA", "SBB", "SBC", "MIDI"]
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `tag` | what the filenames end in: capitals and digits, a capital first, at most 16 (not MY or MIDI) |
+| `name` | how the screen names it — a copy reads *Songbook A 05973* (default: the tag) |
+| `number_digits` | the phone shows that songbook's numbers with this many digits, `05973` (1–9; default: as stored) |
+| `genre_field` | `true`: a name with three fields left reads *artist - title - genre* |
+| `audio_title_junk` | `true`: an audio file's title loses up to 3 stray characters before its first letter |
+| `plays_first` | a song's copies, best first, by songbook (after "not broken" and "a recording before MIDI", §6) |
+| `number_order` | the order a number search lists the songbooks in |
+
+Both lists are optional; a tag they leave out follows the ones they name (default: MY, your
+songbooks in the file's order, MIDI). A file that breaks a rule is listed under Settings → 📚 Library
+as a problem, and the song list is built with MY and MIDI only. Editing the file shows the
+*your songs changed* hint, like adding songs.
 
 ### 5.3 Song packs → `data/song_packs/`
 
@@ -370,9 +404,9 @@ Open **Songs** (the 🔍 panel button, **F1**, **S**, **/**, the Red key — or 
 number).
 - **Search** by number, title, artist or language. Results come in up to three groups, always in
   this order:
-  1. **A number** (digits only) lists every song with exactly that number in **every songbook** —
-     My songs first, then SBA, SBB, SBC and MIDI (leading zeros don't matter: `00123` finds
-     123) — then the numbers that start with it.
+  1. **A number** (digits only) lists every song with exactly that number in **every songbook**,
+     in your `number_order` (default: My songs, your songbooks, MIDI), then the numbers that start
+     with it. Leading zeros don't matter: `00123` finds 123.
   2. **Exact matches** — one row per song: every word you typed found in its title, version or
      artist (those first), or in one of its copies' names, its songbook or language, or the song's
      **keywords** — its show, other titles, genre, writers. A song found through a keyword says why
@@ -400,8 +434,8 @@ number).
   double-click does *not* play — Play now is one tap in the sheet. The row's own **★** and **＋**
   still act directly.
 - **Copies.** For a song with several copies the sheet lists them — format (MIDI / Audio / Video),
-  songbook and number (e.g. "Songbook A 05973"; your own songs as "My songs"),
-  length — best first: not broken, a real recording before MIDI, then songbook
+  songbook and number (the songbook by its name in `data/songbooks.json`, e.g. "Songbook A 05973";
+  your own songs as "My songs"), length — best first: not broken, a real recording before MIDI, then songbook
   order, lyrics, the lowest number. The first is marked **plays first**. Pick another (↑ from
   Reserve on a remote) and Reserve, Play next, Play now and Favorite use **that copy**; it then plays
   first for this song in this browser from now on. The sheet also lists **Other versions** of the
@@ -965,6 +999,7 @@ karaoke-clone/
 │   ├── serve-lan.sh          ← LAN launcher (+ Steam Deck kiosk mode)
 │   ├── pack.py               ← make, verify and list song packs (§5.3); the add-songs check and Pack my songs (§5.5, §5.6)
 │   ├── song_files.py         ← how a file name becomes a song: naming + pairing (§5.2)
+│   ├── songbooks.py          ← your songbooks: reads data/songbooks.json (§5.2)
 │   ├── song_index.py         ← every song file in data/song_packs/ + data/songs/, read in place
 │   ├── song_catalog.py       ← builds data/song-catalog.json (Settings → 📚 Library → Rebuild)
 │   ├── song_facts.py         ← a file's facts for the song list: length, lyric lines, health, content hash
@@ -980,6 +1015,7 @@ karaoke-clone/
 │   ├── songs/                ← your own song files, any sub-folders    [git-ignored]
 │   ├── song-catalog.json     ← the song list, built from both          [git-ignored]
 │   ├── review-answers.csv    ← optional: your own fixes to the review answers the packs carry [git-ignored]
+│   ├── songbooks.json        ← optional: your songbooks — tags, names, order (§5.2) [git-ignored]
 │   ├── .trash/               ← the originals Pack my songs moved, one folder per date (§5.6) [git-ignored]
 │   ├── bgv/                  ← background videos (you create it; sub-folders = categories)
 │   ├── bgphoto/              ← background photos (you create it; sub-folders = categories)

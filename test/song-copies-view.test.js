@@ -17,6 +17,7 @@ import { Catalog } from "../src/js/catalog.js";
 import { createChosenCopies } from "../src/js/song-groups.js";
 import { createLibraryView, searchTiers, songTotal } from "../src/js/library-view.js";
 import { BACK_ROW } from "../src/js/library-ui.js";
+import { SAMPLE_SONGBOOKS } from "./sample-songbooks.js";
 
 // --- fixture ------------------------------------------------------------------------------------
 // One "files" entry per copy, then the songs over them (copies ranked: the first plays first).
@@ -59,8 +60,8 @@ function doc(phase) {
     kind: "midi", filename, from: 0, rev: `r${i}`, langName: "", song: null, ...f,
   }));
   return phase === 2
-    ? { format: 1, phase: 2, sources: [], files, songs: SONGS, artists: ARTISTS, notices: [] }
-    : { format: 1, phase: 1, sources: [], files, songs: null, artists: null, notices: [] };
+    ? { format: 1, phase: 2, sources: [], songbooks: { books: SAMPLE_SONGBOOKS }, files, songs: SONGS, artists: ARTISTS, notices: [] }
+    : { format: 1, phase: 1, sources: [], songbooks: { books: SAMPLE_SONGBOOKS }, files, songs: null, artists: null, notices: [] };
 }
 
 async function loadCatalog(phase = 2, c = new Catalog()) {

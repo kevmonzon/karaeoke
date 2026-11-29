@@ -16,7 +16,10 @@ import {
   UNKNOWN_ARTIST, UNKNOWN_ARTIST_LABEL,
   artistKey, buildArtistIndex, songsByArtist, filterArtists,
 } from "../src/js/library-browse.js";
-import { SOURCES } from "../src/js/catalog.js";
+import { setSongbooks, numberOrder } from "../src/js/songbooks.js";
+import { SAMPLE_SONGBOOKS } from "./sample-songbooks.js";
+
+setSongbooks(SAMPLE_SONGBOOKS);
 
 let nextId = 0;
 /** A catalogue-shaped record. */
@@ -188,7 +191,7 @@ test("scale: 121,000 songs index into the right shape, and one artist's songs co
     if (rand() < 0.05) artist = artist.toUpperCase();
     if (rand() < 0.02) artist = ` ${artist}  `;
     const kind = rand() < 0.9 ? "midi" : rand() < 0.5 ? "audio" : "video";
-    const source = kind === "video" && rand() < 0.5 ? "" : pickOf(SOURCES);
+    const source = kind === "video" && rand() < 0.5 ? "" : pickOf(numberOrder());
     const code = rand() < 0.01 ? "" : Math.floor(rand() * 60000);
     songs[i] = { code, name: title, artistName: artist, kind, source, id: `${kind}:${i}` };
   }

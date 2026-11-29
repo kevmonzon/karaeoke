@@ -21,6 +21,10 @@ import {
   checkSummaryText, checkPhaseText, checkFileLines, checkProblemText, checkErrorText, nameText,
   readText, listText, requestCheck, initLibrarySettings, REPORT_ROWS, NOT_HERE_TEXT, CHECK_EMPTY_TEXT,
 } from "../src/js/library-settings.js";
+import { setSongbooks } from "../src/js/songbooks.js";
+import { SAMPLE_SONGBOOKS } from "./sample-songbooks.js";
+
+setSongbooks(SAMPLE_SONGBOOKS);
 
 const STATUS = Object.freeze({
   ok: true, exists: true, phase: 2, built: "2026-11-29T14:02:31+08:00", files: 10, songs: 8, artists: 5,
