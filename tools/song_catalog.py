@@ -12,6 +12,7 @@ DOCUMENT (format 1; compact JSON: no indentation, separators (",", ":"), ensure_
    "sources": SongIndex.sources,
    "files":   [{"kind": "midi" | "audio" | "video", "filename": str, "lyrics": str (only when paired),
                 "from": int (index into sources), "folder": str (only when not ""), "rev": str,
+                "lyrics_rev": str,          # the paired lyrics file's rev; only with "lyrics" (M5)
                 "code": int | null, "name": str, "artistName": str, "langName": str,
                 "source": str,              # songbook tag; an untagged file in data/songs/ -> "MY"
                 "song": int | null,         # index into songs; null in phase 1
@@ -216,6 +217,8 @@ def _folder_files(index, sources, group, facts, notices) -> list:
         if folder:
             rec["folder"] = folder
         rec["rev"] = entry.rev
+        if song["lyrics"]:
+            rec["lyrics_rev"] = by_name[song["lyrics"]].rev
         rec["code"] = parsed["code"]
         rec["name"] = parsed["name"]
         rec["artistName"] = parsed["artistName"]

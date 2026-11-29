@@ -8,7 +8,7 @@
  * Attribution is not persisted: who queued what belongs to tonight, not to the browser.
  */
 import { jsonStore } from "./store.js";
-import { resolveSongRef } from "./catalog.js";
+import { resolveSongRef, keptRefs } from "./catalog.js";
 
 export const SESSION_KEY = "karaeoke.session.v1";
 const MAX_RECENT = 40;
@@ -20,9 +20,18 @@ export function createSession({ catalog, storage } = {}) {
   return {
     get recent() { return recent; },
 
-    /** Write the current state. The queue's ids are passed in — the queue owns that list. */
+    /**
+     * Write the current state. The queue's ids are passed in — the queue owns that list.
+     * Saved ids that no longer resolve (old ids, a missing file) are kept after the shown ones,
+     * hidden, so a save never erases them (catalog.js keptRefs).
+     */
     save(queueIds) {
-      store.write({ queue: queueIds, recent });
+      const old = store.read();
+      const was = old && typeof old === "object" ? old : {};
+      store.write({
+        queue: [...queueIds, ...keptRefs(catalog, was.queue, queueIds)],
+        recent: [...recent, ...keptRefs(catalog, was.recent, recent)],
+      });
     },
 
     /** Move a song to the front of "recently played". Caller persists. */

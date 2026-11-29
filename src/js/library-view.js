@@ -23,7 +23,7 @@
  * and the sort select are gone (2026-11-24): every list shows every song, in Relevance order.
  */
 import { jsonStore } from "./store.js";
-import { Catalog, resolveSongRef, SOURCES, normalizeCode } from "./catalog.js";
+import { Catalog, resolveSongRef, keptRefs, SOURCES, normalizeCode } from "./catalog.js";
 import { orderNumberMatches, mergeTiers } from "./search-core.js";
 import { buildArtistIndex, songsByArtist, filterArtists } from "./library-browse.js";
 import { BACK_ROW } from "./library-ui.js";
@@ -168,7 +168,9 @@ export function createLibraryView({
     favorites = new Set(ids);
   }
   function saveFavorites() {
-    favoritesStore.write([...favorites]);
+    // Saved ids that don't resolve (old ids, a missing file) stay stored, hidden (keptRefs).
+    const ids = [...favorites];
+    favoritesStore.write([...ids, ...keptRefs(catalog, favoritesStore.read(), ids)]);
     persistYoutubeCache(); // a starred YouTube song must keep its pointer so it resolves on reload
   }
 

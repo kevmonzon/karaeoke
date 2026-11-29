@@ -192,8 +192,21 @@ test("Catalog.fileUrl: a videos/ path encodes the same way", () => {
   );
 });
 
-// --- Catalog.load (merge MIDI + video, stable ids) --------------------------
+// --- Catalog.load (song-catalog.json, stable ids) ---------------------------
 // Stub global fetch so load() can be exercised without a server.
+// The catalogue as data/song-catalog.json holds it (song packs M5): one "files" entry per record,
+// in the order given (kind from `type`, filename = the base name of `file`).
+function songCatalog(...lists) {
+  const files = lists.flat().map((r, i) => ({
+    kind: String(r.type || "MIDI").toLowerCase(), filename: r.file.split("/").pop(),
+    ...(r.lyrics ? { lyrics: r.lyrics.split("/").pop() } : {}),
+    from: 0, rev: `r${i}`, code: r.code === "" ? null : r.code, name: r.name,
+    artistName: r.artistName ?? "", langName: r.langName ?? "",
+    ...("source" in r ? { source: r.source } : {}), song: null,
+  }));
+  return { format: 1, built: "2026-11-29T12:00:00+08:00", phase: 1, sources: [], files,
+           songs: null, artists: null, notices: [] };
+}
 function stubFetch(map) {
   const prev = global.fetch;
   global.fetch = async (url) => {
@@ -204,65 +217,62 @@ function stubFetch(map) {
   return () => { global.fetch = prev; };
 }
 
-test("Catalog.load: merges MIDI + video and tags kind/id (collision-safe)", async () => {
+test("Catalog.load: MIDI + video files, tagged kind/id (collision-safe)", async () => {
   const restore = stubFetch({
-    "/catalog.json": [
+    "/song-catalog.json": songCatalog([
       { code: 1, name: "A", artistName: "X", langName: "OPM", type: "MIDI", file: "kar_raw/1.mid" },
-    ],
-    "/catalog-video.json": [
       { code: 1, name: "V", artistName: "Y", langName: "Intl", type: "VIDEO", file: "videos/1.mp4" },
-    ],
+    ]),
   });
   const c = new Catalog();
   const n = await c.load();
   restore();
   assert.equal(n, 2);
-  assert.equal(c.getById("midi:1").name, "A");
-  assert.equal(c.getById("video:1").name, "V");
-  assert.equal(c.getById("midi:1").kind, "midi");
-  assert.equal(c.getById("video:1").kind, "video");
+  assert.equal(c.getById("midi:1.mid").name, "A");
+  assert.equal(c.getById("video:1.mp4").name, "V");
+  assert.equal(c.getById("midi:1.mid").kind, "midi");
+  assert.equal(c.getById("video:1.mp4").kind, "video");
   assert.equal(c.get(1).kind, "midi"); // first match wins on a shared code
 });
 
 test("Catalog.load: blank-code videos get distinct file-based ids (no clobber)", async () => {
   const restore = stubFetch({
-    "/catalog.json": [],
-    "/catalog-video.json": [
+    "/song-catalog.json": songCatalog([
       { code: "", name: "Clip A", artistName: "", langName: "", type: "VIDEO", file: "videos/Clip A.mp4" },
       { code: "", name: "Clip B", artistName: "", langName: "", type: "VIDEO", file: "videos/Clip B.mp4" },
-    ],
+    ]),
   });
   const c = new Catalog();
   const n = await c.load();
   restore();
   assert.equal(n, 2);
-  assert.equal(c.getById("video:videos/Clip A.mp4").name, "Clip A");
-  assert.equal(c.getById("video:videos/Clip B.mp4").name, "Clip B");
+  assert.equal(c.getById("video:Clip A.mp4").name, "Clip A");
+  assert.equal(c.getById("video:Clip B.mp4").name, "Clip B");
   assert.notEqual(c.songs[0].id, c.songs[1].id); // distinct despite both blank codes
   assert.equal(c.get(""), undefined); // blank codes aren't dialable
 });
 
 test("Catalog.load: songs that SHARE a dial code are all kept, with distinct ids", async () => {
   const restore = stubFetch({
-    "/catalog.json": [
+    "/song-catalog.json": songCatalog([
       { code: 5, name: "A", type: "MIDI", file: "kar_raw/5 - X - A.mid" },
       { code: 5, name: "B", type: "MIDI", file: "kar_raw/5 - Y - B.mid" },
-    ],
+    ]),
   });
   const c = new Catalog();
   const n = await c.load();
   restore();
   assert.equal(n, 2);                            // BOTH kept — no drop on a shared code
   assert.equal(c.search("5").length, 2);         // both searchable by that code
-  assert.equal(c.getById("midi:5").name, "A");   // first keeps the plain kind:code id (back-compat)
-  assert.equal(c.getById("midi:kar_raw/5 - Y - B.mid").name, "B"); // dupe → file-path id
+  assert.equal(c.getById("midi:5 - X - A.mid").name, "A");   // ids are kind + filename (M5)
+  assert.equal(c.getById("midi:5 - Y - B.mid").name, "B");   // so a shared code never collides
   assert.notEqual(c.songs[0].id, c.songs[1].id); // distinct → highlight/favorites/session work
   assert.equal(c.get(5).name, "A");              // numeric dial-search resolves to the first match
 });
 
 // --- Catalog.search (token-AND across fields + ranking) ---------------------
 async function loadCatalog(songs) {
-  const restore = stubFetch({ "/catalog.json": songs });
+  const restore = stubFetch({ "/song-catalog.json": songCatalog(songs) });
   const c = new Catalog();
   await c.load();
   restore();
@@ -304,15 +314,20 @@ test("Catalog.search: numeric query is a dial-code prefix; empty → all", async
   assert.equal(c.search("").length, 2);               // empty → all
 });
 
-test("Catalog.load: a missing/invalid video catalog is non-fatal", async () => {
-  const restore = stubFetch({
-    "/catalog.json": [{ code: 5, name: "Solo", type: "MIDI", file: "kar_raw/5.mid" }],
-  }); // no /catalog-video.json → 404
+test("Catalog.load: a library of one kind loads; a missing song catalog throws a 404", async () => {
+  // (M5: the three catalogues, two of them optional, are one required document now.)
+  let restore = stubFetch({
+    "/song-catalog.json": songCatalog([{ code: 5, name: "Solo", type: "MIDI", file: "kar_raw/5.mid" }]),
+  }); // no video or audio files
   const c = new Catalog();
   const n = await c.load();
   restore();
   assert.equal(n, 1);
-  assert.equal(c.getById("midi:5").id, "midi:5");
+  assert.equal(c.getById("midi:5.mid").id, "midi:5.mid");
+  restore = stubFetch({}); // not built yet → 404
+  await assert.rejects(c.load(), (e) => e.status === 404);
+  restore();
+  assert.equal(c.songs.length, 1, "a failed load keeps the songs it had");
 });
 
 // --- Catalog.makeYoutubeRecord + addExternal --------------------------------
@@ -562,21 +577,21 @@ test("Catalog.lyricsUrl: percent-encodes the sidecar path; null when absent", ()
   assert.equal(Catalog.lyricsUrl({ lyrics: null }), null);
 });
 
-// --- Catalog.load merges the 3rd (audio) catalog ----------------------------
-test("Catalog.load: merges the audio catalog, tags kind/id audio:<code>, keeps lyrics", async () => {
+// --- Catalog.load: audio files -----------------------------------------------
+test("Catalog.load: audio files, tagged kind/id audio:<filename>, keep their lyrics", async () => {
   const restore = stubFetch({
-    "/catalog.json": [{ code: 1, name: "M", type: "MIDI", file: "kar_raw/1.mid" }],
-    "/catalog-audio.json": [
+    "/song-catalog.json": songCatalog([
+      { code: 1, name: "M", type: "MIDI", file: "kar_raw/1.mid" },
       { code: 1, name: "A", type: "AUDIO", file: "audio_lyrics/1.mp3", lyrics: "audio_lyrics/1.lrc" },
-    ],
+    ]),
   });
   const c = new Catalog();
   const n = await c.load();
   restore();
   assert.equal(n, 2);
-  assert.equal(c.getById("audio:1").kind, "audio");
-  assert.equal(c.getById("audio:1").lyrics, "audio_lyrics/1.lrc");
-  assert.equal(c.getById("midi:1").name, "M");   // MIDI + AUDIO share code 1, distinct ids
+  assert.equal(c.getById("audio:1.mp3").kind, "audio");
+  assert.equal(c.getById("audio:1.mp3").lyrics, "song/1.lrc");
+  assert.equal(c.getById("midi:1.mid").name, "M");   // MIDI + AUDIO share code 1, distinct ids
   assert.equal(c.get(1).kind, "midi");           // MIDI still wins numeric lookup
 });
 

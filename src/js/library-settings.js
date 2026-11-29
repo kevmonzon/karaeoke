@@ -14,6 +14,10 @@
  * Polling: once at app start (a small dot on the gear when the songs changed), on opening
  * Settings, every 2 s while a build runs, and every 60 s while Settings stays open.
  * The app never rebuilds on its own.
+ *
+ * When a rebuild this page started has finished (no build running, phase 2, no error), a line
+ * "Song list rebuilt." with a Reload button shows under the button (M5): the song list in use is
+ * the one loaded at start, and Reload loads the new one. There is no live re-index.
  */
 
 export const POLL_BUILDING_MS = 2000;
@@ -21,6 +25,8 @@ export const POLL_OPEN_MS = 60000;
 export const NOTICES_SHOWN = 200;
 export const CHANGED_HINT = "Your songs changed since the last build.";
 export const GEAR_CHANGED_TITLE = "Settings: your songs changed since the last build";
+export const REBUILT_TEXT = "Song list rebuilt.";
+export const RELOAD_LABEL = "Reload";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const defaultFetch = (...a) => globalThis.fetch(...a);
@@ -154,13 +160,15 @@ export async function requestRebuild({ fetchFn = defaultFetch } = {}) {
  * Wire Settings → Library and the gear's dot. Resolves the controller, or null when the page has
  * no Library section. Elements (by id): #settings-panel (its "open" class says Settings is open),
  * #btn-settings, and inside the section #lib-summary, #lib-changed, #lib-progress, #lib-error,
- * #lib-rebuild, #lib-notices (a <details>), #lib-notices-count, #lib-notices-list.
+ * #lib-rebuild, #lib-notices (a <details>), #lib-notices-count, #lib-notices-list. The rebuilt
+ * line (#lib-rebuilt) is made here, beside #lib-rebuild, the first time it shows.
  * @param {object} [o]
  * @param {Document} [o.doc]
  * @param {Function} [o.fetchFn]
  * @param {(fn: Function, ms: number) => any} [o.setTimer]
  * @param {(t: any) => void} [o.clearTimer]
  * @param {Function} [o.Observer]  MutationObserver (absent: Settings is checked on each poll only)
+ * @param {() => void} [o.reload]  the Reload button's action (default location.reload())
  */
 export function initLibrarySettings({
   doc = globalThis.document,
@@ -168,6 +176,7 @@ export function initLibrarySettings({
   setTimer = (fn, ms) => setTimeout(fn, ms),
   clearTimer = (t) => clearTimeout(t),
   Observer = globalThis.MutationObserver,
+  reload = () => globalThis.location.reload(),
 } = {}) {
   const $ = (id) => (doc && typeof doc.getElementById === "function" ? doc.getElementById(id) : null);
   const el = {
@@ -184,6 +193,9 @@ export function initLibrarySettings({
   let noticesFor = null;          // the "built" whose notices the list shows
   let wasOpen = false;
   let message = "";               // a refused rebuild: shown until the next press or build
+  let startedHere = false;        // this page's Rebuild started the build that is running
+  let rebuilt = false;            // …and it finished: "Song list rebuilt." + Reload
+  let rebuiltLine = null;
 
   const isOpen = () => !!(el.panel && el.panel.classList && el.panel.classList.contains("open"));
   const show = (node, on) => { if (node) node.hidden = !on; };
@@ -201,6 +213,8 @@ export function initLibrarySettings({
       show(el.rebuild, !!(s && s.canRebuild === true));
       el.rebuild.disabled = !!(s && s.building);
     }
+    if (rebuilt) show(rebuiltEl(), true);
+    else show(rebuiltLine, false);
     const counts = s ? noticeCountText(s.problems, s.notes) : "";
     if (el.noticesCount) el.noticesCount.textContent = counts;
     show(el.notices, !!counts && !!(s && s.exists));
@@ -210,6 +224,30 @@ export function initLibrarySettings({
       else el.gear.removeAttribute("data-lib-changed");
       el.gear.title = dot ? GEAR_CHANGED_TITLE : gearTitle;
     }
+  }
+
+  /** The rebuilt line, made on first use and put after the Rebuild button (or the summary). */
+  function rebuiltEl() {
+    if (rebuiltLine) return rebuiltLine;
+    const line = doc.createElement("div");
+    line.id = "lib-rebuilt";
+    line.className = "hint sub";
+    line.setAttribute("role", "status");
+    const text = doc.createElement("span");
+    text.textContent = `${REBUILT_TEXT} `;
+    const button = doc.createElement("button");
+    button.type = "button";
+    button.className = "reset-btn";
+    button.textContent = RELOAD_LABEL;
+    button.addEventListener("click", () => reload());
+    line.appendChild(text);
+    line.appendChild(button);
+    const anchor = el.rebuild || el.summary;
+    const parent = anchor.parentNode;
+    if (parent && typeof parent.insertBefore === "function") parent.insertBefore(line, anchor.nextSibling);
+    else if (parent && typeof parent.appendChild === "function") parent.appendChild(line);
+    rebuiltLine = line;
+    return line;
   }
 
   async function loadNotices() {
@@ -247,6 +285,10 @@ export function initLibrarySettings({
         const was = status;
         status = await fetchStatus({ fetchFn });
         if (was && status && was.building && !status.building) message = "";
+        if (startedHere && status && status.ok === true && !status.building) {
+          startedHere = false;
+          rebuilt = status.phase === 2 && !status.error;
+        }
         render();
         if (el.notices && el.notices.open && isOpen()) await loadNotices();
       } catch (e) {
@@ -261,8 +303,9 @@ export function initLibrarySettings({
       if (el.rebuild.disabled) return;
       el.rebuild.disabled = true;
       message = "";
+      rebuilt = false;
       try {
-        await requestRebuild({ fetchFn });
+        if ((await requestRebuild({ fetchFn })) === "started") startedHere = true;
       } catch (e) {
         message = `Couldn't rebuild: ${(e && e.message) || e}`;
       }

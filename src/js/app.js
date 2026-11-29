@@ -19,7 +19,7 @@
  * its own module; this file wires them together.
  */
 
-import { Catalog, digitsOnly } from "./catalog.js";
+import { Catalog, digitsOnly, waitForSongList } from "./catalog.js";
 import { AudioEngine } from "./audio.js";
 import { EQ_BANDS, eqGainsFor, melodyLevel, melodyLevelSettings, nextMelodyLevel, melodyLevelLabel } from "./music-fx.js";
 import { createLoudnessMeter, createLoudnessStore, gainForDb, followGainDb } from "./loudness.js";
@@ -231,7 +231,7 @@ async function boot() {
   songSheet = createSongSheet({ el: $("ov-song"), onAction: onSheetAction });
   titleCard = createTitleCard({ el: $("title-card") });   // the videoke-style intro card (Rae, 2026-11-24)
   settingsUI = createSettingsUI({
-    settings, mic, onRebuild, onToggleMic: toggleMic, onCalibrate: openCalibration, onEraseAll: eraseAllData,
+    settings, mic, onToggleMic: toggleMic, onCalibrate: openCalibration, onEraseAll: eraseAllData,
     onExportData: exportAppData, onImportData: importAppData,
     // R35: Reset to defaults asks first (Cancel focused, Back = Cancel).
     confirmReset: () => overlays.confirm({
@@ -275,7 +275,7 @@ async function boot() {
   applyMusicFx();
 
   try {
-    const n = await catalog.load(settings.get("data.catalogUrl"), settings.get("data.videoCatalogUrl"), settings.get("data.audioCatalogUrl"));
+    const n = await loadSongList();
     setSongCount(n);
     durations.load(); // learned song lengths → queue ETA on the phones
     // "Tonight's recap" was removed (Rae, 2026-11-24): forget its stored log once.
@@ -291,7 +291,7 @@ async function boot() {
     // lengthen the task that paints the list. Close matches start once the index is ready.
     setTimeout(buildSearchIndex, 0);
   } catch (e) {
-    setStatus("Failed to load catalog.json — is the server running from the project root?", { error: true });
+    setStatus("Could not load the song list. Rebuild it in Settings → Library.", { error: true });
     console.error(e);
     songCountText = "No catalogue";   // the status line said "Loading…" for good (review R11)
     updateStatusLine();
@@ -2903,19 +2903,21 @@ function updateMelodyToggle() {
   updateStatusLine();
 }
 
-// Rebuild catalog.json from kar_raw/ (called by the settings-ui button).
-async function onRebuild() {
-  const res = await (await fetch("/api/rebuild-catalog", { method: "POST" })).json();
-  if (!res.ok) return { ok: false, error: res.error };
-  const n = await catalog.load(settings.get("data.catalogUrl"), settings.get("data.videoCatalogUrl"), settings.get("data.audioCatalogUrl"));
-  buildSearchIndex();   // BEFORE the re-render: no close query may reach the old list's index
-  renderBrowse();       // the tabs again, for the new catalogue
-  // The ACTIVE view again, on the new catalogue (its caches key on the catalog.songs array): the
-  // search, Recent / Favorites, the artist list or one artist's songs; nothing on Rankings.
-  libraryView.rerender($("search").value);
-  setSongCount(n);
-  showAdjust(`${n.toLocaleString()} songs loaded`);
-  return { ok: true, records: n };
+// The song list (song packs M5): data/song-catalog.json. The server builds it on its first start,
+// so a 404 means "not built yet": say so, wait for GET /api/library/status to say it exists (every
+// 2 s, up to 2 minutes), then load it. Any other failure, or a wait that ends without one, throws to
+// boot's catch.
+async function loadSongList() {
+  try {
+    return await catalog.load();
+  } catch (e) {
+    if (!e || e.status !== 404) throw e;
+  }
+  songCountText = "Building the song list…";
+  updateStatusLine();
+  setStatus("Building the song list…");
+  if (!(await waitForSongList())) throw new Error("the song list was not built");
+  return await catalog.load();
 }
 
 // The close-match index over every title + artist (search-client.js). Never awaited: the

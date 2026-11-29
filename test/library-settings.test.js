@@ -311,3 +311,57 @@ test("wiring: notices load when opened, as text, problems first, once per build"
   await h.tick();
   assert.equal(h.fetchFn.calls.filter((c) => c.url === "/api/library/notices").length, 1, "same build: not read again");
 });
+
+test("wiring: a rebuild started here that finishes shows \"Song list rebuilt.\" with Reload (M5)", async () => {
+  const { REBUILT_TEXT, RELOAD_LABEL } = await import("../src/js/library-settings.js");
+  let status = { ...STATUS };
+  let reply = { status: 409, body: { ok: false, error: "a rebuild is already running" } };
+  const h = harness(() => status, { "/api/library/rebuild": () => reply });
+  const section = fakeEl();
+  h.els["lib-rebuild"].parentNode = section;        // the line goes beside the button
+  await h.ctl.ready;
+  // Someone else's build (409) finishing is not one this page started: no line.
+  status = { ...STATUS, building: true };
+  await h.els["lib-rebuild"].fire("click");
+  await settle(h.ctl);
+  status = { ...STATUS };
+  await h.tick();
+  assert.equal(section.children.length, 0);
+  // Started here (202), then a failed phase 2: the error, no line.
+  reply = { status: 202, body: { ok: true, building: true } };
+  status = { ...STATUS, building: true };
+  await h.els["lib-rebuild"].fire("click");
+  await settle(h.ctl);
+  status = { ...STATUS, phase: 1, error: "disk full" };
+  await h.tick();
+  assert.equal(section.children.length, 0);
+  // Started here and finished with phase 2: the line, its text and its Reload button.
+  status = { ...STATUS, building: true };
+  await h.els["lib-rebuild"].fire("click");
+  await settle(h.ctl);
+  assert.equal(section.children.length, 0, "not while it runs");
+  status = { ...STATUS, built: "2026-11-29T15:00:00+08:00" };
+  await h.tick();
+  assert.equal(section.children.length, 1);
+  const line = section.children[0];
+  assert.equal(line.hidden, false);
+  assert.equal(line.id, "lib-rebuilt");
+  const [text, button] = line.children;
+  assert.equal(`${text.textContent}${button.textContent}`, `${REBUILT_TEXT} ${RELOAD_LABEL}`);
+  assert.equal(REBUILT_TEXT, "Song list rebuilt.");
+  assert.equal(button.className, "reset-btn");
+  const saved = Object.getOwnPropertyDescriptor(globalThis, "location");
+  let reloads = 0;
+  Object.defineProperty(globalThis, "location", { value: { reload: () => { reloads++; } }, configurable: true });
+  try { await button.fire("click"); } finally {
+    if (saved) Object.defineProperty(globalThis, "location", saved); else delete globalThis.location;
+  }
+  assert.equal(reloads, 1, "Reload reloads the page; nothing is re-indexed in place");
+  await h.panel(true);
+  assert.equal(line.hidden, false, "it stays until the next Rebuild");
+  status = { ...STATUS, building: true };
+  await h.els["lib-rebuild"].fire("click");
+  await settle(h.ctl);
+  assert.equal(line.hidden, true, "a new Rebuild hides it");
+  assert.equal(section.children.length, 1, "made once");
+});

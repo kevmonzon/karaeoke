@@ -9,8 +9,9 @@
  * So adding a setting is: config.js default + index.html control + one schema row
  * (+ optionally a branch in the player's onSettingChanged for its side effect).
  *
- * The mic-enable and rebuild-catalog buttons are actions, not settings, so they're
- * wired by hand in wireSettings(). What a setting change *does* still lives in the
+ * The mic-enable button is an action, not a setting, so it's wired by hand in
+ * wireSettings() (as are the calibrate, backup and reset buttons; Settings → Library's
+ * Rebuild is library-settings.js). What a setting change *does* still lives in the
  * player's onSettingChanged (Settings calls it on every change).
  */
 
@@ -233,7 +234,6 @@ const SEARCH_KEYWORDS = {
   "set-guest-playnow": "phone guest play now stop interrupt singer permission",
   "set-guest-priority": "phone guest play next priority jump front queue permission",
   "mic-enable": "microphone singing voice",
-  "rebuild-catalog": "library refresh scan songs",
   "set-score": "points rating videoke sing grade",
   "set-score-card": "points rating result end of song",
   "set-score-golden": "hooks bonus double weight",
@@ -297,14 +297,13 @@ export function matchesQuery(text, query) {
  * @param {object} deps
  * @param {object} deps.settings   the Settings store
  * @param {object} deps.mic        the MicEngine (enable button + status)
- * @param {()=>Promise<{ok:boolean, records?:number, error?:string}>} deps.onRebuild
  * @param {()=>Promise<void>} [deps.onToggleMic]  app-owned mic enable/disable (shared BT guard)
  * @param {()=>void} [deps.onCalibrate]  app-owned: open the calibration dialog (M9)
  * @returns {{ wireSettings, syncSettingsUI, updateMicBtn, updateCalibrateBtn, onOpen, setBgCategories }}
  *   onOpen: the overlay's open hook · updateCalibrateBtn(note?): re-evaluate "Calibrate…" ·
  *   setBgCategories(names): the Background → Category folders for the kind on show (M11)
  */
-export function createSettingsUI({ settings, mic, onRebuild, onToggleMic, onCalibrate, onEraseAll, onExportData, onImportData, confirmReset = null }) {
+export function createSettingsUI({ settings, mic, onToggleMic, onCalibrate, onEraseAll, onExportData, onImportData, confirmReset = null }) {
   const label = (c, v) => {
     if (c.type !== "range" || !c.fmt) return;
     const el = $(c.valId || `${c.id}-val`);
@@ -340,7 +339,7 @@ export function createSettingsUI({ settings, mic, onRebuild, onToggleMic, onCali
 
   // --- searchable / collapsible settings ---
   // matchable controls + action buttons (the reset / erase buttons since R35, 2026-11-24)
-  const LEAF_SEL = ".row, #mic-enable, #mic-calibrate, #rebuild-catalog, #export-data, #import-data, #settings-reset, #erase-all, #reset-offset";
+  const LEAF_SEL = ".row, #mic-enable, #mic-calibrate, #export-data, #import-data, #settings-reset, #erase-all, #reset-offset";
   // A "section" for searching: the <section>s, and the danger zone (Erase all) that sits outside them.
   const SEC_SEL = "section, .danger-zone";
   let searchIndex = null;
@@ -551,17 +550,6 @@ export function createSettingsUI({ settings, mic, onRebuild, onToggleMic, onCali
     });
 
     // --- action buttons (not settings) ---
-    $("rebuild-catalog").onclick = async () => {
-      const btn = $("rebuild-catalog"), st = $("rebuild-status");
-      const orig = btn.textContent;
-      btn.disabled = true; btn.textContent = "Rebuilding…"; st.textContent = "";
-      try {
-        const r = await onRebuild();
-        st.textContent = r.ok ? `Rebuilt — ${r.records.toLocaleString()} songs` : "Failed: " + (r.error || "error");
-      } catch (e) { st.textContent = "Failed: " + e.message; }
-      btn.disabled = false; btn.textContent = orig;
-    };
-
     // Delegate to the app's single mic path (same Bluetooth-mode guard as the transport
     // button); fall back to a local toggle if no handler was injected.
     $("mic-enable").onclick = onToggleMic || (async () => {

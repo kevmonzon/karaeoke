@@ -4,7 +4,8 @@
  * the search client, the stale-reply rule, topHit, and what Enter decides.
  * Run with:  node --test    (or  npm test)
  *
- * The catalogue is a real Catalog loaded through a stubbed global fetch (as in unit.test.js).
+ * The catalogue is a real Catalog loaded through a stubbed global fetch (as in unit.test.js), from
+ * a song-catalog.json made of the record lists below (song packs M5).
  * The search client is a FAKE with the search-client.js surface ({ ready, query }), so these
  * tests depend only on the contract, never on the worker or the index.
  */
@@ -49,7 +50,20 @@ const AUDIO = [
   { code: 123, name: "Old Catalogue 123", artistName: "O", langName: "", type: "AUDIO", file: "audio_lyrics/123.mp3" },
   { code: 5, name: "Sbc Five Recorded", artistName: "T", langName: "", type: "AUDIO", source: "SBC", file: "audio_lyrics/5.mp3" },
 ];
-const FILES = { "/catalog.json": MIDI, "/catalog-video.json": VIDEO, "/catalog-audio.json": AUDIO };
+// The catalogue as data/song-catalog.json holds it (song packs M5): one "files" entry per record,
+// in the order given (kind from `type`, filename = the base name of `file`).
+function songCatalog(...lists) {
+  const files = lists.flat().map((r, i) => ({
+    kind: String(r.type || "MIDI").toLowerCase(), filename: r.file.split("/").pop(),
+    ...(r.lyrics ? { lyrics: r.lyrics.split("/").pop() } : {}),
+    from: 0, rev: `r${i}`, code: r.code === "" ? null : r.code, name: r.name,
+    artistName: r.artistName ?? "", langName: r.langName ?? "",
+    ...("source" in r ? { source: r.source } : {}), song: null,
+  }));
+  return { format: 1, built: "2026-11-29T12:00:00+08:00", phase: 1, sources: [], files,
+           songs: null, artists: null, notices: [] };
+}
+const FILES = { "/song-catalog.json": songCatalog(MIDI, VIDEO, AUDIO) };
 
 async function loadCatalog(files = FILES) {
   const restore = stubFetch(files);

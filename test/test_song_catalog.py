@@ -41,9 +41,9 @@ import song_index as si  # noqa: E402
 from test_song_index import Lib, member, raw_zip  # noqa: E402
 
 DOC_KEYS = ["format", "built", "phase", "sources", "files", "songs", "artists", "notices"]
-FILE_KEYS = ["kind", "filename", "lyrics", "from", "folder", "rev", "code", "name", "artistName",
-             "langName", "source", "song", "length_s", "lyric_lines", "health", "content_hash",
-             "flags"]
+FILE_KEYS = ["kind", "filename", "lyrics", "from", "folder", "rev", "lyrics_rev", "code", "name",
+             "artistName", "langName", "source", "song", "length_s", "lyric_lines", "health",
+             "content_hash", "flags"]
 SONG_KEYS = ["key", "family", "title", "version", "show", "artist", "artists", "featured", "also",
              "category", "genre", "other_title", "writers", "copies", "keywords", "plays_first"]
 LYRIC_EXTS = (".lrc", ".vtt", ".srt", ".txt")
@@ -173,6 +173,11 @@ class TestDocument(unittest.TestCase):
             entry = index.lookup(f["filename"])
             self.assertEqual((entry.source, entry.folder, entry.rev),
                              (f["from"], f.get("folder", ""), f["rev"]), f["filename"])
+            self.assertEqual("lyrics_rev" in f, "lyrics" in f, "lyrics_rev only with lyrics")
+            if "lyrics" in f:
+                lyrics = index.lookup(f["lyrics"])
+                self.assertEqual((lyrics.source, lyrics.folder, lyrics.rev),
+                                 (f["from"], f.get("folder", ""), f["lyrics_rev"]), f["lyrics"])
             parsed = sf.parse_name(f["filename"])
             for k in ("code", "name", "artistName", "langName"):
                 self.assertEqual(f[k], parsed[k], (f["filename"], k))
@@ -252,6 +257,27 @@ class TestDocument(unittest.TestCase):
         self.assertEqual(files["Vtt Artist - Song.mp3"]["lyrics"], "Vtt Artist - Song.vtt")
         self.assertNotIn("lyrics", files["05973 - Police - Roxanne - SBA.kar"])
         self.assertNotIn("lyrics", files[sl.BIG_MP4])
+
+    def test_lyrics_rev_is_the_lyrics_files_rev(self):
+        # M5: the app adds ?rev= to a sidecar's URL, so an edited .lrc must change lyrics_rev while
+        # the song's own rev stays
+        lib = Lib(self)
+        lib.song("Gloc-9 - Upuan.mp3", sl.MP3_BYTES, mtime=1_700_000_000)
+        lrc = lib.song("Gloc-9 - Upuan.lrc", b"[00:01.00]one\n", mtime=1_700_000_000)
+        lib.song("Gloc-9 - Walang Lyrics.mp3", sl.MP3_BYTES + b"2", mtime=1_700_000_000)
+        before = by_filename(sc.build(lib.root, phase2=False))
+        song = before["Gloc-9 - Upuan.mp3"]
+        index = si.SongIndex(lib.root).scan()
+        self.assertEqual(song["lyrics_rev"], index.lookup("Gloc-9 - Upuan.lrc").rev)
+        self.assertNotEqual(song["lyrics_rev"], song["rev"])
+        self.assertNotIn("lyrics_rev", before["Gloc-9 - Walang Lyrics.mp3"])
+        self.assertEqual(list(song)[list(song).index("rev") + 1], "lyrics_rev", "right after rev")
+        with open(lrc, "wb") as fh:
+            fh.write(b"[00:01.00]one, edited\n")
+        os.utime(lrc, (1_700_000_100, 1_700_000_100))
+        after = by_filename(sc.build(lib.root, phase2=False))["Gloc-9 - Upuan.mp3"]
+        self.assertEqual(after["rev"], song["rev"])
+        self.assertNotEqual(after["lyrics_rev"], song["lyrics_rev"])
 
     def test_notices_are_index_plus_pairing_sorted(self):
         notices = self.doc["notices"]

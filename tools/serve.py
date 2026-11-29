@@ -864,6 +864,9 @@ def _sse_serve(slot, code, role, write, peer_closed=lambda: False) -> None:
 
 # The compact phone catalogue: one row per song in the host's catalog.songs order, the
 # repeated strings (source tag, kind, language) as dictionary indices, gzip on the wire.
+# Since song packs M5 it is made from DATA_DIR/song-catalog.json (_compact_song_rows); the old
+# three-catalogue _compact_rows and _load_catalog_list stay unused until M6 removes the old
+# builders with them.
 _COMPACT_SOURCES = ("", "SBA", "SBB", "SBC", "MIDI")
 _COMPACT_KINDS = ("midi", "video", "audio")
 _COMPACT_COLS = ("code", "name", "artist", "source", "kind", "lang")
@@ -910,6 +913,61 @@ def _compact_rows(midi, video, audio) -> dict:
             "cols": list(_COMPACT_COLS), "rows": rows}
 
 
+def _compact_song_file(f) -> bool:
+    """Is this song-catalog.json "files" entry a song the host lists? catalog.js fileRecord() skips
+    exactly the same entries (not an object, a kind it does not play, no filename), so row i
+    stays the host's catalog.songs[i]."""
+    return (isinstance(f, dict) and f.get("kind") in _COMPACT_KINDS
+            and isinstance(f.get("filename"), str) and f["filename"] != "")
+
+
+def _compact_song_rows(doc) -> dict:
+    """Pure: the compact body without "rev", from a song-catalog.json document (song packs M5).
+    Rows in doc["files"] order, one per entry catalog.js load() makes a record of, each
+    [code ("" for none), name, artistName, sourceIdx, kindIdx, langIdx] with the dictionaries of
+    format v1, so compact-catalog.js decodes it unchanged. A document that is not one (None when
+    the file is missing or unreadable) gives the body of an empty library."""
+    sources = list(_COMPACT_SOURCES)
+    src_ix = {s: i for i, s in enumerate(sources)}
+    langs = [""]
+    lang_ix = {"": 0}
+    rows = []
+    files = doc.get("files") if isinstance(doc, dict) else None
+    for f in files if isinstance(files, list) else ():
+        if not _compact_song_file(f):
+            continue
+        src = f.get("source")
+        src = src if isinstance(src, str) else ""
+        si = src_ix.get(src)
+        if si is None:                # "MY", or a tag this server does not know yet: append it
+            si = src_ix[src] = len(sources)
+            sources.append(src)
+        lang = f.get("langName")
+        lang = lang if isinstance(lang, str) else ""
+        li = lang_ix.get(lang)
+        if li is None:
+            li = lang_ix[lang] = len(langs)
+            langs.append(lang)
+        code = f.get("code")
+        name = f.get("name")
+        artist = f.get("artistName")
+        rows.append(["" if code is None else code,
+                     "" if name is None else str(name),
+                     "" if artist is None else str(artist),
+                     si, _COMPACT_KINDS.index(f["kind"]), li])
+    return {"v": 1, "sources": sources, "kinds": list(_COMPACT_KINDS), "langs": langs,
+            "cols": list(_COMPACT_COLS), "rows": rows}
+
+
+def _load_song_catalog_doc(path):
+    """song-catalog.json parsed, or None when it is missing or cannot be read."""
+    try:
+        with open(path, "rb") as fh:
+            return json.loads(fh.read())
+    except (OSError, ValueError, RecursionError):
+        return None
+
+
 def _compact_file_key(path):
     try:
         st = os.stat(path)
@@ -929,21 +987,22 @@ def _load_catalog_list(path) -> list:
 
 
 def _compact_catalog() -> tuple:
-    """(identity_body, gzip_body, etag) for GET /api/catalog/compact, cached until one of the
-    three catalogue files changes (mtime + size). The ETag hashes the body, so an unchanged
-    library keeps its ETag across restarts and a phone's cached copy stays valid."""
+    """(identity_body, gzip_body, etag) for GET /api/catalog/compact, cached until
+    DATA_DIR/song-catalog.json changes (size + mtime_ns). The ETag hashes the body, so an
+    unchanged library keeps its ETag across restarts (and across the catalog's phase 1 -> 2
+    rewrite, which changes no row) and a phone's cached copy stays valid."""
     global _compact_cache
-    paths = (CATALOG_PATH, VIDEO_CATALOG_PATH, AUDIO_CATALOG_PATH)
-    key = tuple(_compact_file_key(p) for p in paths)
+    path = _song_catalog_path()
+    key = _compact_file_key(path)
     cached = _compact_cache
     if cached is not None and cached[0] == key:
         return cached[1:]
     with _compact_lock:
-        key = tuple(_compact_file_key(p) for p in paths)   # another thread may have built it
+        key = _compact_file_key(path)                       # another thread may have built it
         cached = _compact_cache
         if cached is not None and cached[0] == key:
             return cached[1:]
-        body = _compact_rows(*(_load_catalog_list(p) for p in paths))
+        body = _compact_song_rows(_load_song_catalog_doc(path))
         version = body.pop("v")
         try:
             rest = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")

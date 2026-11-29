@@ -188,6 +188,22 @@ AUDIO = [{"code": 9700, "name": "Hello", "artistName": "Adele", "langName": "Int
           "type": "AUDIO", "source": "", "file": "audio_lyrics/9700.mp3"}]
 
 
+def write_song_catalog(path, records):
+    """A song-catalog.json (song packs M5) whose "files" are `records` in that order, written with
+    a new mtime each time, as song_catalog.build() would: the compact route's source since M5."""
+    files = [{"kind": r["type"].lower(), "filename": os.path.basename(r["file"]), "from": 0,
+              "rev": "r%d" % i, "code": None if r["code"] == "" else r["code"], "name": r["name"],
+              "artistName": r["artistName"], "langName": r["langName"],
+              "source": r.get("source", ""), "song": None} for i, r in enumerate(records)]
+    doc = {"format": 1, "built": "2026-11-29T12:00:00+08:00", "phase": 1, "sources": [],
+           "files": files, "songs": None, "artists": None, "notices": []}
+    mtime = os.stat(path).st_mtime_ns + 10**9 if os.path.exists(path) else None
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh)
+    if mtime is not None:
+        os.utime(path, ns=(mtime, mtime))
+
+
 # ---------------------------------------------------------------------------------------
 # Pure: what a stream would be sent
 # ---------------------------------------------------------------------------------------
@@ -438,15 +454,18 @@ class TestCompactRows(PushTestCase):
 
 class TestCompactCatalogCache(PushTestCase):
     def test_compact_catalog_is_built_once_until_a_file_changes(self):
-        self.use_catalog_dir(MIDI, VIDEO, AUDIO)
-        real_rows, builds = serve._compact_rows, []
+        # Since song packs M5 the route reads DATA_DIR/song-catalog.json: the same four songs.
+        path = os.path.join(self.use_catalog_dir(None, None, None), "song-catalog.json")
+        write_song_catalog(path, MIDI + VIDEO + AUDIO)
+        real_rows, builds = serve._compact_song_rows, []
 
         def counting_rows(*a):
             builds.append(1)
             time.sleep(0.1)          # long enough for the other callers to pile up
             return real_rows(*a)
 
-        serve._compact_rows = counting_rows
+        serve._compact_song_rows = counting_rows
+        self.addCleanup(setattr, serve, "_compact_song_rows", real_rows)
         results = []
         threads = [threading.Thread(target=lambda: results.append(serve._compact_catalog()))
                    for _ in range(3)]
@@ -463,8 +482,7 @@ class TestCompactCatalogCache(PushTestCase):
         self.assertEqual(list(body)[:2], ["v", "rev"])
         self.assertEqual(len(body["rows"]), 4)
         self.assertIs(serve._compact_catalog()[0], identity)          # served from the cache
-        with open(serve.AUDIO_CATALOG_PATH, "w", encoding="utf-8") as fh:
-            json.dump(AUDIO + AUDIO, fh)
+        write_song_catalog(path, MIDI + VIDEO + AUDIO + AUDIO)
         identity2, _, etag2 = serve._compact_catalog()
         self.assertEqual(len(builds), 2)
         self.assertNotEqual(etag2, etag)
@@ -896,7 +914,8 @@ class TestSongHttp(LoopbackTestCase):
 
 class TestCompactHttp(LoopbackTestCase):
     def test_compact_endpoint_etag_gzip_and_304(self):
-        self.use_catalog_dir(MIDI, VIDEO, AUDIO)
+        write_song_catalog(os.path.join(self.use_catalog_dir(None, None, None), "song-catalog.json"),
+                           MIDI + VIDEO + AUDIO)
         self.quiet_stderr()                    # 304s are logged (existing non-200 policy)
         status, headers, raw = self.call("GET", "/api/catalog/compact",
                                          headers={"Accept-Encoding": "gzip, deflate, br"})

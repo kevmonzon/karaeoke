@@ -337,7 +337,20 @@ const MIDI = [
   REC(16, "Lovely Day", "Bill Withers", "SBC", "kar_raw/16.mid"),
 ];
 const AUDIO = [{ code: 20, name: "Love Story", artistName: "Taylor Swift", langName: "", type: "AUDIO", source: "MIDI", file: "audio_lyrics/20.mp3" }];
-const FILES = { "/catalog.json": MIDI, "/catalog-video.json": [], "/catalog-audio.json": AUDIO };
+// The catalogue as data/song-catalog.json holds it (song packs M5): one "files" entry per record,
+// in the order given (kind from `type`, filename = the base name of `file`).
+function songCatalog(...lists) {
+  const files = lists.flat().map((r, i) => ({
+    kind: String(r.type || "MIDI").toLowerCase(), filename: r.file.split("/").pop(),
+    ...(r.lyrics ? { lyrics: r.lyrics.split("/").pop() } : {}),
+    from: 0, rev: `r${i}`, code: r.code === "" ? null : r.code, name: r.name,
+    artistName: r.artistName ?? "", langName: r.langName ?? "",
+    ...("source" in r ? { source: r.source } : {}), song: null,
+  }));
+  return { format: 1, built: "2026-11-29T12:00:00+08:00", phase: 1, sources: [], files,
+           songs: null, artists: null, notices: [] };
+}
+const FILES = { "/song-catalog.json": songCatalog(MIDI, AUDIO) };
 
 async function loadCatalog() {
   const prev = global.fetch;

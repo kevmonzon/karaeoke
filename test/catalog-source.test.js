@@ -3,7 +3,8 @@
  * normalisation, the (source, code) index, lookupCode() and adopt().
  * Run with:  node --test    (or  npm test)
  *
- * The catalogue loader is exercised through a stubbed global fetch, as in unit.test.js.
+ * The catalogue loader is exercised through a stubbed global fetch, as in unit.test.js, over a
+ * song-catalog.json made of the record lists below (song packs M5).
  */
 
 import { test } from "node:test";
@@ -23,8 +24,22 @@ function stubFetch(map) {
   return () => { global.fetch = prev; };
 }
 
-async function loadCatalogs(map) {
-  const restore = stubFetch(map);
+// The catalogue as data/song-catalog.json holds it (song packs M5): one "files" entry per record,
+// in the order given (kind from `type`, filename = the base name of `file`).
+function songCatalog(...lists) {
+  const files = lists.flat().map((r, i) => ({
+    kind: String(r.type || "MIDI").toLowerCase(), filename: r.file.split("/").pop(),
+    ...(r.lyrics ? { lyrics: r.lyrics.split("/").pop() } : {}),
+    from: 0, rev: `r${i}`, code: r.code === "" ? null : r.code, name: r.name,
+    artistName: r.artistName ?? "", langName: r.langName ?? "",
+    ...("source" in r ? { source: r.source } : {}), song: null,
+  }));
+  return { format: 1, built: "2026-11-29T12:00:00+08:00", phase: 1, sources: [], files,
+           songs: null, artists: null, notices: [] };
+}
+
+async function loadCatalogs(...lists) {
+  const restore = stubFetch({ "/song-catalog.json": songCatalog(...lists) });
   const c = new Catalog();
   try { await c.load(); } finally { restore(); }
   return c;
@@ -66,7 +81,7 @@ test("SOURCES matches the builders' SOURCE_TAGS", () => {
 });
 
 test("lookupCode all returns every source in order", async () => {
-  const c = await loadCatalogs({ "/catalog.json": MIDI, "/catalog-audio.json": AUDIO });
+  const c = await loadCatalogs(MIDI, AUDIO);
   const hits = c.lookupCode("5");
   assert.deepEqual(hits.map((s) => s.name), ["Sba Five", "Midi Five", "Sbc Five", "Sbc Five Recorded"]);
   assert.deepEqual(hits.map((s) => s.kind), ["midi", "midi", "midi", "audio"]);
@@ -76,7 +91,7 @@ test("lookupCode all returns every source in order", async () => {
 });
 
 test("lookupCode by source returns one", async () => {
-  const c = await loadCatalogs({ "/catalog.json": MIDI, "/catalog-audio.json": AUDIO });
+  const c = await loadCatalogs(MIDI, AUDIO);
   assert.deepEqual(c.lookupCode("5", "SBA").map((s) => s.name), ["Sba Five"]);
   assert.deepEqual(c.lookupCode("5", "MIDI").map((s) => s.name), ["Midi Five"]);
   // one songbook, two kinds: the MIDI record and the recorded one both answer
@@ -92,7 +107,7 @@ test("lookupCode by source returns one", async () => {
 });
 
 test("lookupCode treats code as a string", async () => {
-  const c = await loadCatalogs({ "/catalog.json": MIDI });
+  const c = await loadCatalogs(MIDI);
   assert.deepEqual(c.lookupCode(5).map((s) => s.id), c.lookupCode("5").map((s) => s.id));
   assert.equal(c.lookupCode(5, "SBA")[0].name, "Sba Five");
   // compared as String(song.code), unnormalised: a typed number goes through normalizeCode
@@ -101,36 +116,36 @@ test("lookupCode treats code as a string", async () => {
 });
 
 test("a catalogue without source fields still loads", async () => {
-  const c = await loadCatalogs({ "/catalog.json": stripSource(MIDI), "/catalog-audio.json": stripSource(AUDIO) });
+  const c = await loadCatalogs(stripSource(MIDI), stripSource(AUDIO));
   assert.equal(c.songs.length, 6);
   for (const s of c.songs) assert.equal(s.source, "");
   assert.equal(c.lookupCode("5", "").length, 4);       // all unsourced
   assert.equal(c.lookupCode("5", "SBA").length, 0);
   assert.equal(c.bySourceCode.get(":7").length, 2);
   // the haystack is exactly the pre-source one: title, artist, lang, code
-  assert.equal(c.getById("midi:5")._search, "sba five a  5");
+  assert.equal(c.getById("midi:5 - A - Sba Five - SBA.kar")._search, "sba five a  5");
   assert.equal(c.get(5).name, "Sba Five");              // byCode: first wins, as before
 });
 
 test("source is searchable text", async () => {
-  const c = await loadCatalogs({ "/catalog.json": MIDI });
+  const c = await loadCatalogs(MIDI);
   assert.deepEqual(c.search("sbb").map((s) => s.name).sort(), ["Sbb Seven", "Sbb Seven Again"]);
   assert.deepEqual(c.search("sbc").map((s) => s.name), ["Sbc Five"]);
   assert.deepEqual(c.search("seven SBB").map((s) => s.name).sort(), ["Sbb Seven", "Sbb Seven Again"]);
-  assert.equal(c.getById("midi:7")._search, "sbb seven   7 sbb");
+  assert.equal(c.getById("midi:7 - Sbb Seven - SBB.mid")._search, "sbb seven   7 sbb");
   assert.equal(c.search("5").length, 3);               // numeric dial search is unchanged
 });
 
 test("ids are unchanged by the new field", async () => {
-  const withSource = await loadCatalogs({ "/catalog.json": MIDI, "/catalog-audio.json": AUDIO });
-  const without = await loadCatalogs({ "/catalog.json": stripSource(MIDI), "/catalog-audio.json": stripSource(AUDIO) });
+  const withSource = await loadCatalogs(MIDI, AUDIO);
+  const without = await loadCatalogs(stripSource(MIDI), stripSource(AUDIO));
   const expected = [
-    "midi:5",                                          // first record keeps kind:code
-    "midi:kar_raw/5 - B - Midi Five - OPM - MIDI.mid", // later collisions → file path
-    "midi:kar_raw/5 - C - Sbc Five - AB - SBC.mid",
-    "midi:7",
-    "midi:kar_raw/7 - Sbb Seven Again - SBB.mid",
-    "audio:5",                                         // other kinds keep their own namespace
+    "midi:5 - A - Sba Five - SBA.kar",                   // kind + filename (M5): a shared code
+    "midi:5 - B - Midi Five - OPM - MIDI.mid",         // needs no disambiguation
+    "midi:5 - C - Sbc Five - AB - SBC.mid",
+    "midi:7 - Sbb Seven - SBB.mid",
+    "midi:7 - Sbb Seven Again - SBB.mid",
+    "audio:5.mp3",                                     // other kinds keep their own namespace
   ];
   assert.deepEqual(withSource.songs.map((s) => s.id), expected);
   assert.deepEqual(without.songs.map((s) => s.id), expected);
@@ -138,7 +153,7 @@ test("ids are unchanged by the new field", async () => {
 });
 
 test("adopt rebuilds every index", async () => {
-  const c = await loadCatalogs({ "/catalog.json": MIDI, "/catalog-audio.json": AUDIO });
+  const c = await loadCatalogs(MIDI, AUDIO);
   const keep = c.songs.filter((s) => s.code === 7);   // already tagged by load()
   const fresh = { code: 9, name: "Fresh Nine", artistName: "D", langName: "", type: "VIDEO", source: "SBA", kind: "video", file: "videos/9.mp4" };
   const n = c.adopt([...keep, fresh]);
@@ -146,12 +161,12 @@ test("adopt rebuilds every index", async () => {
   assert.deepEqual(c.songs.map((s) => s.name), ["Sbb Seven", "Sbb Seven Again", "Fresh Nine"]);
   // the old list is gone from every index
   assert.equal(c.get(5), undefined);
-  assert.equal(c.getById("midi:5"), undefined);
+  assert.equal(c.getById("midi:5 - A - Sba Five - SBA.kar"), undefined);
   assert.equal(c.bySourceCode.has("SBA:5"), false);
   assert.deepEqual(c.lookupCode("5"), []);
   // the new list is in every index
   assert.equal(c.get(7).name, "Sbb Seven");
-  assert.equal(c.getById("midi:kar_raw/7 - Sbb Seven Again - SBB.mid").name, "Sbb Seven Again");
+  assert.equal(c.getById("midi:7 - Sbb Seven Again - SBB.mid").name, "Sbb Seven Again");
   assert.equal(c.getById("video:9").name, "Fresh Nine");     // untagged record → tagged with its own kind
   assert.deepEqual(c.lookupCode("7", "SBB").map((s) => s.name), ["Sbb Seven", "Sbb Seven Again"]);
   assert.deepEqual(c.lookupCode(9, "SBA").map((s) => s.name), ["Fresh Nine"]);
@@ -164,7 +179,7 @@ test("adopt rebuilds every index", async () => {
 // M7 integration (the phone, plan R31): adopt can defer the code maps — most of its time on a
 // 124k-song catalogue — and they are built on first use, with the same answers as an eager adopt.
 test("adopt with deferCodeIndex builds the code maps on first use, with the same answers", async () => {
-  const c = await loadCatalogs({ "/catalog.json": MIDI, "/catalog-audio.json": AUDIO });
+  const c = await loadCatalogs(MIDI, AUDIO);
   const songs = c.songs.slice();
   const eager = new Catalog(); eager.adopt(songs);
   const lazy = new Catalog(); lazy.adopt(songs, { deferCodeIndex: true });
