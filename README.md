@@ -105,7 +105,7 @@ On the **first** run it automatically (only downloading what's missing):
   (empty if you have no songs yet)
 
 (The background folders `data/bgv/` and `data/bgphoto/` are not created for you — make them
-when you want backgrounds; see [§5.5](#55-backgrounds--databgv-and-databgphoto).)
+when you want backgrounds; see [§5.8](#58-backgrounds--databgv-and-databgphoto).)
 
 **3. Your browser opens automatically** at:
 
@@ -153,7 +153,9 @@ the host's `./data` directory into the container, so the same songs, soundfont a
 are used. The image stays small and immutable — add songs by dropping packs in
 `./data/song_packs` (or your own files in `./data/songs`) on the host and rebuilding the song
 list; backgrounds go in `./data/bgv` and `./data/bgphoto`. Override the data location with the
-**`KARAEOKE_DATA_DIR`** env var.
+**`KARAEOKE_DATA_DIR`** env var. Under Docker, Settings shows no Rebuild, add-songs check or Pack my
+songs (the server cannot tell your computer from the others): run them with `docker compose exec`
+([§5.7](#57-under-docker-rebuild-check-pack)).
 
 > On first boot the container fills any missing pieces into `/data` (the soundfont download
 > needs network once) — pre-populate `./data/soundfont.sf2` so the container needs no
@@ -169,9 +171,15 @@ and both are read **in place** (nothing is copied or unpacked):
 | Folder | What goes in it |
 |---|---|
 | **`data/song_packs/`** | **Song packs** — ordinary `.zip` files of songs, made with `tools/pack.py` ([§5.3](#53-song-packs--datasong_packs)) |
-| **`data/songs/`** | **Your own song files**, loose, in any sub-folders you like |
+| **`data/songs/`** | **Your own song files**, loose, in any sub-folders you like — songbook **My songs** |
 
-After adding or removing songs, **rebuild the song list** ([§5.4](#54-rebuild-the-song-list)).
+After adding or removing songs, **rebuild the song list** ([§5.4](#54-rebuild-the-song-list)). To see
+first what the app will make of new files, **check** them ([§5.5](#55-check-files-first)); to turn
+`data/songs/` into one pack, **Pack my songs** ([§5.6](#56-pack-my-songs-and-the-trash)).
+
+> 📖 **[ADDING-SONGS.md](ADDING-SONGS.md)** is the guide for your own songs: where they go, the naming
+> rules with examples, what the app tidies up when it shows a name (the repairs), what makes two files
+> one song, your review answers, the check, Pack my songs and the trash.
 
 > 🎤 The song row's **icon** tells you the kind at a glance: **🎤** = MIDI, **🎵** = audio + lyrics,
 > **🎞️** = video, **🌐** = YouTube.
@@ -206,8 +214,10 @@ Examples: `05973 - Police - Roxanne - SBA.kar` · `1 - Bryan Chong - Tahan - Int
   two more fields (`311 - Amber` is artist *311*). It is not unique: the same number can exist in
   several songbooks, and a number search lists them all (§6).
 - **SONGBOOK** (optional) is the last field, in exact capitals: **SBA**, **SBB**, **SBC**,
-  **MIDI** or **MY**. A number search lists the songbooks in order, and typing a songbook's name
-  finds its songs. Only SBC and MIDI names carry a **genre** before it (`… - OPM - MIDI`).
+  **MIDI** or **MY**. An untagged file in `data/songs/` is in **MY**, shown as **My songs** (and it
+  stays My songs when Pack my songs packs it). A number search lists the songbooks in order — My
+  songs first, then SBA, SBB, SBC, MIDI — and typing a songbook's name finds its songs. Only
+  SBC and MIDI names carry a **genre** before it (`… - OPM - MIDI`).
 
 ### 5.3 Song packs → `data/song_packs/`
 
@@ -235,13 +245,59 @@ build, and lists the problems and notes the build found.
 
 The Rebuild button shows only **on the computer running the server** (a page at `localhost`). From
 anywhere else — a phone, a TV box, Docker's published port — stop the server, delete
-`data/song-catalog.json`, and start it again: it builds a new one at start.
+`data/song-catalog.json`, and start it again: it builds a new one at start. Under Docker, rebuild
+with `docker compose exec` instead ([§5.7](#57-under-docker-rebuild-check-pack)).
 
 `data/song-catalog.json` and `data/review-answers.csv` (your answers to the song-grouping review,
 read by the build) are **generated or local, never committed** (git-ignored) — like your songs,
 they describe your own library, not something the repo distributes.
 
-### 5.5 Backgrounds → `data/bgv/` and `data/bgphoto/`
+### 5.5 Check files first
+
+**Settings → 📚 Library → Add songs → Check files first**: type the full path of a folder or a `.zip`
+on this computer and press **Check** — or run `python3 tools/pack.py add SRC` (`--json` for the whole
+report). The check reads the files where they are and **writes nothing**. For each file it shows how
+the name reads and how it will show after the repairs, the song it joins (or *New song*) and whether
+the artist is new, *Replaces …* when the library already has a file of that exact name, *Exact copy
+of …* when it has one with the same contents (a warning only: contents never decide how songs are
+grouped), and the problems (lyrics with no song, formats not supported, names that cannot be used).
+Settings lists the first 200 files, then how many more. Like Rebuild, the check works only on the
+computer running the server; the server never lists a folder to anyone and never takes uploads.
+
+### 5.6 Pack my songs, and the trash
+
+**Settings → 📚 Library → Add songs → 📦 Pack my songs (N)** (shown while `data/songs/` has songs),
+or `python3 tools/pack.py my-songs [--date YYYY-MM-DD]`. After asking, it builds
+`data/song_packs/<date>-my-songs.zip` (then `-2`, `-3` …) from everything in `data/songs/`, songbook
+My songs, checks it byte for byte, then moves the whole `data/songs/` folder in one rename to
+`data/.trash/<date>/songs` and leaves an empty `data/songs/`. From Settings the song list is then
+rebuilt; after the command, Rebuild yourself. Ids stay the same (kind + file name), so favorites,
+the queue and scores keep working. If any file cannot be packed (two files of one name, a file that
+would not be used, an unsafe name, a MIDI and an audio or video song sharing a name), it refuses with
+the reasons and **nothing is written or moved**.
+
+**The trash**, `data/.trash/`, holds the originals of each pack, one folder per date. The app never
+reads it and never empties it: delete a dated folder yourself once the pack plays.
+
+### 5.7 Under Docker: Rebuild, check, pack
+
+Under Docker the server cannot tell this computer from any other (every request arrives through
+Docker's network), so Settings offers no Rebuild, check or Pack my songs. Run them in the container
+(service `karaeoke`; `/data` there is `./data` on the host):
+
+```bash
+# Check files first — put the folder (or .zip) under ./data first, e.g. ./data/incoming/
+docker compose exec karaeoke python3 tools/pack.py add /data/incoming
+# Pack my songs (then rebuild, below)
+docker compose exec karaeoke python3 tools/pack.py my-songs
+# Rebuild the song list, then restart so the server serves the files the new list names
+docker compose exec karaeoke python3 -c "import sys; sys.path.insert(0, 'tools'); import song_catalog; song_catalog.build('/data')"
+docker compose restart karaeoke
+```
+
+Then reload the page.
+
+### 5.8 Backgrounds → `data/bgv/` and `data/bgphoto/`
 
 Behind the lyrics the stage can show your own looping videos, a photo slideshow, or the live
 camera (⚙ → Display → Background, see [§6](#6-using-the-app--full-walkthrough)). Nothing shows
@@ -298,8 +354,8 @@ number).
 - **Search** by number, title, artist or language. Results come in up to three groups, always in
   this order:
   1. **A number** (digits only) lists every song with exactly that number in **every songbook** —
-     SBA, then SBB, SBC and MIDI (leading zeros don't matter: `00123` finds 123) — then the
-     numbers that start with it.
+     My songs first, then SBA, SBB, SBC and MIDI (leading zeros don't matter: `00123` finds
+     123) — then the numbers that start with it.
   2. **Exact matches** — one row per song: every word you typed found in its title, version or
      artist (those first), or in one of its copies' names, its songbook or language, or the song's
      **keywords** — its show, other titles, genre, writers. A song found through a keyword says why
@@ -510,7 +566,7 @@ mixer off — or loading a new song — hands the mix back. **MIDI-only**; per-c
 reset per song.
 
 ### 🖼️ Backgrounds
-Put your own clips in `data/bgv/` and photos in `data/bgphoto/` ([§5.5](#55-backgrounds--databgv-and-databgphoto)),
+Put your own clips in `data/bgv/` and photos in `data/bgphoto/` ([§5.8](#58-backgrounds--databgv-and-databgphoto)),
 then pick what shows behind the lyrics under ⚙ → **Display → Background**:
 - **Background** — **Auto** (default: videos if there are any, else photos, else nothing — never
   the camera), **Off**, **Videos**, **Photos** or **Camera**. **Category** picks one sub-folder,
@@ -672,6 +728,7 @@ Defaults are in *italics*.
 | Category → section | Controls |
 |---|---|
 | 📚 **Library → Song list** | What the song list holds (songs · files · sources · when it was built) · a hint when your songs changed since the last build · ↻ Rebuild the song list (on the server's own computer only; [§5.4](#54-rebuild-the-song-list)) · the problems and notes the build found · the Songs panel's song count · this browser's offline cache |
+| 📚 **Library → Add songs** | On the server's own computer: the steps · **Check files first** (a folder or `.zip` path → what each file reads as, joins, repairs, copies and its problems; [§5.5](#55-check-files-first)) · **📦 Pack my songs (N)**, asked first ([§5.6](#56-pack-my-songs-and-the-trash)). Elsewhere one line says they work on the computer running the app |
 | 🎬 **Display → Screen** | Theme (*Auto* / Dark / Light) · Font size (Extra small / Small / *Medium* / Large) · Overscan (*0* – 5%) · Show key hints (*on*) |
 | 🎬 **Display → Footer** | Auto-hide while a song plays (*on*) · Hide after (1 – 15 s, *3 s*) |
 | 🎬 **Display → Background** | Background (*Auto* / Off / Videos / Photos / Camera) · Category (*All* + your sub-folders) · Dim (0 – 80%, *35%*) · Next background on each song (*on*) · Each photo (3 – 60 s, *8 s*) · Photo animation (None / *Fade* / Slide / Zoom) · Which camera (*Back* / Front) · Mirror (*Auto — front camera* / On / Off) |
@@ -883,14 +940,16 @@ manual **URL override** in ⚙ if needed.
 ```
 karaoke-clone/
 ├── README.md                 ← this file (setup + usage + architecture overview)
+├── ADDING-SONGS.md           ← the guide to your own songs: naming, repairs, grouping, check, pack
 ├── package.json              ← npm test: the Node suite + the Python suite (§11)
 ├── tools/                    ← all ops scripts (run from the project root)
 │   ├── serve.py              ← the local server + first-run setup   ← START HERE
 │   ├── serve-lan.sh          ← LAN launcher (+ Steam Deck kiosk mode)
-│   ├── pack.py               ← make, verify and list song packs (§5.3)
+│   ├── pack.py               ← make, verify and list song packs (§5.3); the add-songs check and Pack my songs (§5.5, §5.6)
 │   ├── song_files.py         ← how a file name becomes a song: naming + pairing (§5.2)
 │   ├── song_index.py         ← every song file in data/song_packs/ + data/songs/, read in place
 │   ├── song_catalog.py       ← builds data/song-catalog.json (Settings → 📚 Library → Rebuild)
+│   ├── song_facts.py         ← a file's facts for the song list: length, lyric lines, health, content hash
 │   ├── song_groups.py        ← groups the files into songs and artists for the song list
 │   └── check-library-groups.py ← a local check of the grouping on a real library (never in CI)
 │
@@ -954,7 +1013,7 @@ karaoke-clone/
 | **Blank page / "SharedArrayBuffer is not defined"** | You opened `index.html` as a `file://`. Launch via `python tools/serve.py` instead. |
 | **No sound when a MIDI song plays** | The first play loads the 31 MB soundfont — wait a few seconds. If still silent, check `data/soundfont.sf2` exists (re-run setup) and that your OS volume/output is right. |
 | **"Invalid MIDI Header! Expected 'MThd'…"** | A song file isn't valid MIDI. The app handles compressed MIDI automatically; a truly corrupt file should be removed from `data/songs/`, or its pack made again without it. |
-| **Search is empty / song missing** | Check the song is in `data/song_packs/` or `data/songs/` and named as in [§5.2](#52-naming-a-song-file), then rebuild the song list ([§5.4](#54-rebuild-the-song-list)). Settings → 📚 Library lists the files the build could not use. |
+| **Search is empty / song missing** | Check the song is in `data/song_packs/` or `data/songs/` and named as in [§5.2](#52-naming-a-song-file), then rebuild the song list ([§5.4](#54-rebuild-the-song-list)). Settings → 📚 Library lists the files the build could not use, and its check ([§5.5](#55-check-files-first)) shows how a name reads and which song it joins. |
 | **The status line says "No catalogue"** | The song list failed to load (the error note says so for 6 s). Start the app with `python tools/serve.py` from the project root, let the first build finish (Settings → 📚 Library shows it), rebuild it if it failed ([§5.4](#54-rebuild-the-song-list)), and reload. |
 | **A double-click doesn't play the song any more** | By design: a click or tap opens the song's action sheet, and **Play now** is one tap there. |
 | **Browser zoom doesn't make the stage bigger** | The stage sizes itself from the screen. Use ⚙ → Display → **Font size** (and **Lyrics size** for the lyrics alone). |
@@ -1000,7 +1059,7 @@ Local **MIDI/audio/video** playback is **same-origin and works offline** after s
 the cross-origin-isolation headers the synth needs, serves HTTP Range requests so video seeking
 works, and exposes a few endpoints — `GET /song/<filename>` (a song file from a pack or
 `data/songs/`, by name), `GET /song-catalog.json` + `/api/library/*` (the song list, its status and
-Settings → 📚 Library's Rebuild), `/api/youtube-search` + `/api/youtube-block` (the keyless YouTube search), `/api/backgrounds` (the
+Settings → 📚 Library's Rebuild, add-songs check and Pack my songs — the last three for this computer only), `/api/youtube-search` + `/api/youtube-block` (the keyless YouTube search), `/api/backgrounds` (the
 `bgv/` + `bgphoto/` listing), `/api/catalog/compact` (the phones' compact songbook),
 `POST /api/played` + `GET /api/playcounts` (how many times each song was played — a song counts once
 after 30 s of playback or at its natural end; kept in `data/playcounts.json`, not shown yet) and the

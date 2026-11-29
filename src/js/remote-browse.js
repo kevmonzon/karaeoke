@@ -129,6 +129,12 @@ export const FORMAT_LABEL = Object.freeze({ midi: "MIDI", audio: "Audio", video:
  */
 export const NUMBER_DIGITS = Object.freeze({ SBA: 5, SBB: 5, SBC: 6 });
 
+/**
+ * A songbook as a copy line names it: the tag itself, except your own songs (M8) — the TV sheet's
+ * table (ui/song-sheet.js SONGBOOK_NAME), so both screens print the same line.
+ */
+export const SONGBOOK_NAME = Object.freeze({ MY: "My songs" });
+
 /** Pure: is this list item a song (a group of buildGroups) rather than a record? */
 export function isGroup(item) {
   return !!item && typeof item === "object" && Array.isArray(item.copies);
@@ -160,9 +166,9 @@ export function copyFormat(record) {
 
 /**
  * Pure: a copy's songbook and number as its filename spells them — "SBA 05973", "MIDI 1686",
- * "SBC 000400"; the songbook alone when it has no number ("MY"), the number alone when it has
- * no songbook, "" for neither. The plan's sheet mockup shows these (Rae approved them for the copies
- * list, though song rows print no numbers since 24 Nov).
+ * "SBC 000400"; the songbook alone when it has no number ("My songs"), the number alone when it
+ * has no songbook, "" for neither. Songbook "MY" prints as "My songs" (M8). The plan's sheet mockup
+ * shows these (Rae approved them for the copies list, though song rows print no numbers since 24 Nov).
  */
 export function copyNumber(record) {
   if (!record || typeof record !== "object") return "";
@@ -170,7 +176,8 @@ export function copyNumber(record) {
   const code = record.code === "" || record.code == null ? "" : String(record.code);
   const digits = NUMBER_DIGITS[source];
   const num = digits && /^\d+$/.test(code) ? code.padStart(digits, "0") : code;
-  return [source, num].filter(Boolean).join(" ");
+  const book = Object.prototype.hasOwnProperty.call(SONGBOOK_NAME, source) ? SONGBOOK_NAME[source] : source;
+  return [book, num].filter(Boolean).join(" ");
 }
 
 /**

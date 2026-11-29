@@ -22,6 +22,7 @@ prove the catalog, not the grouping:
 """
 
 import datetime
+import hashlib
 import json
 import os
 import sys
@@ -47,6 +48,11 @@ FILE_KEYS = ["kind", "filename", "lyrics", "from", "folder", "rev", "lyrics_rev"
 SONG_KEYS = ["key", "family", "title", "version", "show", "artist", "artists", "featured", "also",
              "category", "genre", "other_title", "writers", "copies", "keywords", "plays_first"]
 LYRIC_EXTS = (".lrc", ".vtt", ".srt", ".txt")
+FACTS = ("length_s", "lyric_lines", "health", "content_hash")
+
+
+def sha12(data: bytes) -> str:
+    return hashlib.sha1(data).hexdigest()[:12]
 
 
 def fake_group(files, answers, progress=None):
@@ -485,10 +491,15 @@ class TestManifest(unittest.TestCase):
         self.assertNotIn("length_s", halo, "only the facts the manifest has")
         copa = files["28744 - Barry Manilow - Copacabana (Spanish Version) - International - MIDI.mid"]
         self.assertNotIn("health", copa, "another folder is another file")
-        self.assertNotIn("health", files[sl.SHARED + ".kar"], "the winner is the data/songs/ copy")
+        shared = files[sl.SHARED + ".kar"]
+        self.assertEqual(shared["from"], 0, "the winner is the data/songs/ copy")
+        self.assertEqual(shared["content_hash"], sha12(sl.midi_with_text("the data/songs copy")),
+                         "with its own facts (M8), not the shadowed pack copy's")
         for f in doc["files"]:
-            if f["from"] != 2:
-                self.assertFalse({"length_s", "lyric_lines", "health", "content_hash"} & set(f))
+            if f["from"] == 1:                                    # the audio pack: no manifest
+                self.assertFalse(set(FACTS) & set(f), f["filename"])
+            elif f["from"] == 0:
+                self.assertIn("content_hash", f, "data/songs/ files read their facts (M8)")
         self.assertEqual(bad_manifest_notices(doc), [])
 
     def test_facts_inside_sub_folders(self):
@@ -803,6 +814,307 @@ class TestAtomicWrite(unittest.TestCase):
         self.assertIn(b"\\udcff", raw)
         self.assertEqual(json.loads(raw.decode("ascii")), doc)
         self.assertEqual(temp_files(self.root), [])
+
+
+# ---------------------------------------------------------------- facts of data/songs/ files (M8)
+
+T0 = 1_795_000_000                          # explicit file times: no wall clock
+LRC2 = b"[00:01.00]one\n[00:02.00]two\n"
+OWN = {
+    "01 - A - Song - SBA.kar": sl.midi_song(40.0),
+    "B - Audio.mp3": sl.mp3_bytes(2000, tag="Xing"),           # 52.2 s by its frame count
+    "B - Audio.lrc": LRC2,
+    "sub/C - Plain.mp3": sl.mp3_bytes(1500),                  # CBR, no lyrics: 39.1 s, check
+    "sub/D - Clip.webm": sl.EBML_BYTES,
+}
+
+
+def own_lib(test):
+    lib = Lib(test)
+    for rel, data in OWN.items():
+        lib.song(rel, data, mtime=T0)
+    lib.pack("p.zip", [("05 - E - Packed - SBA.kar", sl.midi_song(35.0), True),
+                       ("F - Packed.mp3", sl.mp3_bytes(1500), False)])
+    return lib
+
+
+def facts_of(f) -> dict:
+    return {k: f[k] for k in FACTS if k in f}
+
+
+def counted(test):
+    """song_facts.file_facts, spied on: the filenames it is called with, in order."""
+    p = mock.patch.object(sc.song_facts, "file_facts", wraps=sc.song_facts.file_facts)
+    spy = p.start()
+    test.addCleanup(p.stop)
+    return lambda: [c.args[3] for c in spy.call_args_list]
+
+
+class TestOwnFacts(unittest.TestCase):
+    def setUp(self):
+        self.lib = own_lib(self)
+
+    def test_data_songs_files_carry_facts_read_from_their_bytes(self):
+        doc = sc.build(self.lib.root, phase2=False)
+        files = by_filename(doc)
+        self.assertEqual(facts_of(files["01 - A - Song - SBA.kar"]),
+                         {"length_s": 40.0, "lyric_lines": 2, "health": "ok",
+                          "content_hash": sha12(OWN["01 - A - Song - SBA.kar"])})
+        self.assertEqual(facts_of(files["B - Audio.mp3"]),
+                         {"length_s": 52.2, "lyric_lines": 2, "health": "ok",
+                          "content_hash": sha12(OWN["B - Audio.mp3"])})
+        self.assertEqual(facts_of(files["C - Plain.mp3"]),
+                         {"length_s": 39.1, "health": "check", "content_hash": sha12(OWN["sub/C - Plain.mp3"])})
+        self.assertEqual(facts_of(files["D - Clip.webm"]), {"content_hash": sha12(sl.EBML_BYTES)})
+        for name in ("05 - E - Packed - SBA.kar", "F - Packed.mp3"):
+            self.assertEqual(facts_of(files[name]), {}, "a pack with no manifest: no facts")
+        for f in doc["files"]:
+            self.assertEqual(list(f), [k for k in FILE_KEYS if k in f], f["filename"])
+
+    def test_the_facts_are_song_facts_of_the_file_and_its_lyrics(self):
+        files = by_filename(sc.build(self.lib.root, phase2=False))
+        data, lrc = OWN["B - Audio.mp3"], LRC2
+        want = sc.song_facts.file_facts(lambda o, n: data[o:o + n], len(data), "audio", "B - Audio.mp3",
+                                        lyrics_read=lambda o, n: lrc[o:o + n], lyrics_size=len(lrc),
+                                        lyrics_name="B - Audio.lrc")
+        self.assertEqual(facts_of(files["B - Audio.mp3"]), want)
+
+    def test_pack_files_are_never_read_for_facts(self):
+        names = counted(self)
+        sc.build(self.lib.root, phase2=False)
+        self.assertEqual(sorted(names()), sorted(["01 - A - Song - SBA.kar", "B - Audio.mp3",
+                                                  "C - Plain.mp3", "D - Clip.webm"]))
+
+    def test_reading_many_files_reports_progress(self):
+        lib = Lib(self)
+        for n in range(250):
+            lib.song("many/%03d - A - Song %d - SBA.kar" % (n, n), sl.midi_song(40.0, lyrics=("x",)),
+                     mtime=T0)
+        states = []
+        sc.build(lib.root, phase2=False, progress=states.append)
+        seen = [(s["done"], s["total"]) for s in states if s["phase"] == 1]
+        self.assertIn((100, 250), seen, "one folder of 250 files: progress while its facts are read")
+        self.assertIn((200, 250), seen)
+        self.assertEqual(seen, sorted(seen))
+        states.clear()
+        sc.build(lib.root, phase2=False, progress=states.append)
+        self.assertNotIn((100, 250), [(s["done"], s["total"]) for s in states], "nothing read again")
+
+    def test_facts_decide_what_plays_first(self):
+        # a broken MP3 of your own loses to a pack's MIDI copy (audio would otherwise go first)
+        self.lib.song("E - Packed.mp3", b"\x00" * 500, mtime=T0)
+        patch_group(self)
+        doc = sc.build(self.lib.root)
+        files = doc["files"]
+        mine = next(i for i, f in enumerate(files) if f["filename"] == "E - Packed.mp3")
+        song = doc["songs"][files[mine]["song"]]
+        self.assertEqual(files[mine]["health"], "broken")
+        self.assertEqual(files[song["plays_first"]]["filename"], "05 - E - Packed - SBA.kar")
+
+
+class TestOwnFactsCache(unittest.TestCase):
+    def setUp(self):
+        self.lib = own_lib(self)
+        self.first = sc.build(self.lib.root, phase2=False)
+
+    def rebuild(self):
+        names = counted(self)
+        doc = sc.build(self.lib.root, phase2=False)
+        return doc, names()
+
+    def test_a_rebuild_reads_no_unchanged_file(self):
+        index = si.SongIndex(self.lib.root).scan()
+        with mock.patch.object(index, "read_range", side_effect=AssertionError("a file was read")), \
+                mock.patch.object(index, "inflate", side_effect=AssertionError("a file was read")):
+            doc = sc.build(self.lib.root, index=index, phase2=False)
+        self.assertEqual(doc["files"], self.first["files"])
+        doc, names = self.rebuild()
+        self.assertEqual(names, [])
+        self.assertEqual(doc["files"], self.first["files"])
+
+    def test_a_changed_file_is_read_again_and_only_it(self):
+        def touch(rel, data=None):
+            path = os.path.join(self.lib.songs, *rel.split("/"))
+            if data is not None:
+                with open(path, "wb") as fh:
+                    fh.write(data)
+            os.utime(path, (T0 + 60, T0 + 60))
+
+        cases = [
+            ("the song edited", lambda: touch("01 - A - Song - SBA.kar", sl.midi_song(20.0)),
+             ["01 - A - Song - SBA.kar"]),
+            ("only its time", lambda: touch("sub/C - Plain.mp3"), ["C - Plain.mp3"]),
+            ("its lyrics edited", lambda: touch("B - Audio.lrc", LRC2 + b"[00:03.00]three\n"),
+             ["B - Audio.mp3"]),
+            ("its lyrics removed", lambda: os.remove(os.path.join(self.lib.songs, "B - Audio.lrc")),
+             ["B - Audio.mp3"]),
+            ("a file added", lambda: self.lib.song("sub/G - New.mp3", sl.mp3_bytes(900), mtime=T0),
+             ["G - New.mp3"]),
+            ("a file renamed", lambda: os.rename(os.path.join(self.lib.songs, "sub", "D - Clip.webm"),
+                                                 os.path.join(self.lib.songs, "sub", "D - Clip 2.webm")),
+             ["D - Clip 2.webm"]),
+            ("a file moved to another folder",
+             lambda: os.rename(os.path.join(self.lib.songs, "sub", "C - Plain.mp3"),
+                               os.path.join(self.lib.songs, "C - Plain.mp3")), ["C - Plain.mp3"]),
+        ]
+        for label, change, read in cases:
+            with self.subTest(label):
+                self.lib = own_lib(self)
+                sc.build(self.lib.root, phase2=False)
+                change()
+                doc, names = self.rebuild()
+                self.assertEqual(names, read)
+        files = by_filename(doc)
+        self.assertEqual(files["C - Plain.mp3"]["length_s"], 39.1)
+
+    def test_what_is_read_again_gets_its_new_facts(self):
+        path = os.path.join(self.lib.songs, "B - Audio.lrc")
+        with open(path, "wb") as fh:
+            fh.write(LRC2 + b"[00:03.00]three\n")
+        os.utime(path, (T0 + 60, T0 + 60))
+        doc, _names = self.rebuild()
+        self.assertEqual(by_filename(doc)["B - Audio.mp3"]["lyric_lines"], 3)
+
+    def edit_catalog(self, change):
+        path = os.path.join(self.lib.root, sc.CATALOG_NAME)
+        with open(path, "rb") as fh:
+            doc = json.loads(fh.read().decode("utf-8"))
+        change(doc)
+        with open(path, "wb") as fh:
+            fh.write(json.dumps(doc).encode("utf-8") if isinstance(doc, dict) else doc)
+
+    def row(self, doc, name):
+        return next(f for f in doc["files"] if f["filename"] == name)
+
+    def test_the_cached_facts_are_the_previous_rows(self):
+        self.edit_catalog(lambda doc: self.row(doc, "B - Audio.mp3").update(length_s=1.5))
+        doc, names = self.rebuild()
+        self.assertEqual(names, [])
+        self.assertEqual(by_filename(doc)["B - Audio.mp3"]["length_s"], 1.5, "reused, not read")
+
+    def test_only_well_formed_data_songs_rows_are_reused(self):
+        def bad_health(doc):
+            self.row(doc, "B - Audio.mp3")["health"] = "great"
+
+        def no_hash(doc):
+            del self.row(doc, "01 - A - Song - SBA.kar")["content_hash"]
+
+        def as_a_pack(doc):
+            doc["sources"][0]["path"] = "song_packs/elsewhere.zip"
+
+        def other_kind(doc):
+            self.row(doc, "D - Clip.webm")["kind"] = "audio"
+
+        def other_lyrics(doc):
+            self.row(doc, "B - Audio.mp3")["lyrics"] = "B - Audio.vtt"
+
+        def format_2(doc):
+            doc["format"] = 2
+
+        everything = ["01 - A - Song - SBA.kar", "B - Audio.mp3", "C - Plain.mp3", "D - Clip.webm"]
+        cases = [("a health that is not one", bad_health, ["B - Audio.mp3"]),
+                 ("no content_hash", no_hash, ["01 - A - Song - SBA.kar"]),
+                 ("rows of a pack", as_a_pack, everything),
+                 ("another kind", other_kind, ["D - Clip.webm"]),
+                 ("another lyrics file", other_lyrics, ["B - Audio.mp3"]),
+                 ("another format", format_2, everything),
+                 ("not a catalog", lambda doc: doc.clear() or doc.update(x=1), everything)]
+        for label, change, read in cases:
+            with self.subTest(label):
+                self.lib = own_lib(self)
+                first = sc.build(self.lib.root, phase2=False)
+                self.edit_catalog(change)
+                doc, names = self.rebuild()
+                self.assertEqual(sorted(names), read)
+                self.assertEqual(doc["files"], first["files"])
+        self.lib = own_lib(self)
+        with open(os.path.join(self.lib.root, sc.CATALOG_NAME), "wb") as fh:
+            fh.write(b"{not json")
+        self.assertEqual(sorted(self.rebuild()[1]), everything)
+
+    def test_no_files_in_data_songs_no_previous_catalog_read(self):
+        lib = Lib(self)
+        lib.pack("p.zip", [("05 - E - Packed - SBA.kar", sl.midi_song(35.0), True)])
+        sc.build(lib.root, phase2=False)
+        with mock.patch.object(sc, "_previous_facts", side_effect=AssertionError("read")) as prev:
+            sc.build(lib.root, phase2=False)
+        prev.assert_not_called()
+        with mock.patch.object(sc, "_previous_facts", wraps=sc._previous_facts) as prev:
+            sc.build(self.lib.root, phase2=False)
+        prev.assert_called_once_with(os.path.join(self.lib.root, sc.CATALOG_NAME))
+
+    def test_a_file_gone_during_the_build_gets_no_facts_and_is_read_next_time(self):
+        lib = own_lib(self)
+        index = si.SongIndex(lib.root).scan()
+        with mock.patch.object(index, "read_range", side_effect=FileNotFoundError("gone")):
+            doc = sc.build(lib.root, index=index, phase2=False)
+        for name in ("01 - A - Song - SBA.kar", "B - Audio.mp3"):
+            self.assertEqual(facts_of(by_filename(doc)[name]), {}, name)
+        self.lib = lib
+        doc, names = self.rebuild()
+        self.assertEqual(len(names), 4)
+        self.assertEqual(by_filename(doc)["B - Audio.mp3"]["length_s"], 52.2)
+
+
+# ---------------------------------------------------------------- a manifest's songbook (M8)
+
+
+class TestManifestSongbook(unittest.TestCase):
+    NAMES = ("Gloc-9 - Upuan.mp3", "Gloc-9 - Upuan - SBA.kar", "01 - Sbc - Song - OPM - SBC.mid")
+
+    def build(self, **manifest):
+        lib = Lib(self)
+        doc = {"format": 1, "files": [{"filename": self.NAMES[0], "health": "ok"}]}
+        doc.update(manifest)
+        lib.pack("2026-11-29-my-songs.zip", [
+            (si.PACK_MANIFEST, json.dumps(doc).encode("utf-8"), True),
+            (self.NAMES[0], sl.MP3_BYTES, False),
+            (self.NAMES[1], sl.MIDI_BYTES, True),
+            (self.NAMES[2], sl.MIDI_BYTES + b"tj", True)])
+        built = sc.build(lib.root, phase2=False)
+        return by_filename(built), bad_manifest_notices(built)
+
+    def sources(self, files):
+        return [files[n]["source"] for n in self.NAMES]
+
+    def test_the_songbook_is_the_source_of_untagged_files(self):
+        files, problems = self.build(songbook="MY")
+        self.assertEqual(problems, [])
+        self.assertEqual(self.sources(files), ["MY", "SBA", "SBC"], "a filename tag still wins")
+        self.assertEqual(files[self.NAMES[0]]["health"], "ok", "the facts are joined as before")
+        files, _ = self.build(songbook="SBB")
+        self.assertEqual(self.sources(files), ["SBB", "SBA", "SBC"])
+
+    def test_no_songbook_leaves_untagged_files_untagged(self):
+        self.assertEqual(self.sources(self.build()[0]), ["", "SBA", "SBC"])
+        self.assertEqual(self.sources(self.build(songbook="")[0]), ["", "SBA", "SBC"])
+
+    def test_a_songbook_that_is_not_a_tag_is_a_malformed_manifest(self):
+        for value in ("KPOP", "my", " MY", 5, None, ["MY"], True):
+            with self.subTest(value=value):
+                files, problems = self.build(songbook=value)
+                self.assertEqual(len(problems), 1)
+                self.assertEqual(self.sources(files), ["", "SBA", "SBC"])
+                self.assertNotIn("health", files[self.NAMES[0]], "no facts from that pack")
+
+    def test_manifest_facts_refuses_a_bad_songbook_too(self):
+        # tools/pack.py verify checks a pack's song list with _manifest_facts
+        self.assertEqual(sc._manifest_facts({"format": 1, "songbook": "MY", "files": []}), {})
+        with self.assertRaises(ValueError):
+            sc._manifest_facts({"format": 1, "songbook": "KPOP", "files": []})
+        self.assertEqual(sc._manifest_songbook({"format": 1}), "")
+        self.assertEqual(sc._manifest_songbook({"songbook": "MY"}), "MY")
+        self.assertEqual(sorted(t for t in sf.SONGBOOK_TAGS if sc._manifest_songbook({"songbook": t})),
+                         sorted(sf.SONGBOOK_TAGS))
+
+    def test_data_songs_untagged_files_stay_my_whatever_a_pack_says(self):
+        lib = Lib(self)
+        lib.song("Gloc-9 - Mine.mp3", sl.MP3_BYTES)
+        lib.pack("p.zip", [(si.PACK_MANIFEST, json.dumps({"format": 1, "songbook": "SBA"}).encode(), True),
+                           ("Other - Song.mp3", sl.MP3_BYTES + b"2", False)])
+        files = by_filename(sc.build(lib.root, phase2=False))
+        self.assertEqual((files["Gloc-9 - Mine.mp3"]["source"], files["Other - Song.mp3"]["source"]),
+                         ("MY", "SBA"))
 
 
 # ---------------------------------------------------------------- SongIndex.read_manifest

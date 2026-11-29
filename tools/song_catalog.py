@@ -14,10 +14,12 @@ DOCUMENT (format 1; compact JSON: no indentation, separators (",", ":"), ensure_
                 "from": int (index into sources), "folder": str (only when not ""), "rev": str,
                 "lyrics_rev": str,          # the paired lyrics file's rev; only with "lyrics" (M5)
                 "code": int | null, "name": str, "artistName": str, "langName": str,
-                "source": str,              # songbook tag; an untagged file in data/songs/ -> "MY"
+                "source": str,              # songbook tag; an untagged file: "MY" in data/songs/,
+                                            # the manifest's "songbook" in a pack (M8), else ""
                 "song": int | null,         # index into songs; null in phase 1
                 "length_s": float, "lyric_lines": int, "health": str, "content_hash": str,
-                                            # facts: only when the pack's manifest has them
+                                            # facts (FACTS below): data/songs/ files read them from
+                                            # their bytes; a pack's only when its manifest has them
                 "flags": [str]}],           # only when set: "no-picture", "hevc"
    "songs":   [{"key", "family", "title", "version", "show", "artist", "artists", "featured",
                 "also", "category", "genre", "other_title", "writers", "copies", "keywords",
@@ -33,6 +35,15 @@ looked inside with song_files.mp4_tracks() (via SongIndex.read_range); no pictur
 (audio_mp4) and gets flag "no-picture"; HEVC -> flag "hevc" and NOTICE_HEVC. Order: sources order,
 then folder, then filename. Pairing notices get path "<source path>/<folder/>name".
 
+FACTS (M8) of a file in data/songs/: song_facts.file_facts() over its bytes (read through the index,
+SongIndex.read_range) and its paired lyrics file's, so they are what a pack of it would carry. A
+rebuild reads only new or changed files: a file whose (folder, filename, kind, rev, lyrics,
+lyrics_rev) equal those of a data/songs/ row in the song-catalog.json this build replaces (read
+only when data/songs/ holds files; unreadable -> no reuse) reuses that row's facts when it has a
+content_hash and its facts are well-formed; anything else is read. A file that cannot be read
+during the build (gone, changed) gets no facts, so it is read again next time.
+Pack files never read their bytes here: their facts come from the manifest (PACK MANIFEST).
+
 PLAYS FIRST (Rae, 28 Nov; the "last chosen copy" part lives in the browser): among a song's copies,
   not broken (health != "broken")  ->  audio/video before MIDI  ->  songbook MY, SBA, MIDI, SBB,
   SBC, then any other  ->  has lyrics (audio: paired lyrics; MIDI: lyric_lines > 0, unknown
@@ -40,13 +51,16 @@ PLAYS FIRST (Rae, 28 Nov; the "last chosen copy" part lives in the browser): amo
 
 PACK MANIFEST (karaeoke-pack.json at a pack's top level; optional; tools/pack.py writes it, see its
 docstring for the whole shape):
-  {"format": 1, "id": str, "title": str, "version": str, …,
+  {"format": 1, "id": str, "title": str, "version": str, "songbook": str (optional), …,
    "files": [{"filename": str, "length_s": float, "lyric_lines": int,
               "health": "ok" | "check" | "broken", "content_hash": str, …}]}
-  Only "format", "files", and these four facts per row are read here; other keys ("kind",
-  "lyrics", "language", …) are ignored. A row may carry "folder" (a zip made by hand with
+  Only "format", "songbook", "files", and these four facts per row are read here; other keys
+  ("kind", "lyrics", "language", …) are ignored. A row may carry "folder" (a zip made by hand with
   sub-folders); pack.py writes none. Facts are joined by (folder, filename); an unreadable or
   malformed manifest -> one "problem".
+  "songbook" (M8) is the source of the pack's UNTAGGED files: a packed "My songs" file
+  (tools/pack.py my-songs writes "MY") keeps source "MY". A songbook tag in a filename still wins.
+  It must be one of song_files.SONGBOOK_TAGS ("" or absent: none); anything else is malformed.
 
 Filled in (M4, lane B):
   * Notices are sorted by path, then text (as SongIndex.notices). The bad-manifest problem's path
@@ -77,9 +91,11 @@ import math
 import os
 import tempfile
 
+import song_facts
 import song_groups
 import song_index
-from song_files import MP4_FAMILY, NOTICE_HEVC, mp4_tracks, norm_name, pair_files, parse_name
+from song_files import (MP4_FAMILY, NOTICE_HEVC, SONGBOOK_TAGS, mp4_tracks, norm_name, pair_files,
+                        parse_name)
 
 CATALOG_NAME = "song-catalog.json"
 ANSWERS_NAME = "review-answers.csv"
@@ -91,6 +107,7 @@ NOTICE_BAD_MANIFEST = "the pack's song list cannot be read; facts left out"
 
 _PHASE_TEXT = {1: "Reading files…", 2: "Grouping songs…"}
 _PROGRESS_EVERY = 2000                      # phase 1 reports about every this many index entries
+_FACTS_PROGRESS_EVERY = 100                 # … and every this many data/songs/ files it reads (M8)
 _HEALTH = ("ok", "check", "broken")
 _SONGBOOK_RANK = {tag: i for i, tag in enumerate(SONGBOOK_ORDER)}
 
@@ -109,7 +126,9 @@ def build(data_dir: str, *, index=None, progress=None, phase2: bool = True) -> d
         index = song_index.SongIndex(data_dir).scan()
     built = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
 
-    sources, files, notices = _read_files(index, report)
+    own = any(row["path"] == song_index.SONGS_DIR and row["files"] for row in index.sources)
+    cache = _previous_facts(path) if own else {}        # the facts of data/songs/ files, by file
+    sources, files, notices = _read_files(index, report, cache=cache)
     doc = _document(built, 1, sources, files, None, None, notices)
     _write_atomic(path, doc)
     if not phase2:
@@ -152,18 +171,20 @@ def changed(catalog: dict, index) -> bool:
 # ---------------------------------------------------------------- phase 1: the files
 
 
-def _read_files(index, report) -> tuple:
-    """(sources, files, notices) of a scanned index, per the FILES rules above."""
+def _read_files(index, report, cache=None) -> tuple:
+    """(sources, files, notices) of a scanned index, per the FILES rules above. `cache` is
+    _previous_facts() (FACTS); None or {} reads every data/songs/ file."""
     sources = index.sources
     entries = index.entries()
     notices = list(index.notices)
-    facts = {}
+    facts, songbooks = {}, {}
     # Manifests first, before any read below can make the index re-scan a pack.
     for i, row in enumerate(sources):
         try:
             doc = index.read_manifest(i)
             if doc is not None:
                 facts[i] = _manifest_facts(doc)
+                songbooks[i] = _manifest_songbook(doc)
         except (OSError, ValueError):
             notices.append(_notice("problem", row["path"] + "/" + song_index.PACK_MANIFEST,
                                    NOTICE_BAD_MANIFEST))
@@ -179,8 +200,14 @@ def _read_files(index, report) -> tuple:
         while end < total and entries[end].source == first.source \
                 and entries[end].folder == first.folder:
             end += 1
+
+        def read_one(k, base=start):        # the k-th file of this folder read for its facts
+            if k % _FACTS_PROGRESS_EVERY == 0:
+                report(1, base + k, total)
+
         files.extend(_folder_files(index, sources, entries[start:end], facts.get(first.source),
-                                   notices))
+                                   notices, songbook=songbooks.get(first.source, ""),
+                                   cache=cache, read_one=read_one))
         start = end
         if start >= next_report:
             report(1, start, total)
@@ -190,13 +217,18 @@ def _read_files(index, report) -> tuple:
     return sources, files, notices
 
 
-def _folder_files(index, sources, group, facts, notices) -> list:
+def _folder_files(index, sources, group, facts, notices, *, songbook="", cache=None,
+                  read_one=None) -> list:
     """The "files" rows of one folder of one source (`group`: its entries, sorted by filename).
-    Appends that folder's pairing and HEVC notices to `notices`."""
+    Appends that folder's pairing and HEVC notices to `notices`. `facts`: the pack manifest's
+    (_manifest_facts) or None; `songbook`: the manifest's (the source of untagged pack files);
+    `cache`: _previous_facts(), for data/songs/ files (FACTS); read_one(k) is called after the
+    k-th file whose facts were read from its bytes (progress: a big folder takes seconds)."""
     src = group[0].source
     folder = group[0].folder
     src_path = sources[src]["path"]
-    untagged = "MY" if src_path == song_index.SONGS_DIR else ""
+    own = src_path == song_index.SONGS_DIR
+    untagged = "MY" if own else songbook
     prefix = src_path + "/" + (folder + "/" if folder else "")
     by_name = {e.filename: e for e in group}
 
@@ -220,6 +252,7 @@ def _folder_files(index, sources, group, facts, notices) -> list:
 
     folder_key = _key(folder)
     out = []
+    read = 0
     for song in songs:
         name = song["filename"]
         entry = by_name[name]
@@ -239,7 +272,13 @@ def _folder_files(index, sources, group, facts, notices) -> list:
         rec["langName"] = parsed["langName"]
         rec["source"] = parsed["source"] or untagged
         rec["song"] = None
-        if facts:
+        if own:
+            found, was_read = _own_facts(index, entry, by_name.get(song["lyrics"]), song["kind"], cache)
+            rec.update(found)
+            if was_read and read_one is not None:
+                read += 1
+                read_one(read)
+        elif facts:
             rec.update(facts.get((folder_key, _key(name)), ()))
         if name in flags:
             rec["flags"] = flags[name]
@@ -257,12 +296,95 @@ def _look_inside(index, entry):
         return None
 
 
+def entry_reader(index, entry):
+    """read(offset, length) -> bytes over an index entry's real bytes, as song_facts.file_facts()
+    takes it: a stored entry (every data/songs/ file) is read in place by range; a deflated pack
+    entry is inflated once (SongIndex.inflate: INFLATE_CAP, CRC-32). Raises as those do."""
+    if entry.stored:
+        def read(offset, length):
+            return index.read_range(entry, offset, length)
+        return read
+    data = index.inflate(entry)
+
+    def read_inflated(offset, length):
+        return data[offset:offset + length]
+    return read_inflated
+
+
+def _own_facts(index, entry, lyrics, kind, cache) -> tuple:
+    """(facts, read from the bytes) of one data/songs/ file (FACTS): the previous catalog's when
+    it is unchanged, else song_facts.file_facts() over its bytes; {} when it cannot be read now."""
+    key = _cache_key(entry.folder, entry.filename, kind, entry.rev,
+                     lyrics.filename if lyrics is not None else None,
+                     lyrics.rev if lyrics is not None else None)
+    if cache:
+        hit = cache.get(key)
+        if hit is not None:
+            return dict(hit), False
+    try:
+        read = entry_reader(index, entry)
+        if lyrics is None:
+            return song_facts.file_facts(read, entry.size, kind, entry.filename), True
+        return song_facts.file_facts(read, entry.size, kind, entry.filename,
+                                     lyrics_read=entry_reader(index, lyrics),
+                                     lyrics_size=lyrics.size, lyrics_name=lyrics.filename), True
+    except (OSError, ValueError):           # gone or changed since the scan: no facts this time
+        return {}, True
+
+
+def _cache_key(folder, filename, kind, rev, lyrics, lyrics_rev) -> tuple:
+    return (folder, filename, kind, rev, lyrics, lyrics_rev)
+
+
+def _previous_facts(path) -> dict:
+    """{_cache_key(...): facts} of the data/songs/ rows of the catalog at `path` that carry a
+    content_hash and well-formed facts (FACTS); {} when it is missing or not a catalog."""
+    try:
+        with open(path, "rb") as fh:
+            doc = json.loads(fh.read().decode("utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return {}
+    if not isinstance(doc, dict) or doc.get("format") != FORMAT or type(doc.get("format")) is not int:
+        return {}
+    sources, rows = doc.get("sources"), doc.get("files")
+    if not isinstance(sources, list) or not isinstance(rows, list):
+        return {}
+    own = {i for i, s in enumerate(sources)
+           if isinstance(s, dict) and s.get("path") == song_index.SONGS_DIR}
+    out = {}
+    for row in rows:
+        if not isinstance(row, dict) or type(row.get("from")) is not int or row["from"] not in own:
+            continue
+        if not isinstance(row.get("content_hash"), str):
+            continue
+        key = _cache_key(row.get("folder", ""), row.get("filename"), row.get("kind"),
+                         row.get("rev"), row.get("lyrics"), row.get("lyrics_rev"))
+        if not all(isinstance(v, str) for v in key[:4]) \
+                or not all(v is None or isinstance(v, str) for v in key[4:]):
+            continue
+        try:
+            out[key] = _facts_of(row)
+        except ValueError:
+            continue
+    return out
+
+
+def _manifest_songbook(doc) -> str:
+    """The manifest's "songbook" (the source of the pack's untagged files), "" when it has none;
+    ValueError when it is not one of SONGBOOK_TAGS (see PACK MANIFEST above)."""
+    songbook = doc.get("songbook", "")
+    if not isinstance(songbook, str) or (songbook and songbook not in SONGBOOK_TAGS):
+        raise ValueError("manifest songbook %r" % (songbook,))
+    return songbook
+
+
 def _manifest_facts(doc) -> dict:
     """{(folder key, filename key): {fact: value}} from a parsed manifest; ValueError when it is
-    malformed (see "Filled in" above)."""
+    malformed (see "Filled in" above; a bad "songbook" too)."""
     fmt = doc.get("format")
     if type(fmt) is not int or fmt != FORMAT:
         raise ValueError("manifest format %r" % (fmt,))
+    _manifest_songbook(doc)
     rows = doc.get("files", [])
     if not isinstance(rows, list):
         raise ValueError("manifest files is not a list")
@@ -273,29 +395,35 @@ def _manifest_facts(doc) -> dict:
         filename, folder = row.get("filename"), row.get("folder", "")
         if not isinstance(filename, str) or not filename or not isinstance(folder, str):
             raise ValueError("a manifest row without a filename")
-        found = {}
-        if "length_s" in row:
-            v = row["length_s"]
-            if type(v) not in (int, float) or not math.isfinite(v) or v < 0:
-                raise ValueError("length_s %r" % (v,))
-            found["length_s"] = float(v)
-        if "lyric_lines" in row:
-            v = row["lyric_lines"]
-            if type(v) is not int or v < 0:
-                raise ValueError("lyric_lines %r" % (v,))
-            found["lyric_lines"] = v
-        if "health" in row:
-            v = row["health"]
-            if v not in _HEALTH or not isinstance(v, str):
-                raise ValueError("health %r" % (v,))
-            found["health"] = v
-        if "content_hash" in row:
-            v = row["content_hash"]
-            if not isinstance(v, str):
-                raise ValueError("content_hash %r" % (v,))
-            found["content_hash"] = v
-        out.setdefault((_key(folder), _key(filename)), found)
+        out.setdefault((_key(folder), _key(filename)), _facts_of(row))
     return out
+
+
+def _facts_of(row) -> dict:
+    """The four facts a row carries, in FACT order, checked (see "Filled in" above); ValueError
+    when one has the wrong type or value."""
+    found = {}
+    if "length_s" in row:
+        v = row["length_s"]
+        if type(v) not in (int, float) or not math.isfinite(v) or v < 0:
+            raise ValueError("length_s %r" % (v,))
+        found["length_s"] = float(v)
+    if "lyric_lines" in row:
+        v = row["lyric_lines"]
+        if type(v) is not int or v < 0:
+            raise ValueError("lyric_lines %r" % (v,))
+        found["lyric_lines"] = v
+    if "health" in row:
+        v = row["health"]
+        if v not in _HEALTH or not isinstance(v, str):
+            raise ValueError("health %r" % (v,))
+        found["health"] = v
+    if "content_hash" in row:
+        v = row["content_hash"]
+        if not isinstance(v, str):
+            raise ValueError("content_hash %r" % (v,))
+        found["content_hash"] = v
+    return found
 
 
 # ---------------------------------------------------------------- phase 2: songs and artists

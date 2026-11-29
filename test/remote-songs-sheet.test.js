@@ -20,8 +20,9 @@ import { Catalog } from "../src/js/catalog.js";
 import { buildGroups, createChosenCopies, CHOSEN_KEY } from "../src/js/song-groups.js";
 import {
   createSongSheet, songCommand, copyFormat, copyNumber, copyLineText, relatedSongs, ALSO_SUNG_MAX,
-  REMOTE_CHOSEN_KEY, NUMBER_DIGITS, FORMAT_LABEL,
+  REMOTE_CHOSEN_KEY, NUMBER_DIGITS, FORMAT_LABEL, SONGBOOK_NAME,
 } from "../src/js/remote-browse.js";
+import { copyFacts as tvCopyFacts, SONGBOOK_NAME as TV_SONGBOOK_NAME } from "../src/js/ui/song-sheet.js";
 
 const SRC = ["", "SBA", "SBB", "SBC", "MIDI", "MY"];
 const KINDS = ["midi", "video", "audio"];
@@ -79,6 +80,32 @@ function sheetWith(storage = memoryStorage()) {
 }
 
 // ---------------------------------------------------------------------------------------------
+test("your own songs (MY) print as \"My songs\", the same line as the TV's sheet (M8)", () => {
+  assert.deepEqual(SONGBOOK_NAME, { MY: "My songs" });
+  assert.deepEqual(SONGBOOK_NAME, TV_SONGBOOK_NAME, "one table on both screens");
+  assert.equal(copyNumber({ source: "MY", code: 7 }), "My songs 7", "MY numbers are not padded");
+  assert.equal(copyNumber({ source: "my", code: 7 }), "my 7", "only the exact tag");
+  assert.equal(copyNumber({ source: "constructor", code: 7 }), "constructor 7", "no inherited names");
+  const b = body();
+  b.rows.push(R("", "Leaves", "Ben&Ben", "MY", "audio"));                              // 8
+  b.songs.push(["Leaves", "Ben&Ben", "", "", "benandben/leaves", [3], [], [], [8]]);
+  b.artists.push(["benandben", "Ben&Ben"]);
+  const { records, library } = phone(b);
+  const mine = records[8];
+  assert.equal(mine.source, "MY");
+  const leaves = library.groups.find((g) => g.copies.includes(mine));
+  assert.deepEqual(copyLineText(mine, leaves), { format: "Audio", number: "My songs", artist: "" });
+  // The TV (copyFacts) and the phone (copyNumber) give the same line for the same copy, given a
+  // filename that writes its number as the phone pads it.
+  const copies = [
+    { kind: "midi", source: "MY", code: "", filename: "Me - Mine.mid" },
+    { kind: "audio", source: "MY", code: 12, filename: "12 - Me - Mine.mp3" },
+    { kind: "midi", source: "SBA", code: 5973, filename: "05973 - Police - Roxanne - SBA.kar" },
+    { kind: "midi", source: "MIDI", code: 1686, filename: "1686 - A - T - OPM - MIDI.mid" },
+  ];
+  for (const c of copies) assert.equal(copyNumber(c), tvCopyFacts(c).number, c.filename);
+});
+
 test("a copy line: format, songbook + number as the filename spells it, the artist as written", () => {
   const { records, library } = phone();
   assert.deepEqual(FORMAT_LABEL, { midi: "MIDI", audio: "Audio", video: "Video" });
@@ -92,7 +119,7 @@ test("a copy line: format, songbook + number as the filename spells it, the arti
   assert.equal(copyNumber(records[6]), "MIDI 1686", "MIDI numbers are not padded");
   assert.equal(copyNumber({ source: "SBC", code: 400 }), "SBC 000400");
   assert.equal(copyNumber({ source: "SBA", code: 123456 }), "SBA 123456", "longer than the pad: as is");
-  assert.equal(copyNumber({ source: "MY", code: "" }), "MY", "no number: the songbook alone");
+  assert.equal(copyNumber({ source: "MY", code: "" }), "My songs", "no number: the songbook alone");
   assert.equal(copyNumber({ source: "", code: 42 }), "42");
   assert.equal(copyNumber({ source: "SBA", code: "A12" }), "SBA A12", "not digits: never padded");
   assert.equal(copyNumber({ source: "", code: null }), "");

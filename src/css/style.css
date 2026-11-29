@@ -596,6 +596,37 @@ code { background: var(--panel-2); padding: 1px calc(5 / 16 * var(--u)); border-
   font-size: calc(11 / 16 * var(--u)); color: var(--text-muted); overflow-wrap: anywhere;
 }
 #set-library .lib-notices-list .lib-problem { color: var(--warn); }
+/* Settings → Library → Add songs (song packs M8, library-settings.js): the steps, the check's path
+   field and its report (one focus stop that scrolls itself, like the rankings table), and Pack my
+   songs' inline confirm and result line. */
+#set-add-songs .lib-add-steps { padding-left: 1.3em; }
+#set-add-songs .lib-add-steps li + li { margin-top: calc(4 / 16 * var(--u)); }
+#set-add-songs .lib-add-remote { margin: 0 0 var(--s-3); font-size: calc(12 / 16 * var(--u)); color: var(--text-muted); }
+#set-add-songs .lib-check-form label { color: var(--text); }
+#set-add-songs .lib-check-line { display: flex; gap: var(--s-2); align-items: stretch; }
+#set-add-songs .lib-check-line .set-text { flex: 1 1 auto; min-width: 0; width: auto; }
+#set-add-songs .lib-check-line .reset-btn { flex: none; width: auto; padding-inline: calc(16 / 16 * var(--u)); }
+#set-add-songs .lib-check-report {
+  margin: 0 0 var(--s-3); padding: var(--s-2) var(--s-3); max-height: calc(320 / 16 * var(--u)); overflow-y: auto;
+  overscroll-behavior: contain; border: 1px solid var(--border-soft); border-radius: var(--r-md);
+  font-size: calc(11 / 16 * var(--u)); color: var(--text-muted); overflow-wrap: anywhere;
+}
+#set-add-songs .lib-check-report:focus-visible { outline-offset: calc(-1 * var(--focus-w)); box-shadow: none; }
+#set-add-songs .lib-check-source { color: var(--text); font-weight: 600; }
+#set-add-songs .lib-check-summary { color: var(--text); margin-top: 2px; }
+#set-add-songs .lib-check-note { color: var(--warn); margin-top: var(--s-1); }
+#set-add-songs .lib-check-files, #set-add-songs .lib-check-problems { list-style: none; margin: var(--s-2) 0 0; padding: 0; }
+#set-add-songs .lib-check-file { padding: var(--s-1) 0; border-top: 1px solid var(--border-soft); }
+#set-add-songs .lib-check-name { color: var(--text); }
+#set-add-songs .lib-check-song { color: var(--brand-2); }
+#set-add-songs .lib-check-flag, #set-add-songs .lib-problem { color: var(--warn); }
+#set-add-songs .lib-check-head { margin-top: var(--s-3); color: var(--warn); font-weight: 600; }
+#set-add-songs .lib-pack-confirm { margin: 0 0 var(--s-3); padding: var(--s-3); border: 1px solid var(--bad); border-radius: var(--r-md); }
+#set-add-songs .lib-pack-confirm p { margin: 0 0 var(--s-3); font-size: calc(12 / 16 * var(--u)); color: var(--text); }
+#set-add-songs .lib-pack-actions { display: flex; gap: var(--s-2); }
+#set-add-songs .lib-pack-actions .reset-btn { flex: 1 1 0; margin-top: 0; }
+#set-add-songs .lib-pack-result { margin-top: 0; overflow-wrap: anywhere; }
+#set-add-songs .lib-pack-reasons { margin: var(--s-1) 0 0; padding-left: 1.2em; max-height: calc(200 / 16 * var(--u)); overflow-y: auto; }
 #btn-settings[data-lib-changed] { position: relative; }
 #btn-settings[data-lib-changed]::after {
   content: ""; position: absolute; top: calc(4 / 16 * var(--u)); right: calc(4 / 16 * var(--u));

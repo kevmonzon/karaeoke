@@ -6,6 +6,8 @@ pack.py — make song packs, check them byte for byte, and list them as a master
                         [--version YYYY-MM-DD] [--facts MASTERLIST.csv] [--split BYTES] [--dry-run]
   python3 tools/pack.py verify ZIP [ZIP …] --against SRC [SRC …] [--songbook SB]
   python3 tools/pack.py export ZIP [ZIP …] --out SHEET.csv
+  python3 tools/pack.py add SRC [--data DIR] [--json]          (M8: the add-songs check)
+  python3 tools/pack.py my-songs [--data DIR] [--date YYYY-MM-DD]   (M8: Pack my songs)
 
 A pack is an ordinary .zip that song_index.SongIndex reads in place (data/song_packs/*.zip): the
 song files with their names unchanged and no sub-folders, plus one song list, karaeoke-pack.json.
@@ -119,8 +121,50 @@ Filled in (M6, lane A):
     without facts (a warning). The sheet is written atomically; an existing one is refused
     unless --force (exit 1).
 
+ADD  (M8, the add-songs check; also POST /api/library/check)  — writes NOTHING, anywhere
+  * SRC is one folder, walked as data/songs/ is (the BUILD walk: hidden files and folders,
+    IGNORE_NAMES and karaeoke-pack.json skipped silently; a link is a problem, never followed), or
+    one .zip read by the pack rules (song_index: entry names are names; an unsafe name, an
+    encrypted entry, another method, a name twice are problems; the manifest's "songbook" is the
+    songbook of untagged songs). Pairing is per folder (pair_files, MP4s looked inside as the
+    catalog does). DIR (--data; default KARAEOKE_DATA_DIR, else <project>/data, as serve.py):
+    DIR/song-catalog.json and DIR/review-answers.csv. Untagged songs of a folder read as "MY".
+  * One song_groups.group() run (song_catalog._group, the catalog's own labels) over the
+    library's files plus the new ones says which song each new file joins (song.new: none of its
+    copies is a library file, a replaced one counting as the library's) and which credited
+    artists are new (no spelling of them is in the catalog's artists). A library file whose name
+    (norm_name) a new file has is "replaces" and is left out of the grouping: the index keeps one
+    file per name. Without a phase-2 catalog, the new files are grouped alone: "song" and
+    "artist_new" are null, every row says why in its notes, new_songs and joins are 0.
+  * "shown": the song's shown title / artist / version; "repairs": song_groups' reading of the
+    name step by step (repair(): characters, initials, accent, dash, tidied; the brackets: version,
+    show, featured artist; capitals; not an artist / no artist), then where the song's names differ
+    from the file's own ("title: X → Y (as the song's copies spell it)", "artist: X → Y").
+  * Exact copies: content_hash() of each new song's main file against the catalog's content_hash
+    (pack files: manifest facts; data/songs/ files: song_facts). Never changes the grouping. Two new
+    files with one content say so in their notes.
+  * The REPORT (contract C3): {"ok", "source" (SRC as given), "phase" (1 | 2 | null), "summary"
+    {files, songs, new_songs, joins, exact_copies, replaces, problems}, "files" [{name, folder,
+    kind, lyrics, read {code, artist, title, version, songbook}, shown {title, artist, version},
+    repairs, song {title, artist, version, copies, new} | null, artist_new, replaces,
+    exact_copy_of, notes}] (by folder, then name), "problems" [{path (relative to SRC), text}]}.
+    Exit 0 when it ran (problems are part of the report), 2 for a bad or unreadable SRC.
+
+MY SONGS  (M8, Pack my songs; also POST /api/library/pack-my-songs)
+  * BUILD of DIR/songs (every song, none selected away) at DIR/song_packs/<date>-my-songs.zip —
+    -2, -3 … when that name, a part of it (NAME-<n>.zip) or its temp file is there — with manifest
+    "songbook": "MY" (song_catalog reads untagged packed files as My songs), title "My songs",
+    version <date>, and the facts of song_facts.file_facts() for every song (values a manifest
+    cannot hold are left out). The build verifies each part byte for byte before its rename.
+  * Then ONE os.rename of DIR/songs to DIR/.trash/<date>/songs (songs-2 … when taken; hidden files
+    go with it) and an empty DIR/songs. If that rename fails the new pack is removed again.
+  * Refusals (BUILD's), a failed write or verify, facts that cannot be read: nothing written,
+    nothing moved, exit 1 with the reasons. No song in DIR/songs: exit 1 "no songs to pack". A bad
+    --date or DIR: exit 2. my_songs() returns the result GET /api/library/status shows as "pack".
+
 Exit codes: 0 done / all equal · 1 refused or a difference found · 2 bad usage or an input missing.
-Stdlib only, Python 3.7+. Imports song_files, song_index, song_catalog (siblings in tools/).
+Stdlib only, Python 3.7+. Imports song_files, song_index, song_catalog, song_groups, song_facts
+(siblings in tools/).
 Author: Elaina, the Ashen Engineer
 """
 
@@ -136,6 +180,7 @@ import os
 import re
 import sys
 import time
+import unicodedata
 import zipfile
 import zlib
 from collections import Counter
@@ -145,9 +190,11 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
 import song_catalog  # noqa: E402
+import song_facts  # noqa: E402
+import song_groups  # noqa: E402
 import song_index  # noqa: E402
-from song_files import (MP4_FAMILY, SONGBOOK_TAGS, IGNORE_NAMES, mp4_tracks, norm_name,  # noqa: E402
-                        pair_files, parse_name)
+from song_files import (AUDIO_EXTS, MP4_FAMILY, NOTICE_HEVC, SONGBOOK_TAGS, IGNORE_NAMES,  # noqa: E402
+                        mp4_tracks, norm_name, pair_files, parse_name)
 
 MANIFEST = "karaeoke-pack.json"       # == song_index.PACK_MANIFEST
 FORMAT = 1                            # == song_catalog.FORMAT
@@ -315,7 +362,8 @@ class _Library:
         self.folders = {}           # folder -> {name: _File}
         self.warnings = []          # (title, line)
         self.unreadable = []        # folders that cannot be read
-        self.songs = []             # {"kind", "filename", "lyrics", "main": _File, "lyrics_file"}
+        self.unreadable_dirs = []   # the same as (folder, reason)
+        self.songs = []           # {"kind", "filename", "lyrics", "main": _File, "lyrics_file"}
         self.problems = []          # {"file": _File, "text": str}
         self.audio_mp4 = set()      # paths of MP4_FAMILY files with no picture track
         self.count = 0
@@ -328,7 +376,9 @@ class _Library:
         return out
 
 
-def _walk(sources) -> _Library:
+def _walk(sources, limit=None) -> _Library:
+    """limit (the add-songs check from the server): more files than this listed -> _InputError,
+    raised as soon as the walk passes it."""
     lib = _Library()
     seen = set()
 
@@ -339,6 +389,8 @@ def _walk(sources) -> _Library:
         seen.add(key)
         lib.folders.setdefault(folder, {})[name] = _File(name, path, folder, st.st_size, st.st_mtime)
         lib.count += 1
+        if limit is not None and lib.count > limit:
+            raise _InputError("more than %s to check; check a smaller folder" % _of(limit, "file"))
         _progress(lib.count, None, "files listed")
 
     for src in sources:
@@ -357,6 +409,7 @@ def _walk(sources) -> _Library:
                     if folder == top:
                         raise _InputError("SRC cannot be read: %s (%s)" % (src, exc))
                     lib.unreadable.append("%s (%s)" % (folder, exc.strerror or exc))
+                    lib.unreadable_dirs.append((folder, str(exc.strerror or exc)))
                     continue
                 subs = []
                 for de in items:
@@ -798,11 +851,24 @@ def _file_hash(f: _File, kind: str) -> str:
 
 
 def build(sources, out, *, songbook=None, pack_id=None, title=None, version=None, facts=None,
-          split=DEFAULT_SPLIT, dry_run=False, force=False, out_stream=sys.stdout) -> int:
-    """BUILD above. Returns the exit code."""
+          split=DEFAULT_SPLIT, dry_run=False, force=False, out_stream=sys.stdout,
+          pack_songbook=None, result=None) -> int:
+    """BUILD above. Returns the exit code.
+    pack_songbook  (M8, my-songs) the manifest's "songbook" without selecting by it: every song of
+                   SRC is packed and untagged ones read as this songbook (song_catalog, C2).
+    result         a dict filled in for callers that need more than the code: "refusals"
+                   [(reason, [lines])], "error" (a failure's text or None), "finals" (the paths
+                   written), "songs" (songs selected)."""
     started = time.perf_counter()
+    if result is None:
+        result = {}
+    result.update(refusals=[], error=None, finals=[], songs=0)
     try:
         out_path, meta = _build_args(sources, out, songbook, pack_id, title, version, split)
+        if pack_songbook is not None:
+            if pack_songbook not in SONGBOOK_TAGS:
+                raise _InputError("the pack songbook must be one of %s" % ", ".join(SONGBOOK_TAGS))
+            meta["songbook"] = pack_songbook
         lib = _library(sources)
         fact_rows, left_out, fact_count = ({}, {}, 0)
         if isinstance(facts, dict):
@@ -811,11 +877,13 @@ def build(sources, out, *, songbook=None, pack_id=None, title=None, version=None
             fact_rows, left_out, fact_count = _read_facts(facts)
     except _InputError as exc:
         print("pack.py build: %s" % exc, file=out_stream)
+        result["error"] = str(exc)
         return 2
     out_dir, out_name = os.path.split(out_path)
     stem, ext = os.path.splitext(out_name)
 
     selected, pack_files, refusals = _checks(lib, songbook)
+    result["songs"] = len(selected)
 
     # facts and song-list rows (content_hash placeholder until the build computes it)
     joined, not_joined, left = 0, 0, Counter()
@@ -850,6 +918,7 @@ def build(sources, out, *, songbook=None, pack_id=None, title=None, version=None
             parts, too_big, too_many = _plan(units, split, header_len)
         except OSError as exc:
             print("pack.py build: a file cannot be read: %s" % exc, file=out_stream)
+            result["error"] = "a file cannot be read: %s" % exc
             return 1
     if too_big:
         refusals.append((R_TOO_BIG, ["%s (%s bytes before compression)" % (
@@ -878,9 +947,11 @@ def build(sources, out, *, songbook=None, pack_id=None, title=None, version=None
     # ---- the report, part 1: what was found
     print("pack.py build%s → %s" % (" (dry run: nothing is written)" if dry_run else "", out_path),
           file=out_stream)
-    print("  id %s · title %s · version %s%s" % (meta["id"], meta["title"], meta["version"],
-                                                 " · songbook " + songbook if songbook else ""),
-          file=out_stream)
+    print("  id %s · title %s · version %s%s" % (
+        meta["id"], meta["title"], meta["version"],
+        " · songbook " + songbook if songbook else
+        " · songbook %s (untagged songs)" % meta["songbook"] if meta["songbook"] else ""),
+        file=out_stream)
     for src in sources:
         print("  SRC %s" % os.path.abspath(os.fspath(src)), file=out_stream)
     print("  listed: %s in %s" % (_of(lib.count, "file"), _of(len(lib.folders), "folder")),
@@ -891,10 +962,11 @@ def build(sources, out, *, songbook=None, pack_id=None, title=None, version=None
              _of(len(pack_files), "file"), _n(len({s["lyrics_file"].path for s in selected
                                                    if s["lyrics_file"] is not None})),
              _n(sum(f.size for f in pack_files.values()))), file=out_stream)
-    if facts is not None:
-        print("  facts%s: %s rows · joined %s songs · not in the masterlist %s" % (
-            " " + os.fspath(facts) if not isinstance(facts, dict) else "", _n(fact_count),
-            _n(joined), _n(not_joined)), file=out_stream)
+    if isinstance(facts, dict):            # my-songs: read from the files themselves (song_facts)
+        print("  facts: read from the files for %s" % _of(joined, "song"), file=out_stream)
+    elif facts is not None:
+        print("  facts %s: %s rows · joined %s songs · not in the masterlist %s" % (
+            os.fspath(facts), _n(fact_count), _n(joined), _n(not_joined)), file=out_stream)
         if left:
             print("    values left out (joined songs): %s" % " · ".join(
                 "%s %s %s" % (col, why, _n(c)) for (col, why), c in sorted(left.items())),
@@ -912,6 +984,8 @@ def build(sources, out, *, songbook=None, pack_id=None, title=None, version=None
         _print_classes(out_stream, refusals)
         _print_warnings(out_stream, warnings)
         print("  time %.1f s" % (time.perf_counter() - started), file=out_stream)
+        result["refusals"] = refusals
+        result["error"] = "refused (nothing written)"
         return 1
 
     if dry_run:
@@ -942,6 +1016,7 @@ def build(sources, out, *, songbook=None, pack_id=None, title=None, version=None
             _progress(i + 1, len(selected), "songs hashed")
     except OSError as exc:
         print("FAILED (nothing written): a file cannot be read: %s" % exc, file=out_stream)
+        result["error"] = "a file cannot be read: %s" % exc
         return 1
     if changed:
         warnings["changed since the masterlist"] = changed
@@ -966,6 +1041,8 @@ def build(sources, out, *, songbook=None, pack_id=None, title=None, version=None
             print("FAILED (nothing written): the written zips differ from their files:",
                   file=out_stream)
             _print_classes(out_stream, classes)
+            result["refusals"] = classes
+            result["error"] = "the written pack differs from its files (nothing written)"
             return 1
         for tmp, final in zip(temps, finals):
             os.replace(tmp, final)
@@ -973,6 +1050,7 @@ def build(sources, out, *, songbook=None, pack_id=None, title=None, version=None
         _fsync_dir(out_dir or os.curdir)
     except (OSError, zipfile.BadZipFile, RuntimeError, ValueError) as exc:
         print("FAILED (nothing written): %s" % exc, file=out_stream)
+        result["error"] = "%s (nothing written)" % exc
         return 1
     finally:
         if not renamed:
@@ -999,14 +1077,18 @@ def build(sources, out, *, songbook=None, pack_id=None, title=None, version=None
         _n(stats["deflated"]), _n(stats["deflated_in"]), _n(stats["deflated_out"]),
         100.0 * stats["deflated_out"] / max(stats["deflated_in"], 1), _n(stats["stored"]),
         _n(stats["stored_bytes"])), file=out_stream)
-    print("  content_hash: %s computed · %s changed since the masterlist" % (
-        _n(len(selected)), _n(len(changed))), file=out_stream)
+    if isinstance(facts, dict):
+        print("  content_hash: %s computed" % _n(len(selected)), file=out_stream)
+    else:
+        print("  content_hash: %s computed · %s changed since the masterlist" % (
+            _n(len(selected)), _n(len(changed))), file=out_stream)
     _print_warnings(out_stream, warnings)
     print("  verified: %s equal their source files, every song in exactly one zip"
           % _of(stats["entries"], "entry"), file=out_stream)
     for final in finals:
         print("  wrote %s" % final, file=out_stream)
     print("  time %.1f s" % (time.perf_counter() - started), file=out_stream)
+    result["finals"] = list(finals)
     return 0
 
 
@@ -1464,6 +1546,739 @@ def export(zips, out, *, force=False, out_stream=sys.stdout) -> int:
     return 0
 
 
+# ---------------------------------------------------------------- the data folder
+
+
+def default_data_dir() -> str:
+    """KARAEOKE_DATA_DIR, else <project>/data — the project being KARAEOKE_APP_DIR or the folder
+    above tools/ — as serve.py finds it."""
+    app = os.path.abspath(os.environ.get("KARAEOKE_APP_DIR") or os.path.dirname(_HERE))
+    return os.path.abspath(os.environ.get("KARAEOKE_DATA_DIR") or os.path.join(app, "data"))
+
+
+InputError = _InputError        # public: serve.py tells a bad SRC (400) from a failure (500)
+
+
+# ---------------------------------------------------------------- add: the add-songs check (M8)
+
+# Notes and problems of the REPORT (exact strings: the tests look for them).
+NOTE_NOT_GROUPED = ("which song or artist this joins is left out: {why}; the shown names come "
+                    "from the files of this check alone")
+WHY_NO_CATALOG = "the library has no song list yet (rebuild first)"
+WHY_BAD_CATALOG = "the library's song list cannot be read (rebuild first)"
+WHY_PHASE_1 = "the library's song list is not grouped yet (phase 1; rebuild first)"
+NOTE_GROUPING_FAILED = "the grouping failed ({why}); which song this joins is left out"
+NOTE_NEW_ARTIST = "new artist: {name}"
+NOTE_SAME_CONTENTS = "the same contents as {other}, also in this check"
+NOTE_SAME_NAME = "the same name as {other}, also in this check: the library keeps one of them"
+NOTE_NOT_COMPARED = "its contents cannot be read, so it is not compared ({why})"
+PROBLEM_TWICE = "an entry name found twice in the zip; the first is used"
+PROBLEM_FOLDER = "a folder that cannot be read ({why})"
+
+_INITIALS = re.compile(r"\b([A-Z]),\s*(?=[A-Z`])")          # song_groups.repair: R,Carlos -> R. Carlos
+_TILDE = re.compile(r"(?<=\w)~(?=\w)")                      # song_groups.repair: Pag~Ibig -> Pag-Ibig
+_JUNK_HEAD = re.compile(r"^(?:[^\x00-\x7f]|[\x00-\x1f]|\d){1,3}(?=[A-Za-z])")   # song_groups _build
+_REPAIR_STEPS = (                                           # song_groups.repair(), one step at a time
+    ("characters", song_groups.fix_mojibake),
+    ("initials", lambda s: _INITIALS.sub(r"\1. ", s)),
+    ("accent", song_groups.fix_backticks),
+    ("dash", lambda s: _TILDE.sub("-", s)),
+    ("tidied", song_groups.tidy),
+)
+_READ_ERRORS = (OSError, ValueError, zipfile.BadZipFile, zlib.error, EOFError, RuntimeError,
+                NotImplementedError)
+
+
+def check(src, data_dir=None, *, max_files=None) -> dict:
+    """ADD (the add-songs check): the REPORT of one folder or .zip against the library in
+    data_dir (default_data_dir() when None). Reads only: nothing is written anywhere.
+    max_files: more files than this in SRC -> InputError (the server's bound).
+    Raises InputError when SRC is missing, not a folder or a .zip, or cannot be read."""
+    given = os.fspath(src)
+    if not given:
+        raise _InputError("no SRC given")
+    top = os.path.abspath(given)
+    if os.path.isdir(top):
+        found, problems = _check_folder(top, max_files)
+        untagged = "MY"                                 # copied into data/songs/: My songs
+    elif os.path.isfile(top) and os.path.splitext(top)[1].lower() == ".zip":
+        found, problems, untagged = _check_zip(top, max_files)
+    elif os.path.exists(top):
+        raise _InputError("SRC is not a folder or a .zip: %s" % given)
+    else:
+        raise _InputError("SRC not found: %s" % given)
+    found.sort(key=lambda r: (r["folder"], r["name"]))
+    problems.sort(key=lambda p: (p["path"], p["text"]))
+
+    data_dir = os.path.abspath(data_dir or default_data_dir())
+    doc, why = _load_catalog(data_dir)
+    phase = doc["phase"] if doc is not None and type(doc.get("phase")) is int \
+        and doc["phase"] in (1, 2) else None
+    if doc is not None and phase is None:
+        doc, why = None, WHY_BAD_CATALOG
+    lib_files = []
+    if doc is not None:
+        lib_files = [f for f in doc["files"] if isinstance(f, dict)
+                     and isinstance(f.get("filename"), str) and isinstance(f.get("kind"), str)]
+    by_name, by_hash = {}, {}
+    for f in lib_files:
+        by_name.setdefault(song_catalog._key(f["filename"]), f["filename"])
+        h = f.get("content_hash")
+        if isinstance(h, str) and h:
+            by_hash.setdefault(h, []).append(f["filename"])
+
+    for r in found:
+        p = parse_name(r["name"])
+        r["parsed"] = p
+        r["songbook"] = p["source"] or untagged
+    new_rows = [_group_row(r) for r in found]
+    grouped = phase == 2
+    replacing = set()                   # rows of new files that take a library file's place
+    if grouped:
+        # A library file a new file replaces leaves the library (one file per name), so it is
+        # not grouped; the new file stands for it, so its song is not a new one.
+        new_keys = {song_catalog._key(r["name"]) for r in found}
+        rows = [f for f in lib_files if song_catalog._key(f["filename"]) not in new_keys]
+        n_lib = len(rows)
+        replacing = {n_lib + j for j, r in enumerate(found)
+                     if song_catalog._key(r["name"]) in by_name}
+        rows += new_rows
+        not_grouped = None
+    else:
+        rows, n_lib = list(new_rows), 0
+        not_grouped = NOTE_NOT_GROUPED.format(why=why or WHY_PHASE_1)
+    songs = artists = None
+    failed = None
+    if rows:
+        try:
+            songs, artists = song_catalog._group(data_dir, rows, song_catalog._Progress(None))
+        except Exception as exc:  # noqa: BLE001  — a library the rules cannot read: say so per file
+            failed = NOTE_GROUPING_FAILED.format(why=str(exc)[:200] or exc.__class__.__name__)
+    known = set()
+    if grouped and doc is not None and isinstance(doc.get("artists"), list):
+        for a in doc["artists"]:
+            if isinstance(a, dict) and isinstance(a.get("spellings"), list):
+                known.update(s for s in a["spellings"] if isinstance(s, str))
+
+    same_contents, same_name = {}, {}
+    for r in found:
+        if r["content_hash"]:
+            same_contents.setdefault(r["content_hash"], []).append(r)
+        same_name.setdefault(song_catalog._key(r["name"]), []).append(r)
+    files_out, song_ids, new_ids = [], set(), set()
+    for r, row in zip(found, new_rows):
+        notes = list(r["notes"])
+        song_out, artist_new = None, None
+        if songs is not None:
+            s_i = row["song"]
+            song = songs[s_i]
+            shown = {"title": song["title"], "artist": song["artist"], "version": song["version"]}
+            song_ids.add(s_i)
+            if grouped:
+                new = not any(c < n_lib or c in replacing for c in song["copies"])
+                song_out = {"title": song["title"], "artist": song["artist"],
+                            "version": song["version"], "copies": len(song["copies"]), "new": new}
+                if new:
+                    new_ids.add(s_i)
+                credited = list(song["artists"]) + [a for a in song["featured"]
+                                                    if a not in song["artists"]]
+                fresh = [artists[a]["name"] for a in credited
+                         if not known.intersection(artists[a]["spellings"])]
+                artist_new = bool(fresh)
+                notes.extend(NOTE_NEW_ARTIST.format(name=n) for n in fresh)
+        else:
+            shown = None
+        own, repairs = _describe(r, shown)
+        if shown is None:
+            shown = own
+        if failed:
+            notes.append(failed)
+        elif not_grouped:
+            notes.append(not_grouped)
+        for other in same_name[song_catalog._key(r["name"])]:
+            if other is not r:
+                notes.append(NOTE_SAME_NAME.format(other=_join(other["folder"], other["name"])))
+        if r["content_hash"]:
+            for other in same_contents[r["content_hash"]]:
+                if other is not r:
+                    notes.append(NOTE_SAME_CONTENTS.format(other=_join(other["folder"], other["name"])))
+        files_out.append({
+            "name": r["name"], "folder": r["folder"], "kind": r["kind"], "lyrics": r["lyrics"],
+            "read": {"code": r["parsed"]["code"], "artist": r["parsed"]["artistName"],
+                     "title": r["parsed"]["name"], "version": _read_version(r["parsed"]["name"]),
+                     "songbook": r["songbook"]},
+            "shown": shown, "repairs": repairs, "song": song_out, "artist_new": artist_new,
+            "replaces": by_name.get(song_catalog._key(r["name"])),
+            "exact_copy_of": sorted(set(by_hash.get(r["content_hash"], ()))) if r["content_hash"] else [],
+            "notes": notes})
+    summary = {"files": len(files_out),
+               "songs": len(song_ids) if songs is not None else len(files_out),
+               "new_songs": len(new_ids),
+               "joins": sum(1 for f in files_out if f["song"] is not None and not f["song"]["new"]),
+               "exact_copies": sum(1 for f in files_out if f["exact_copy_of"]),
+               "replaces": sum(1 for f in files_out if f["replaces"] is not None),
+               "problems": len(problems)}
+    return {"ok": True, "source": given, "phase": phase, "summary": summary, "files": files_out,
+            "problems": problems}
+
+
+def _join(folder: str, name: str) -> str:
+    return folder + "/" + name if folder else name
+
+
+def _load_catalog(data_dir: str) -> tuple:
+    """(the catalog document or None, why there is none)."""
+    path = os.path.join(data_dir, song_catalog.CATALOG_NAME)
+    try:
+        with open(path, "rb") as fh:
+            doc = json.loads(fh.read())
+    except FileNotFoundError:
+        return None, WHY_NO_CATALOG
+    except (OSError, ValueError, RecursionError):
+        return None, WHY_BAD_CATALOG
+    if not isinstance(doc, dict) or not isinstance(doc.get("files"), list):
+        return None, WHY_BAD_CATALOG
+    return doc, None
+
+
+def _group_row(r) -> dict:
+    """A new file as song_catalog._group() reads a "files" row."""
+    p = r["parsed"]
+    row = {"kind": r["kind"], "filename": r["name"]}
+    if r["lyrics"]:
+        row["lyrics"] = r["lyrics"]
+    row.update(code=p["code"], name=p["name"], artistName=p["artistName"], langName=p["langName"],
+               source=r["songbook"], song=None)
+    return row
+
+
+def _candidates(folder: str, songs, notices, hevc, problems, hasher) -> list:
+    """The REPORT rows (before the library is asked) of one folder of SRC, paired; its pairing
+    problems go to `problems`, its notes to the songs they are about."""
+    notes = {}
+    for n in notices:
+        if n["level"] == "problem":
+            problems.append({"path": _join(folder, n["name"]), "text": n["text"]})
+        else:
+            notes.setdefault(n["name"], []).append(n["text"])
+    out = []
+    for s in songs:
+        row = {"name": s["filename"], "folder": folder, "kind": s["kind"], "lyrics": s["lyrics"],
+               "notes": list(notes.get(s["filename"], ())), "content_hash": None}
+        if s["kind"] == "video" and s["filename"] in hevc:
+            row["notes"].append(NOTICE_HEVC)
+        try:
+            row["content_hash"] = hasher(s)
+        except _READ_ERRORS as exc:
+            row["notes"].append(NOTE_NOT_COMPARED.format(why=exc))
+        out.append(row)
+    return out
+
+
+def _file_tracks(path: str, size: int):
+    try:
+        with open(path, "rb") as fh:
+            def read(offset, length):
+                fh.seek(offset)
+                return fh.read(length)
+            return mp4_tracks(read, size)
+    except OSError:
+        return None
+
+
+def _check_folder(top: str, limit) -> tuple:
+    """(rows, problems) of a folder SRC, walked and paired by the data/songs/ rules."""
+    lib = _walk([top], limit=limit)
+    problems = []
+
+    def rel(path):
+        r = os.path.relpath(path, top)
+        return "" if r == os.curdir else r.replace(os.sep, "/")
+
+    for _title, path in lib.warnings:                 # links are not followed, never songs
+        problems.append({"path": rel(path), "text": song_index.NOTICE_SYMLINK})
+    for folder, why in lib.unreadable_dirs:
+        problems.append({"path": rel(folder), "text": PROBLEM_FOLDER.format(why=why)})
+    found = []
+    for folder in sorted(lib.folders):
+        files = lib.folders[folder]
+        looked = {name: _file_tracks(f.path, f.size) for name, f in files.items()
+                  if os.path.splitext(name)[1].lower() in MP4_FAMILY}
+        no_picture = [n for n, t in looked.items() if t and t["ok"] and not t["video"]]
+        hevc = {n for n, t in looked.items() if t and t["ok"] and t["video"] and t["hevc"]}
+        songs, notices = pair_files(list(files), no_picture)
+        found.extend(_candidates(rel(folder), songs, notices, hevc, problems,
+                                 lambda s, files=files: _file_hash(files[s["filename"]], s["kind"])))
+    return found, problems
+
+
+def _zip_tracks(zf, info):
+    """mp4_tracks() of a stored entry (the catalog looks inside stored MP4s only), or None."""
+    if info.compress_type != zipfile.ZIP_STORED:
+        return None
+    try:
+        with zf.open(info) as fh:
+            def read(offset, length):
+                fh.seek(offset)
+                return fh.read(length)
+            return mp4_tracks(read, info.file_size)
+    except _READ_ERRORS:
+        return None
+
+
+def _zip_hash(zf, info, kind: str) -> str:
+    """content_hash() of an entry's real bytes, read through zipfile (the CRC is checked)."""
+    if kind == "midi":
+        if info.file_size > song_index.INFLATE_CAP:
+            raise ValueError("larger than %s bytes" % _n(song_index.INFLATE_CAP))
+        return content_hash(zf.read(info), kind)
+    h = hashlib.sha1()
+    with zf.open(info) as fh:
+        while True:
+            chunk = fh.read(_CHUNK)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()[:12]
+
+
+def _check_zip(path: str, limit) -> tuple:
+    """(rows, problems, songbook of untagged songs) of a .zip SRC, read by the pack rules: entry
+    names are names (song_index._pack_source: unsafe names, encrypted entries and other methods
+    are problems), paired per folder, the manifest's "songbook" for untagged songs."""
+    try:
+        st = os.stat(path)
+        zf = zipfile.ZipFile(path)
+    except (OSError, zipfile.BadZipFile, ValueError, EOFError, RuntimeError) as exc:
+        raise _InputError("SRC is not a readable zip: %s (%s)" % (path, exc))
+    with zf:
+        infos = zf.infolist()
+        if limit is not None and len(infos) > limit:
+            raise _InputError("more than %s to check; check a smaller zip" % _of(limit, "file"))
+        source = song_index.SongIndex._pack_source("", path, st, infos)
+        problems = [{"path": n["path"][1:], "text": n["text"]} for n in source.notices]
+        info_of = {}
+        for info in infos:
+            info_of.setdefault(song_index._entry_name(info), info)     # the first counts
+        for rel, count in sorted(Counter(e._rel for e in source.candidates).items()):
+            if count > 1:
+                problems.append({"path": rel, "text": PROBLEM_TWICE})
+        untagged = ""
+        manifest = info_of.get(MANIFEST)
+        if manifest is not None:
+            try:
+                if manifest.file_size > song_index.INFLATE_CAP:
+                    raise ValueError("too large")
+                doc = json.loads(zf.read(manifest).decode("utf-8-sig"))
+                if not isinstance(doc, dict):
+                    raise ValueError("not a JSON object")
+                song_catalog._manifest_facts(doc)
+                if isinstance(doc.get("songbook"), str) and doc["songbook"] in SONGBOOK_TAGS:
+                    untagged = doc["songbook"]
+            except (_READ_ERRORS + (RecursionError,)):
+                problems.append({"path": MANIFEST, "text": song_catalog.NOTICE_BAD_MANIFEST})
+        folders = {}
+        for rel, e in source.by_rel.items():
+            folders.setdefault(e.folder, {})[e.filename] = info_of[rel]
+        found = []
+        for folder in sorted(folders):
+            entries = folders[folder]
+            looked = {name: _zip_tracks(zf, info) for name, info in entries.items()
+                      if os.path.splitext(name)[1].lower() in MP4_FAMILY}
+            no_picture = [n for n, t in looked.items() if t and t["ok"] and not t["video"]]
+            hevc = {n for n, t in looked.items() if t and t["ok"] and t["video"] and t["hevc"]}
+            songs, notices = pair_files(list(entries), no_picture)
+            found.extend(_candidates(folder, songs, notices, hevc, problems,
+                                     lambda s, entries=entries: _zip_hash(zf, entries[s["filename"]],
+                                                                          s["kind"])))
+    return found, problems, untagged
+
+
+def _read_version(title: str) -> str:
+    """The version as written in the title's brackets: the first one song_groups.parse_title()
+    takes as the version ("" when there is none)."""
+    for m in song_groups.BRACKET.finditer(title):
+        inner = m.group(1).strip()
+        if not inner or song_groups.PART_RE.match(inner) or song_groups.FEAT_IN.match(inner):
+            continue
+        if song_groups.VERSION_RE.match(inner):
+            return inner
+    return ""
+
+
+def _repair_steps(label: str, text: str) -> tuple:
+    """(text after song_groups.repair(), [one sentence per step that changed it]). Should the
+    rules ever change under these steps, one sentence says what repair() made of it."""
+    s = unicodedata.normalize("NFC", text or "")
+    out = []
+    for what, fn in _REPAIR_STEPS:
+        after = fn(s)
+        if after != s:
+            out.append("%s: %s → %s" % (what, s, after))
+        s = after
+    want = song_groups.repair(text)
+    if s != want:
+        return want, ["%s repaired: %s → %s" % (label, text, want)]
+    return s, out
+
+
+def _describe(r, shown) -> tuple:
+    """(own names {title, artist, version}, repairs [str]) of one new file: song_groups' reading
+    of its name step by step (song_groups._build, step 1), then where the song's shown names
+    (`shown`, None when not grouped) differ from the file's own."""
+    p, source, name = r["parsed"], r["songbook"], r["name"]
+    repairs = []
+    t = p["name"]
+    if (os.path.splitext(name)[1].lower() in AUDIO_EXTS and source == "SBB"
+            and re.match(r"^[^\x00-\x7f\x20-\x7e]", t)):
+        cut = _JUNK_HEAD.sub("", t)
+        if cut != t:
+            repairs.append("junk before the title: %s → %s" % (t, cut))
+            t = cut
+    credit = song_groups.stage1(p["artistName"], source)
+    if "$3" in t:
+        cut = song_groups.drop_repeated_tail(t.split("$3", 1)[0])
+        repairs.append("title cut at $3: %s → %s" % (t, cut))
+        t = cut
+    t, steps = _repair_steps("title", t)
+    repairs += steps
+    if credit["title_add"] and song_groups.letters(credit["title_add"]) not in song_groups.letters(t):
+        tail = song_groups.repair(credit["title_add"])
+        repairs.append("end of the title from the artist field: %s → %s %s" % (t, t, tail))
+        t = "%s %s" % (t, tail)
+    tp = song_groups.parse_title(t)
+    taken = {"version": False, "show": False}
+    for m in song_groups.BRACKET.finditer(t):
+        inner = m.group(1).strip()
+        if not inner:
+            repairs.append("empty brackets: %s → removed" % m.group(0).strip())
+        elif song_groups.PART_RE.match(inner):
+            continue
+        elif song_groups.FEAT_IN.match(inner):
+            repairs.append("featured artist: %s → %s" % (m.group(0).strip(),
+                                                         song_groups.FEAT_IN.match(inner).group(1)))
+        elif song_groups.VERSION_RE.match(inner):
+            repairs.append("version: %s → %s" % (m.group(0).strip(), tp["version"]) if not taken["version"]
+                           else "a second version: %s → left out" % m.group(0).strip())
+            taken["version"] = True
+        elif song_groups.SHOW_RE.search(inner):
+            repairs.append("show: %s → %s" % (m.group(0).strip(), tp["show"]) if not taken["show"]
+                           else "a second show: %s → left out" % m.group(0).strip())
+            taken["show"] = True
+    title = tp["display"]
+    if song_groups.all_caps(title) and len(title.split()) >= 2:
+        own_title = song_groups.smart_case(title)
+    else:
+        own_title = title
+
+    raw = unicodedata.normalize("NFC", p["artistName"] or "")
+    artist_text = raw
+    fixed, _ok = song_groups.fix_gbk(raw)
+    if fixed != raw:
+        repairs.append("characters: %s → %s" % (raw, fixed))
+        artist_text = fixed
+    if credit["writers"]:
+        repairs.append("writers: %s (not the singer)" % ", ".join(credit["writers"]))
+    if not re.search(r"\$[123]|∕", artist_text):
+        artist_text, steps = _repair_steps("artist", artist_text)
+        repairs += steps
+    line = " & ".join(credit["main"])
+    if credit["feat"]:
+        line = (line + " feat. " if line else "feat. ") + " & ".join(credit["feat"])
+    own = {"title": own_title, "artist": line or song_groups.UNKNOWN_ARTIST,
+           "version": tp["version"]}
+
+    target = shown or own
+    if target["title"] != title:
+        if song_groups.all_caps(title) and song_groups.smart_case(title) == target["title"]:
+            repairs.append("capitals: %s → %s" % (title, target["title"]))
+        else:
+            repairs.append("title: %s → %s (as the song's copies spell it)" % (title, target["title"]))
+    shown_artist = target["artist"]
+    if shown_artist == song_groups.UNKNOWN_ARTIST and not (credit["main"] or credit["feat"]):
+        if not raw.strip():
+            repairs.append("no artist in the name → %s" % song_groups.UNKNOWN_ARTIST)
+        elif credit["category"]:
+            repairs.append("not an artist: %s → %s, category %s" % (
+                raw, song_groups.UNKNOWN_ARTIST, credit["category"]))
+        else:
+            repairs.append("not an artist: %s → %s" % (raw, song_groups.UNKNOWN_ARTIST))
+    elif not raw.strip():
+        repairs.append("artist from the song's other copies: %s" % shown_artist)
+    elif artist_text != shown_artist:
+        repairs.append("artist: %s → %s" % (artist_text, shown_artist))
+    if target["version"] != tp["version"]:
+        repairs.append("version: %s → %s (the song's)" % (tp["version"] or "none", target["version"]))
+    return own, repairs
+
+
+def _print_check(report: dict, out) -> None:
+    """The add-songs check for people (pack.py add without --json)."""
+    s = report["summary"]
+    phase = report["phase"]
+    print("pack.py add · %s" % report["source"], file=out)
+    if phase == 2:
+        print("  library: grouped (phase 2): each file is matched to the song it joins", file=out)
+    else:
+        print("  library: %s — which song or artist each file joins is left out" % (
+            "not grouped yet (phase 1; rebuild first)" if phase == 1 else
+            "no song list that can be read (rebuild first)"), file=out)
+    print("  %s · %s (%s new, %s joining a song already there) · %s · %s · %s" % (
+        _of(s["files"], "file"), _of(s["songs"], "song"), _n(s["new_songs"]), _of(s["joins"], "file"),
+        _of(s["exact_copies"], "exact copy"), "%s replacing a library file" % _n(s["replaces"]),
+        _of(s["problems"], "problem")), file=out)
+    for f in report["files"]:
+        print("  %s  (%s%s)" % (_join(f["folder"], f["name"]), f["kind"],
+                                " + " + f["lyrics"] if f["lyrics"] else ""), file=out)
+        r, sh = f["read"], f["shown"]
+        print("      read:  %s%s – %s%s · %s" % (
+            "%s · " % r["code"] if r["code"] is not None else "", r["artist"] or "(no artist)",
+            r["title"], " [%s]" % r["version"] if r["version"] else "", r["songbook"] or "no songbook"),
+            file=out)
+        print("      shown: %s – %s%s" % (sh["artist"], sh["title"],
+                                         " (%s)" % sh["version"] if sh["version"] else ""), file=out)
+        if f["song"] is not None:
+            if f["song"]["new"]:
+                print("      a new song%s" % (" by a new artist" if f["artist_new"] else ""), file=out)
+            else:
+                print("      joins: %s – %s (%s)" % (f["song"]["artist"], f["song"]["title"],
+                                                     _of(f["song"]["copies"], "copy")), file=out)
+        if f["replaces"]:
+            print("      replaces: %s" % f["replaces"], file=out)
+        for name in f["exact_copy_of"][:MAX_LISTED]:
+            print("      exact copy of: %s" % name, file=out)
+        for line in f["repairs"]:
+            print("      repair: %s" % line, file=out)
+        for line in f["notes"]:
+            print("      note: %s" % line, file=out)
+    if report["problems"]:
+        print("  problems (not added as songs):", file=out)
+        for p in report["problems"]:
+            print("    %s: %s" % (p["path"] or ".", p["text"]), file=out)
+
+
+def add(src, data_dir=None, *, as_json=False, out_stream=sys.stdout) -> int:
+    """ADD above, for the command line. Returns the exit code (0 ran, 2 bad SRC)."""
+    started = time.perf_counter()
+    try:
+        report = check(src, data_dir)
+    except _InputError as exc:
+        print("pack.py add: %s" % exc, file=out_stream)
+        return 2
+    if as_json:
+        try:
+            text = json.dumps(report, ensure_ascii=False)
+            text.encode(getattr(out_stream, "encoding", None) or "utf-8")
+        except UnicodeError:                    # a name that is not valid UTF-8: \u escapes
+            text = json.dumps(report)
+        print(text, file=out_stream)
+    else:
+        _print_check(report, out_stream)
+        print("  time %.1f s · nothing written" % (time.perf_counter() - started), file=out_stream)
+    return 0
+
+
+# ---------------------------------------------------------------- my-songs: Pack my songs (M8)
+
+NOTHING_TO_PACK = "no songs to pack"
+MY_SONGBOOK = "MY"
+MY_TITLE = "My songs"
+TRASH_DIR = ".trash"
+
+
+def songs_to_pack(data_dir) -> int:
+    """How many songs data_dir/songs holds, walked and paired as my-songs reads it (0 when the
+    folder is missing or cannot be read)."""
+    songs_dir = os.path.join(os.path.abspath(data_dir), song_index.SONGS_DIR)
+    if not os.path.isdir(songs_dir):
+        return 0
+    try:
+        return len(_library([songs_dir]).songs)
+    except _InputError:
+        return 0
+
+
+def _reader(fh):
+    def read(offset, length):
+        fh.seek(offset)
+        return fh.read(length)
+    return read
+
+
+def _clean_facts(found) -> dict:
+    """song_facts.file_facts()'s answer, keeping only values a manifest may hold (song_catalog.
+    _manifest_facts); anything else is left out rather than written."""
+    out = {}
+    if not isinstance(found, dict):
+        return out
+    v = found.get("length_s")
+    if type(v) in (int, float) and math.isfinite(v) and v >= 0:
+        out["length_s"] = float(v)
+    v = found.get("lyric_lines")
+    if type(v) is int and v >= 0:
+        out["lyric_lines"] = v
+    v = found.get("health")
+    if isinstance(v, str) and v in _HEALTH:
+        out["health"] = v
+    v = found.get("content_hash")
+    if isinstance(v, str) and v:
+        out["content_hash"] = v
+    return out
+
+
+def _song_file_facts(s) -> dict:
+    """The facts of one song of data/songs/ (song_facts.file_facts on its bytes and its lyrics)."""
+    main, lyrics = s["main"], s["lyrics_file"]
+    with open(main.path, "rb") as fh:
+        kwargs = {}
+        lh = open(lyrics.path, "rb") if lyrics is not None else None
+        try:
+            if lh is not None:
+                kwargs = {"lyrics_read": _reader(lh), "lyrics_size": lyrics.size,
+                          "lyrics_name": lyrics.name}
+            return _clean_facts(song_facts.file_facts(_reader(fh), main.size, s["kind"], main.name,
+                                                      **kwargs))
+        finally:
+            if lh is not None:
+                lh.close()
+
+
+def _taken(names, stem: str) -> bool:
+    """A pack stem is taken when any NAME.zip or NAME-<n>.zip (a part) of it, or a temp file of
+    one, is in the output folder: so a new pack and its parts never meet an older one."""
+    pattern = re.compile(r"\.?" + re.escape(stem) + r"(-\d+)?\.zip(\.part)?\Z", re.I)
+    return any(pattern.match(n) for n in names)
+
+
+def _free_stem(pack_dir: str, date: str) -> str:
+    base = "%s-my-songs" % date
+    try:
+        names = os.listdir(pack_dir)
+    except OSError:
+        names = []
+    stem, n = base, 1
+    while _taken(names, stem):
+        n += 1
+        stem = "%s-%d" % (base, n)
+    return stem
+
+
+def _free_trash(day_dir: str) -> str:
+    target, n = os.path.join(day_dir, song_index.SONGS_DIR), 1
+    while os.path.lexists(target):
+        n += 1
+        target = os.path.join(day_dir, "%s-%d" % (song_index.SONGS_DIR, n))
+    return target
+
+
+def _reason_lines(classes) -> list:
+    """[(reason, [lines])] -> ["reason: line", …], MAX_LISTED lines per reason, then a count."""
+    out = []
+    for title, lines in classes:
+        out.extend("%s: %s" % (title, line) for line in lines[:MAX_LISTED])
+        if len(lines) > MAX_LISTED:
+            out.append("%s: … and %s more" % (title, _n(len(lines) - MAX_LISTED)))
+    return out
+
+
+def my_songs(data_dir=None, *, date=None, out_stream=sys.stdout) -> tuple:
+    """PACK MY SONGS: data_dir/songs -> data_dir/song_packs/<date>-my-songs.zip, then the
+    originals -> data_dir/.trash/<date>/songs in one rename and an empty songs/ again.
+    Returns (exit code, result) — result as GET /api/library/status "pack" shows it:
+    {"ok", "pack": file name(s) or None, "songs", "trash": the originals' folder relative to
+    data_dir or None, "error", "reasons": [str]}; paths in it are relative to data_dir."""
+    data_dir = os.path.abspath(data_dir or default_data_dir())
+    result = {"ok": False, "pack": None, "songs": 0, "trash": None, "error": None, "reasons": []}
+
+    def rel(text):
+        return str(text).replace(data_dir + os.sep, "")
+
+    def fail(code, error, reasons=()):
+        result["error"] = rel(error)
+        result["reasons"] = [rel(r) for r in reasons]
+        print("pack.py my-songs: %s" % error, file=out_stream)
+        for line in reasons:
+            print("    %s" % line, file=out_stream)
+        return code, result
+
+    if not os.path.isdir(data_dir):
+        return fail(2, "the data folder does not exist: %s" % data_dir)
+    if date is None:
+        date = datetime.date.today().isoformat()
+    try:
+        if not _VERSION_RE.match(date):
+            raise ValueError(date)
+        datetime.date(*(int(x) for x in date.split("-")))
+    except ValueError:
+        return fail(2, "--date must be a date, YYYY-MM-DD: %s" % date)
+    songs_dir = os.path.join(data_dir, song_index.SONGS_DIR)
+    pack_dir = os.path.join(data_dir, song_index.PACK_DIR)
+    if not os.path.isdir(songs_dir):
+        return fail(1, NOTHING_TO_PACK)
+    try:
+        lib = _library([songs_dir])
+    except _InputError as exc:
+        return fail(2, str(exc))
+    selected, _files, refusals = _checks(lib, None)
+    if not lib.songs:
+        return fail(1, NOTHING_TO_PACK, _reason_lines([c for c in refusals if c[0] != R_EMPTY]))
+    if refusals:
+        return fail(1, "refused (nothing written, nothing moved)", _reason_lines(refusals))
+
+    facts = {}
+    for s in selected:
+        try:
+            facts[norm_name(s["filename"])] = _song_file_facts(s)
+        except OSError as exc:
+            return fail(1, "a file cannot be read (nothing written, nothing moved): %s" % exc)
+
+    stem = _free_stem(pack_dir, date)
+    try:
+        os.makedirs(pack_dir, exist_ok=True)
+    except OSError as exc:
+        return fail(1, "the pack folder cannot be made: %s" % exc)
+    built = {}
+    code = build([songs_dir], os.path.join(pack_dir, stem + ".zip"), pack_id=stem, title=MY_TITLE,
+                 version=date, facts=facts, pack_songbook=MY_SONGBOOK, out_stream=out_stream,
+                 result=built)
+    if code != 0:
+        return fail(1, "%s; nothing moved" % (built.get("error") or "the pack was not written"),
+                    _reason_lines(built.get("refusals") or []))
+    finals = built["finals"]
+
+    # ---- one rename of the whole folder; undone (the pack removed) when it cannot happen
+    day_dir = os.path.join(data_dir, TRASH_DIR, date)
+    made = [d for d in (os.path.join(data_dir, TRASH_DIR), day_dir) if not os.path.isdir(d)]
+    try:
+        os.makedirs(day_dir, exist_ok=True)
+        target = _free_trash(day_dir)
+        os.rename(songs_dir, target)
+    except OSError as exc:
+        for path in finals:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        for d in reversed(made):
+            try:
+                os.rmdir(d)
+            except OSError:
+                pass
+        return fail(1, "your songs could not be moved to %s (%s); the pack was removed, nothing "
+                       "changed" % (day_dir, exc.strerror or exc))
+    _fsync_dir(day_dir)
+    try:
+        os.mkdir(songs_dir)
+    except OSError as exc:              # the server makes it again at start; the pack is in place
+        print("  warning: an empty songs folder could not be made: %s" % exc, file=out_stream)
+    _fsync_dir(data_dir)
+    result.update(ok=True, pack=", ".join(os.path.basename(p) for p in finals),
+                  songs=len(selected), trash=rel(target))
+    print("pack.py my-songs: packed %s into %s; the originals are in %s (empty it when you like)"
+          % (_of(len(selected), "song"), ", ".join(finals), target), file=out_stream)
+    return 0, result
+
+
 # ---------------------------------------------------------------- the command line
 
 
@@ -1481,7 +2296,7 @@ def main(argv=None) -> int:
     """The command line above (argparse). Returns the exit code."""
     parser = argparse.ArgumentParser(prog="pack.py", description=__doc__.split("\n\n")[0].strip(),
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    sub = parser.add_subparsers(dest="command", metavar="build | verify | export")
+    sub = parser.add_subparsers(dest="command", metavar="build | verify | export | add | my-songs")
     b = sub.add_parser("build", help="make a song pack from SRC folders or files")
     b.add_argument("sources", nargs="+", metavar="SRC")
     b.add_argument("--out", required=True, metavar="DIR/NAME.zip")
@@ -1501,11 +2316,23 @@ def main(argv=None) -> int:
     e.add_argument("zips", nargs="+", metavar="ZIP")
     e.add_argument("--out", required=True, metavar="SHEET.csv")
     e.add_argument("--force", action="store_true", help="replace an existing sheet")
+    c = sub.add_parser("add", help="check a folder or .zip of songs against the library (writes nothing)")
+    c.add_argument("source", metavar="SRC")
+    c.add_argument("--data", metavar="DIR", help="the data folder (default: as serve.py)")
+    c.add_argument("--json", action="store_true", help="print the REPORT as JSON")
+    m = sub.add_parser("my-songs", help="pack data/songs/ into one song pack, then move the "
+                                        "originals to data/.trash/<date>/")
+    m.add_argument("--data", metavar="DIR", help="the data folder (default: as serve.py)")
+    m.add_argument("--date", metavar="YYYY-MM-DD")
     try:
         a = parser.parse_args(argv)
     except SystemExit as exc:                   # argparse: --help (0) or bad usage (2)
         return exc.code if isinstance(exc.code, int) else 2
     out = sys.stdout                            # now, not when the functions were defined
+    if a.command == "add":
+        return add(a.source, a.data, as_json=a.json, out_stream=out)
+    if a.command == "my-songs":
+        return my_songs(a.data, date=a.date, out_stream=out)[0]
     if a.command == "build":
         return build(a.sources, a.out, songbook=a.songbook, pack_id=a.pack_id, title=a.title,
                      version=a.version, facts=a.facts, split=a.split, dry_run=a.dry_run,

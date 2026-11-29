@@ -37,6 +37,7 @@ import functools
 import gzip
 import hashlib
 import http.server
+import io
 import ipaddress
 import itertools
 import json
@@ -60,6 +61,7 @@ import webbrowser
 from song_files import IGNORE_NAMES
 import song_index
 import song_catalog
+import pack
 
 HERE = os.path.dirname(os.path.abspath(__file__))   # …/tools (this script lives in tools/)
 # The static app (code). Override with KARAEOKE_APP_DIR; defaults to the project root.
@@ -1332,12 +1334,21 @@ def _song_range(header, size):
 # the kiosk Exit's check). GET /song-catalog.json serves it gzipped with an ETag; GET
 # /api/library/status and /api/library/notices describe it. One build at a time; a build that
 # fails keeps what is on disk and reports its error in the status.
+# M8, this computer only as Rebuild is: POST /api/library/check runs the add-songs check
+# (tools/pack.py check) on a folder or .zip path, synchronously, reading only; POST
+# /api/library/pack-my-songs runs pack.my_songs then a rebuild in the background under the same
+# lock as a build. The status gains "my_songs" (files the catalog lists from data/songs/) and
+# "pack" (the last Pack my songs result).
 # ---------------------------------------------------------------------------
 LIBRARY_CHANGED_TTL = 15.0        # secs one "your songs changed" answer (a fresh scan) is reused
 LIBRARY_NOTICES_MAX = 500         # notices one GET /api/library/notices returns
-_library_build_lock = threading.Lock()   # held while a build runs: a second POST gets a 409
+LIBRARY_CHECK_MAX_FILES = 20_000  # files one POST /api/library/check may look at (it reads them all)
+PACK_PROGRESS = {"phase": None, "done": 0, "total": 0, "text": "Packing your songs…"}
+_library_build_lock = threading.Lock()   # held while a build or a pack runs: a second POST gets a 409
+_library_check_lock = threading.Lock()   # held while an add-songs check runs (one at a time)
 _library_state_lock = threading.Lock()   # guards _library_state (the build thread writes it)
-_library_state = {"building": False, "progress": None, "error": None}
+# "pack": the last Pack my songs result (pack.my_songs), None until one ran.
+_library_state = {"building": False, "progress": None, "error": None, "pack": None}
 _catalog_body_lock = threading.Lock()    # one gzip of the catalog at a time
 _catalog_body_cache = None               # ((path, size, mtime_ns), gzip body, etag)
 _catalog_info_lock = threading.Lock()    # one parse of the catalog at a time
@@ -1402,9 +1413,13 @@ def _catalog_summary(doc) -> tuple:
     problems = [n for n in listed if n.get("level") == "problem"]
     notes = [n for n in listed if n.get("level") != "problem"]
     sources = doc.get("sources") if isinstance(doc.get("sources"), list) else []
+    # my_songs: the files the catalog lists from data/songs/ (its source "songs"), for Pack my songs
+    own = [i for i, s in enumerate(sources) if isinstance(s, dict) and s.get("path") == song_index.SONGS_DIR]
+    files = doc.get("files") if isinstance(doc.get("files"), list) else []
+    my_songs = sum(1 for f in files if isinstance(f, dict) and f.get("from") in own) if own else 0
     summary = {"phase": doc.get("phase"), "built": doc.get("built"), "files": count("files") or 0,
                "songs": count("songs"), "artists": count("artists"), "sources": len(sources),
-               "problems": len(problems), "notes": len(notes)}
+               "problems": len(problems), "notes": len(notes), "my_songs": my_songs}
     return summary, problems + notes, sources
 
 
@@ -1470,6 +1485,8 @@ def _library_status(local: bool) -> dict:
         building = _library_state["building"]
         progress = dict(_library_state["progress"]) if building and _library_state["progress"] else None
         error = _library_state["error"]
+        last_pack = _library_state.get("pack")
+        last_pack = json.loads(json.dumps(last_pack)) if last_pack is not None else None
     key, summary, _notices, sources = _catalog_info()
     changed = False if building else _library_changed(key, sources)
     s = summary or {}
@@ -1477,7 +1494,8 @@ def _library_status(local: bool) -> dict:
             "built": s.get("built"), "files": s.get("files"), "songs": s.get("songs"),
             "artists": s.get("artists"), "sources": s.get("sources"), "building": building,
             "progress": progress, "changed": changed, "problems": s.get("problems", 0),
-            "notes": s.get("notes", 0), "error": error, "canRebuild": local}
+            "notes": s.get("notes", 0), "error": error, "canRebuild": local,
+            "my_songs": s.get("my_songs", 0), "pack": last_pack}
 
 
 def _library_notices() -> dict:
@@ -1512,15 +1530,19 @@ def _start_library_build() -> bool:
     return True
 
 
-def _run_library_build(data_dir) -> None:
-    """The build thread: a fresh scan, both phases, then SONG_INDEX becomes that scan so /song/
-    serves what the catalog lists (new packs, new files in data/songs/)."""
-    global SONG_INDEX, _library_changed_cache
+def _build_catalog(data_dir, serve_first=False) -> tuple:
+    """A fresh scan, then both phases of the catalog: (the scanned index or None, the error text
+    or None). serve_first: SONG_INDEX becomes the scan before the catalog is built (after Pack my
+    songs the old index points at files that moved; the pack serves them by the same names)."""
+    global SONG_INDEX
     t0 = time.monotonic()
     index = None
     error = None
     try:
         index = song_index.SongIndex(data_dir).scan()
+        if serve_first:
+            with _SONG_INDEX_LOCK:
+                SONG_INDEX = index
         doc = song_catalog.build(data_dir, index=index, progress=_library_progress)
     except Exception as exc:  # noqa: BLE001  — reported in the status; the file on disk stays
         error = (str(exc) or exc.__class__.__name__)[:300]
@@ -1531,17 +1553,88 @@ def _run_library_build(data_dir) -> None:
               f"{len(songs) if isinstance(songs, list) else 'no'} songs, "
               f"{sum(1 for n in doc['notices'] if n['level'] == 'problem')} problems "
               f"({time.monotonic() - t0:.1f} s)")
+    return index, error
+
+
+def _finish_library_job(index, error) -> None:
+    """The end of a build or a pack thread: SONG_INDEX becomes the fresh scan so /song/ serves
+    what the catalog lists, the status is updated, the lock is released (last)."""
+    global SONG_INDEX, _library_changed_cache
+    if index is not None:
+        with _SONG_INDEX_LOCK:
+            SONG_INDEX = index
+    _library_changed_cache = None
+    with _library_state_lock:
+        _library_state.update(building=False, progress=None, error=error)
+    _library_build_lock.release()
+
+
+def _run_library_build(data_dir) -> None:
+    """The build thread: a fresh scan, both phases, then SONG_INDEX becomes that scan so /song/
+    serves what the catalog lists (new packs, new files in data/songs/)."""
+    index = error = None
+    try:
+        index, error = _build_catalog(data_dir)
     finally:
-        if index is not None:
-            with _SONG_INDEX_LOCK:
-                SONG_INDEX = index
-        _library_changed_cache = None
-        with _library_state_lock:
-            _library_state.update(building=False, progress=None, error=error)
-        _library_build_lock.release()
+        _finish_library_job(index, error)
     if error is None:
         try:
             _song_catalog_body()              # gzip it now, not on the first GET
+        except OSError:
+            pass
+
+
+def _start_pack_my_songs():
+    """Start Pack my songs (pack.my_songs, then a rebuild) of DATA_DIR in a daemon thread, under
+    the build lock. None when a build or a pack is running, False when data/songs/ holds no
+    song (nothing is started), True when it started."""
+    if not _library_build_lock.acquire(blocking=False):
+        return None
+    try:
+        if pack.songs_to_pack(DATA_DIR) == 0:
+            _library_build_lock.release()
+            return False
+        with _library_state_lock:
+            _library_state.update(building=True, error=None, progress=dict(PACK_PROGRESS))
+        threading.Thread(target=_run_pack_my_songs, args=(DATA_DIR,), name="pack-my-songs",
+                         daemon=True).start()
+    except Exception:
+        with _library_state_lock:
+            _library_state.update(building=False, progress=None)
+        _library_build_lock.release()
+        raise
+    return True
+
+
+def _run_pack_my_songs(data_dir) -> None:
+    """The pack thread: pack.my_songs (its result becomes status "pack"), then — when anything
+    changed — a rebuild of the catalog, all under the build lock."""
+    index = error = None
+    rebuild = True
+    try:
+        try:
+            _code, result = pack.my_songs(data_dir, out_stream=io.StringIO())
+            rebuild = bool(result.get("ok"))   # a refusal wrote and moved nothing
+        except Exception as exc:  # noqa: BLE001  — said in the status; whatever happened, rebuild
+            text = (str(exc) or exc.__class__.__name__)[:300]
+            result = {"ok": False, "pack": None, "songs": 0, "trash": None, "error": text,
+                      "reasons": []}
+        with _library_state_lock:
+            _library_state["pack"] = result
+        if result.get("ok"):
+            print(f"  Pack my songs: {result['songs']} songs → song_packs/{result['pack']}; "
+                  f"the originals are in {result['trash']}")
+        else:
+            sys.stderr.write(f"  ! Pack my songs: {result.get('error')}\n")
+        if rebuild:
+            with _library_state_lock:
+                _library_state["progress"] = {"phase": 1, "done": 0, "total": 0, "text": "Reading files…"}
+            index, error = _build_catalog(data_dir, serve_first=True)
+    finally:
+        _finish_library_job(index, error)
+    if rebuild and error is None:
+        try:
+            _song_catalog_body()
         except OSError:
             pass
 
@@ -2176,6 +2269,31 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return
             self._send_json({"ok": True, "building": True}, 202)
             return
+        if path == "/api/library/check":
+            # Settings → Library → Add songs → Check files first (M8). Body {"path": "<absolute
+            # path of a folder or .zip on this computer>"} → 200 the add-songs REPORT
+            # (tools/pack.py check). This computer only, like Rebuild; it reads a path, never an
+            # upload, writes nothing, and lists nothing beyond the REPORT of that path.
+            if not _is_local_request(self.client_address[0], self.headers):
+                self._send_json({"ok": False, "error": "only this computer can check files"}, 403)
+                return
+            self._handle_library_check(raw)
+            return
+        if path == "/api/library/pack-my-songs":
+            # Settings → Library → Pack my songs (M8). 202 and it runs in the background under the
+            # rebuild's lock: pack.my_songs, then a rebuild; GET /api/library/status shows the
+            # progress and then "pack", the result.
+            if not _is_local_request(self.client_address[0], self.headers):
+                self._send_json({"ok": False, "error": "only this computer can pack your songs"}, 403)
+                return
+            started = _start_pack_my_songs()
+            if started is None:
+                self._send_json({"ok": False, "error": "a rebuild or a pack is already running"}, 409)
+            elif not started:
+                self._send_json({"ok": False, "error": pack.NOTHING_TO_PACK}, 400)
+            else:
+                self._send_json({"ok": True, "packing": True}, 202)
+            return
         if path == "/api/quit" and self._kiosk():
             # The kiosk's Exit button. Reply first, then stop serve_forever from another thread
             # (shutdown() blocks until the loop exits, so it must not run on a handler that the
@@ -2188,6 +2306,43 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             threading.Thread(target=self.server.shutdown, daemon=True).start()
             return
         self.send_error(404)
+
+    def _handle_library_check(self, raw) -> None:
+        """POST /api/library/check after the this-computer check: 400 for a body without an
+        absolute path of a folder or a .zip, 409 while a build, a pack or another check runs."""
+        try:
+            body = json.loads(raw or b"{}")
+        except (ValueError, RecursionError):
+            self._send_json({"ok": False, "error": "bad json"}, 400)
+            return
+        given = body.get("path") if isinstance(body, dict) else None
+        if not isinstance(given, str) or not given.strip() or "\x00" in given:
+            self._send_json({"ok": False, "error": "give the path of a folder or a .zip on this computer"}, 400)
+            return
+        if not os.path.isabs(given):
+            self._send_json({"ok": False, "error": "the path must be absolute"}, 400)
+            return
+        if not (os.path.isdir(given)
+                or (os.path.isfile(given) and os.path.splitext(given)[1].lower() == ".zip")):
+            self._send_json({"ok": False, "error": "not a folder or a .zip on this computer"}, 400)
+            return
+        if _library_build_lock.locked():
+            self._send_json({"ok": False, "error": "a rebuild or a pack is running; check again after it"}, 409)
+            return
+        if not _library_check_lock.acquire(blocking=False):
+            self._send_json({"ok": False, "error": "a check is already running"}, 409)
+            return
+        try:
+            report = pack.check(given, DATA_DIR, max_files=LIBRARY_CHECK_MAX_FILES)
+        except pack.InputError as exc:
+            self._send_json({"ok": False, "error": str(exc)[:300]}, 400)
+            return
+        except Exception as exc:  # noqa: BLE001
+            self._send_json({"ok": False, "error": str(exc)[:200]}, 500)
+            return
+        finally:
+            _library_check_lock.release()
+        self._send_json(report)
 
     def _kiosk(self) -> bool:
         """Was this server started with --kiosk? (main() sets httpd.kiosk; tests set it too.)"""

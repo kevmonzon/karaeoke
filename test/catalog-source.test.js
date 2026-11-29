@@ -12,6 +12,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import { Catalog, SOURCES, normalizeCode } from "../src/js/catalog.js";
+import { searchTiers } from "../src/js/library-view.js";
+import { orderNumberMatches } from "../src/js/search-core.js";
 
 // Stub global fetch so load() can run without a server.
 function stubFetch(map) {
@@ -72,16 +74,36 @@ test("normalizeCode strips zeros", () => {
   assert.equal(normalizeCode("abc"), "");
 });
 
-test("SOURCES matches the song rules' SONGBOOK_TAGS", () => {
-  assert.deepEqual(SOURCES, ["SBA", "SBB", "SBC", "MIDI"]);
+test("SOURCES: the song rules' SONGBOOK_TAGS, My songs first (M8)", () => {
+  assert.deepEqual(SOURCES, ["MY", "SBA", "SBB", "SBC", "MIDI"]);
   const py = readFileSync(new URL("../tools/song_files.py", import.meta.url), "utf8");
   const m = py.match(/^SONGBOOK_TAGS = \(([^)]*)\)/m);
   assert.ok(m, "SONGBOOK_TAGS not found in tools/song_files.py");
-  // "MY" (your own songs) is a tag of the song rules the client's SOURCES gains only in M8; until
-  // then the two lists are the same without it, in the same order.
   const tags = [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]);
-  assert.ok(tags.includes("MY"), "the song rules know MY");
-  assert.deepEqual(tags.filter((t) => t !== "MY"), SOURCES);
+  assert.deepEqual([...SOURCES].sort(), [...tags].sort(), "the same songbooks as the song rules");
+  // "MY" (your own songs) leads the number tier; the others keep the song rules' order.
+  assert.deepEqual(SOURCES.slice(1), tags.filter((t) => t !== "MY"));
+});
+
+// M8: your own songs ("MY": an untagged file of data/songs/, or one Pack my songs packed).
+const MINE = [
+  { code: 5, name: "My Five", artistName: "Me", langName: "", type: "AUDIO", source: "MY", file: "song/5 - Me - My Five.mp3" },
+  { code: 5, name: "My Five Again", artistName: "Me", langName: "", type: "MIDI", source: "MY", file: "song/5 - Me - My Five Again.mid" },
+];
+
+test("a number search lists My songs first, then SBA, SBB, SBC, MIDI — on the TV and the phone (M8)", async () => {
+  const c = await loadCatalogs(MIDI, AUDIO, MINE);        // your songs come LAST in the file order
+  const want = [["MY", "midi"], ["MY", "audio"], ["SBA", "midi"], ["SBC", "midi"], ["SBC", "audio"], ["MIDI", "midi"]];
+  // The TV: library-view.js searchTiers, its default songbook order (SOURCES).
+  const tv = searchTiers({ catalog: c, query: "5" });
+  assert.equal(tv.numeric, true);
+  assert.deepEqual(tv.rows.slice(0, 6).map((s) => [s.source, s.kind]), want);
+  assert.deepEqual(tv.rows.slice(0, 2).map((s) => s.name), ["My Five Again", "My Five"], "MIDI before audio, as in every songbook");
+  // The phone (remote.js phoneTiers): the same call with the same SOURCES.
+  const phone = orderNumberMatches(c.lookupCode(normalizeCode("005"), "all"), SOURCES);
+  assert.deepEqual(phone.map((s) => [s.source, s.kind]), want);
+  // A number dialled in My songs alone.
+  assert.deepEqual(c.lookupCode("5", "MY").map((s) => s.name), ["My Five", "My Five Again"]);
 });
 
 test("lookupCode all returns every source in order", async () => {

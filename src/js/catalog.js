@@ -10,7 +10,7 @@
  * `id = `${kind}:${normName(filename)}`` — a stable identity that survives renumbering and moves
  * between packs, and never clobbers a song of another kind.
  * `source` is the songbook the file came from (one of SOURCES), "MY" for an untagged file of
- * data/songs/, or "".
+ * data/songs/ (it stays "MY" in the pack Pack my songs makes of them), or "".
  */
 
 import { buildGroups } from "./song-groups.js";
@@ -20,9 +20,12 @@ import { buildGroups } from "./song-groups.js";
 // queries — the ones ranking actually helps — are well under this.
 const SEARCH_RANK_CAP = 2000;
 
-/** The songbooks a record's `source` can name: tools/song_files.py SONGBOOK_TAGS, without "MY"
- *  (your own songs), which joins this list in M8. */
-export const SOURCES = ["SBA", "SBB", "SBC", "MIDI"];
+/** The songbooks a record's `source` can name: tools/song_files.py SONGBOOK_TAGS, in the order a
+ *  number search lists them (library-view.js searchTiers, the phone's tiers): "MY" — your own songs,
+ *  the untagged files of data/songs/ and the packs Pack my songs makes (M8) — first, then SBA,
+ *  SBB, SBC, MIDI. (A song's copies are ranked by song_catalog's PLAYS FIRST order, not
+ *  this one.) */
+export const SOURCES = ["MY", "SBA", "SBB", "SBC", "MIDI"];
 
 /** A typed dial number → the form `String(song.code)` takes: digits only, leading zeros
  *  dropped ("00123" → "123", "000" → "0", "12a" → "12", "" → ""). */

@@ -69,6 +69,17 @@ test("progressText", () => {
   assert.equal(progressText({ phase: 2 }), "Grouping songs…");
 });
 
+test("progressText: Pack my songs says it is packing, then the rebuild's own words (M8)", async () => {
+  const { PACKING_TEXT } = await import("../src/js/library-settings.js");
+  assert.equal(PACKING_TEXT, "Packing your songs…");
+  for (const phase of [0, 1, 2, null, undefined]) {
+    assert.equal(progressText({ phase, done: 1, total: 3, text: PACKING_TEXT }), PACKING_TEXT, `phase ${phase}`);
+  }
+  assert.equal(progressText({ phase: 1, done: 0, total: 0, text: "Reading files…" }), "Reading files…");
+  assert.equal(progressText({ phase: 2, done: 1, total: 4, text: "Grouping songs…" }), "Grouping songs… 25%");
+  assert.equal(progressText({ phase: 1, text: "<b>anything else</b>" }), "Reading files…", "only the packing words are taken as given");
+});
+
 test("noticeCountText", () => {
   assert.equal(noticeCountText(3, 12), "3 problems · 12 notes");
   assert.equal(noticeCountText(1, 1), "1 problem · 1 note");

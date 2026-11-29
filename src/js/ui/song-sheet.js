@@ -61,12 +61,17 @@ export function formatLength(seconds) {
   return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
 }
 
+// A songbook as a copy's button names it: the tag itself ("SBA", "SBC"), except your own
+// songs (M8). remote-browse.js SONGBOOK_NAME is the phone's copy of this table: keep the two equal.
+export const SONGBOOK_NAME = Object.freeze({ MY: "My songs" });
+
 /**
  * Pure: what one copy's button says (M7). `format` MIDI / Audio / Video; `number` the songbook
  * and the number as the filename writes it ("SBA 05973", "SBB 00005", "MIDI 1406" — leading
  * zeros and all; the dial code when the filename starts with no digits; just the songbook, or
- * "", without a number); `length` m:ss when length_s is known, else ""; `artist` the copy's own
- * artist as written when it differs from the song's artist line (case aside), else "".
+ * "", without a number; songbook "MY" prints as "My songs", M8); `length` m:ss when length_s is
+ * known, else ""; `artist` the copy's own artist as written when it differs from the song's
+ * artist line (case aside), else "".
  * @param {object} record
  * @param {string} [songArtist]
  * @returns {{format: string, number: string, length: string, artist: string}}
@@ -77,7 +82,8 @@ export function copyFacts(record, songArtist = "") {
   const lead = typeof r.filename === "string" ? /^\d+/.exec(r.filename) : null;
   const num = lead ? lead[0] : (r.code === "" || r.code == null ? "" : String(r.code));
   const source = typeof r.source === "string" ? r.source : "";
-  const number = [source, num].filter(Boolean).join(" ");
+  const book = Object.prototype.hasOwnProperty.call(SONGBOOK_NAME, source) ? SONGBOOK_NAME[source] : source;
+  const number = [book, num].filter(Boolean).join(" ");
   const own = typeof r.artistName === "string" ? r.artistName.trim() : "";
   const artist = own && own.toLowerCase() !== String(songArtist || "").trim().toLowerCase() ? own : "";
   return { format, number, length: formatLength(r.length_s), artist };

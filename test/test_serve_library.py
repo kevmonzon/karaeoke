@@ -19,16 +19,23 @@ test_song_catalog.fake_group(), which honours its documented return shape.
   * rebuild: 202, then building (with progress), then done; 409 while one runs; a failure keeps
     the file on disk and is reported; 403 for a forwarded request, a tunnel's Host, a bad Origin;
   * the swapped SONG_INDEX: a file added after the server's scan is served after a rebuild;
-  * main(): a missing catalog is built in the background after the song index line.
+  * main(): a missing catalog is built in the background after the song index line;
+  * M8: status "my_songs" and "pack"; POST /api/library/check (200 the add-songs REPORT, 400 a
+    bad path, 403 not this computer, 409 while a build, a pack or another check runs, nothing
+    written); POST /api/library/pack-my-songs (202, then "Packing your songs…", then the result
+    in status "pack" and a rebuild; 400 nothing to pack; 403; 409; a refusal rebuilds nothing).
 """
 
 import contextlib
+import datetime
 import functools
 import gzip
+import hashlib
 import http.client
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import threading
@@ -41,15 +48,50 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 sys.path.insert(0, os.path.join(ROOT, "test"))
 
+import pack  # noqa: E402
 import sample_library as sl  # noqa: E402
 import serve  # noqa: E402
 import song_catalog as sc  # noqa: E402
+import song_facts  # noqa: E402
 import song_index as si  # noqa: E402
 from test_song_catalog import fake_group  # noqa: E402
 
 STATUS_KEYS = {"ok", "exists", "phase", "built", "files", "songs", "artists", "sources",
-               "building", "progress", "changed", "problems", "notes", "error", "canRebuild"}
+               "building", "progress", "changed", "problems", "notes", "error", "canRebuild",
+               "my_songs", "pack"}
+REPORT_KEYS = ["ok", "source", "phase", "summary", "files", "problems"]
+REFUSED = [
+    {"X-Forwarded-For": "10.42.0.5"},                                    # through a proxy
+    {"Cf-Connecting-IP": "203.0.113.9"},                                 # cloudflared
+    {"Host": "abc.trycloudflare.com"},                                   # a tunnel's Host
+    {"Host": "192.168.1.20:52723"},                                      # this machine's LAN name
+    {"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"},  # another site's page
+    {"Origin": "http://evil.example"},                                   # Origin != Host
+]
 JSON_HEADERS = {"Content-Type": "application/json"}
+
+
+def own_files(doc) -> int:
+    """The catalog's files from data/songs/."""
+    return sum(1 for f in doc["files"] if doc["sources"][f["from"]]["path"] == si.SONGS_DIR)
+
+
+def fake_facts(read, size, kind, filename, **_lyrics):
+    """song_facts.file_facts stand-in for these tests: the content hash, as pack.py computes it."""
+    return {"health": "ok", "content_hash": pack.content_hash(read(0, size), kind)}
+
+
+def snapshot(root) -> dict:
+    out = {}
+    for folder, dirs, files in os.walk(root):
+        for d in dirs:
+            out[os.path.relpath(os.path.join(folder, d), root)] = "dir"
+        for f in files:
+            path = os.path.join(folder, f)
+            st = os.lstat(path)
+            with open(path, "rb") as fh:
+                out[os.path.relpath(path, root)] = (st.st_mtime_ns, hashlib.sha1(fh.read()).hexdigest())
+    return out
 
 
 def wait_for_build(timeout=10.0):
@@ -73,7 +115,8 @@ class LibraryServer:
             p = mock.patch.object(serve, name, value)
             p.start()
             test.addCleanup(p.stop)
-        p = mock.patch.dict(serve._library_state, {"building": False, "progress": None, "error": None})
+        p = mock.patch.dict(serve._library_state, {"building": False, "progress": None, "error": None,
+                                                    "pack": None})
         p.start()
         test.addCleanup(p.stop)
         handler = functools.partial(serve.Handler, directory=self._static.name)
@@ -109,6 +152,13 @@ class LibraryServer:
         code, _h, body = self.call("POST", "/api/library/rebuild", headers={**JSON_HEADERS, **headers},
                                    body=b"{}")
         return code, body
+
+    def post(self, path, body=b"{}", **headers):
+        """(status, parsed body) of a JSON POST; body: bytes as sent, or an object to encode."""
+        if not isinstance(body, bytes):
+            body = json.dumps(body).encode("utf-8")
+        code, _h, parsed = self.call("POST", path, headers={**JSON_HEADERS, **headers}, body=body)
+        return code, parsed
 
     def close(self):
         if self.thread.is_alive():
@@ -212,7 +262,8 @@ class TestStatus(LibraryTest):
         self.assertEqual(s, {"ok": True, "exists": False, "phase": None, "built": None,
                              "files": None, "songs": None, "artists": None, "sources": None,
                              "building": False, "progress": None, "changed": False,
-                             "problems": 0, "notes": 0, "error": None, "canRebuild": True})
+                             "problems": 0, "notes": 0, "error": None, "canRebuild": True,
+                             "my_songs": 0, "pack": None})
 
     def test_with_a_catalog(self):
         doc = sc.build(self.data_dir)
@@ -224,8 +275,10 @@ class TestStatus(LibraryTest):
                              "artists": len(doc["artists"]), "sources": len(doc["sources"]),
                              "building": False, "progress": None, "changed": False,
                              "problems": problems, "notes": len(doc["notices"]) - problems,
-                             "error": None, "canRebuild": True})
+                             "error": None, "canRebuild": True, "my_songs": own_files(doc),
+                             "pack": None})
         self.assertGreater(problems, 0)
+        self.assertEqual(s["my_songs"], 6, "data/songs/ of the sample: six song files listed")
 
     def test_phase_1_and_an_unreadable_catalog(self):
         doc = sc.build(self.data_dir, phase2=False)
@@ -417,6 +470,230 @@ class TestRebuild(LibraryTest):
         status, _h, body = self.server.call("GET", packed)
         self.assertEqual((status, body), (200, sl.MIDI_BYTES))
         self.assertIn(name, [f["filename"] for f in json.loads(self.catalog_bytes())["files"]])
+
+
+# ---------------------------------------------------------------- POST /api/library/check (M8)
+
+
+class TestCheck(LibraryTest):
+    def setUp(self):
+        super().setUp()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.src = os.path.join(tmp.name, "new songs")
+        os.makedirs(self.src)
+        for name, data in (("101 - BEN&BEN - Leaves - SBA.kar", sl.midi_with_text("x")),
+                           ("Brand New - Song.mp3", sl.MP3_BYTES + b"new"),
+                           ("Lonely - Lyrics.lrc", sl.LRC_BYTES)):
+            with open(os.path.join(self.src, name), "wb") as fh:
+                fh.write(data)
+        self.zip = os.path.join(tmp.name, "songs.zip")
+        sl.write_pack(self.zip, [("Zip Artist - Zip Song.mp3", sl.MP3_BYTES + b"zip", False)])
+        self.junk = os.path.join(tmp.name, "junk.zip")
+        self.text = os.path.join(tmp.name, "notes.txt")
+        for path in (self.junk, self.text):
+            with open(path, "wb") as fh:
+                fh.write(b"not a zip")
+
+    def check(self, body, **headers):
+        return self.server.post("/api/library/check", body, **headers)
+
+    def test_200_the_report_of_a_folder_and_of_a_zip(self):
+        sc.build(self.data_dir)
+        code, body = self.check({"path": self.src})
+        self.assertEqual(code, 200, body)
+        self.assertEqual(list(body), REPORT_KEYS)
+        self.assertEqual(body, json.loads(json.dumps(pack.check(self.src, self.data_dir))))
+        self.assertEqual((body["source"], body["phase"], body["summary"]["files"],
+                          body["summary"]["problems"]), (self.src, 2, 2, 1))
+        code, body = self.check({"path": self.zip})
+        self.assertEqual((code, [f["name"] for f in body["files"]]), (200, ["Zip Artist - Zip Song.mp3"]))
+        code, body = self.check({"path": self.src + os.sep})
+        self.assertEqual((code, body["source"]), (200, self.src + os.sep), "the path as given")
+
+    def test_400_for_a_bad_path(self):
+        for body in (b"", b"{}", b"[1]", b"not json", {"path": 5}, {"path": ""}, {"path": "   "},
+                     {"path": "songs"}, {"path": "./new songs"}, {"path": self.src + "/missing"},
+                     {"path": self.text}, {"path": self.src + "\x00"}, {"path": self.junk},
+                     {"path": os.path.join(self.data_dir, sc.CATALOG_NAME)}):
+            code, answer = self.check(body)
+            self.assertEqual(code, 400, body)
+            self.assertEqual((answer["ok"], set(answer)), (False, {"ok", "error"}), body)
+        self.assertFalse(serve._library_check_lock.locked())
+
+    def test_403_only_this_computer(self):
+        with mock.patch.object(serve.pack, "check") as check:
+            for headers in REFUSED:
+                code, body = self.check({"path": self.src}, **headers)
+                self.assertEqual((code, body["ok"]), (403, False), headers)
+            check.assert_not_called()
+
+    def test_409_while_a_build_a_pack_or_another_check_runs(self):
+        for lock in (serve._library_build_lock, serve._library_check_lock):
+            with lock:
+                code, body = self.check({"path": self.src})
+                self.assertEqual((code, body["ok"]), (409, False))
+        self.assertEqual(self.check({"path": self.src})[0], 200, "free again")
+
+    def test_a_bounded_number_of_files(self):
+        with mock.patch.object(serve, "LIBRARY_CHECK_MAX_FILES", 2):
+            code, body = self.check({"path": self.src})
+        self.assertEqual((code, body["error"]), (400, "more than 2 files to check; check a smaller folder"))
+        self.assertGreaterEqual(serve.LIBRARY_CHECK_MAX_FILES, 10_000)
+
+    def test_a_failure_is_a_500(self):
+        with mock.patch.object(serve.pack, "check", side_effect=RuntimeError("broken")):
+            code, body = self.check({"path": self.src})
+        self.assertEqual((code, body), (500, {"ok": False, "error": "broken"}))
+        self.assertFalse(serve._library_check_lock.locked())
+
+    def test_writes_nothing(self):
+        sc.build(self.data_dir)
+        before = (snapshot(self.data_dir), snapshot(os.path.dirname(self.src)))
+        for path in (self.src, self.zip):
+            self.assertEqual(self.check({"path": path})[0], 200)
+        self.assertEqual((snapshot(self.data_dir), snapshot(os.path.dirname(self.src))), before)
+
+
+# ---------------------------------------------------------------- POST /api/library/pack-my-songs (M8)
+
+
+class TestPackMySongs(LibraryTest):
+    def setUp(self):
+        self.gate = threading.Event()
+        self.entered = threading.Event()
+        super().setUp()
+        self.addCleanup(self.gate.set)
+        p = mock.patch.object(song_facts, "file_facts", side_effect=fake_facts)
+        p.start()
+        self.addCleanup(p.stop)
+        self.songs = os.path.join(self.data_dir, si.SONGS_DIR)
+        self.date = datetime.date.today().isoformat()
+
+    def clean_songs(self):
+        """data/songs/ that packs as it is (the sample's own songs/ has a .wma and a name in two
+        sub-folders: refused)."""
+        shutil.rmtree(self.songs)
+        return sl.pack_source(self.songs)
+
+    def pack(self, **headers):
+        return self.server.post("/api/library/pack-my-songs", b"{}", **headers)
+
+    def parked(self, real):
+        def run(*args, **kwargs):
+            self.entered.set()
+            assert self.gate.wait(10)
+            return real(*args, **kwargs)
+        return run
+
+    def test_202_then_packing_then_the_result_and_a_rebuild(self):
+        made = self.clean_songs()
+        for name in os.listdir(os.path.join(self.data_dir, si.PACK_DIR)):   # older than the new pack:
+            os.utime(os.path.join(self.data_dir, si.PACK_DIR, name), (1e9, 1e9))   # it wins every name
+        doc = sc.build(self.data_dir)
+        songs = len(pack._library([self.songs]).songs)
+        self.assertEqual(self.server.status()["my_songs"], own_files(doc))
+        self.assertEqual(own_files(doc), songs)
+        calls = self.group_mock.call_count
+        with mock.patch.object(serve.pack, "my_songs", side_effect=self.parked(pack.my_songs)):
+            self.assertEqual(self.pack(), (202, {"ok": True, "packing": True}))
+            self.assertTrue(self.entered.wait(10))
+            s = self.server.status()
+            self.assertEqual((s["building"], s["progress"], s["pack"], s["changed"]),
+                             (True, serve.PACK_PROGRESS, None, False))
+            self.assertEqual(s["progress"]["text"], "Packing your songs…")
+            self.assertEqual(self.pack()[0], 409)
+            self.assertEqual(self.server.rebuild()[0], 409)
+            self.assertEqual(self.server.post("/api/library/check", {"path": self.data_dir})[0], 409)
+            self.gate.set()
+            wait_for_build()
+        s = self.server.status()
+        self.assertEqual(s["pack"], {"ok": True, "pack": self.date + "-my-songs.zip", "songs": songs,
+                                     "trash": os.path.join(".trash", self.date, "songs"),
+                                     "error": None, "reasons": []})
+        self.assertEqual((s["building"], s["error"], s["phase"], s["my_songs"], s["files"]),
+                         (False, None, 2, 0, len(doc["files"])), "the same files, from the pack now")
+        after = json.loads(self.catalog_bytes())
+        packed = [i for i, src in enumerate(after["sources"])
+                  if src["path"] == si.PACK_DIR + "/" + self.date + "-my-songs.zip"]
+        self.assertEqual(sum(1 for f in after["files"] if f["from"] in packed), songs)
+        self.assertEqual(self.group_mock.call_count, calls + 1, "one rebuild after the pack")
+        self.assertEqual(os.listdir(self.songs), [])
+        name = "Ben&Ben - Leaves.mp3"
+        status, _h, body = self.server.call("GET", "/song/" + urllib.parse.quote(name, safe=""))
+        self.assertEqual((status, body), (200, made["files"][name]), "served from the new pack")
+        self.assertEqual(self.server.status()["pack"], s["pack"], "the last result stays")
+
+    def test_the_pack_is_served_before_the_catalog_is_rebuilt(self):
+        made = self.clean_songs()
+        sc.build(self.data_dir)
+        real_build = sc.build
+        seen = {}
+
+        def parked_build(*args, **kwargs):
+            name = "Ben&Ben - Leaves.mp3"
+            seen["status"], _h, seen["body"] = self.server.call(
+                "GET", "/song/" + urllib.parse.quote(name, safe=""))
+            seen["progress"] = self.server.status()["progress"]
+            return real_build(*args, **kwargs)
+
+        with mock.patch.object(serve.song_catalog, "build", side_effect=parked_build):
+            self.assertEqual(self.pack()[0], 202)
+            wait_for_build()
+        self.assertEqual((seen["status"], seen["body"]), (200, made["files"]["Ben&Ben - Leaves.mp3"]))
+        self.assertEqual(seen["progress"]["text"], "Reading files…", "then the rebuild's own texts")
+
+    def test_400_nothing_to_pack(self):
+        shutil.rmtree(self.songs)
+        os.makedirs(self.songs)
+        with mock.patch.object(serve.pack, "my_songs") as my_songs:
+            self.assertEqual(self.pack(), (400, {"ok": False, "error": "no songs to pack"}))
+            my_songs.assert_not_called()
+        self.assertFalse(serve._library_build_lock.locked())
+        s = self.server.status()
+        self.assertEqual((s["building"], s["pack"]), (False, None))
+
+    def test_403_only_this_computer(self):
+        self.clean_songs()
+        with mock.patch.object(serve.pack, "my_songs") as my_songs:
+            for headers in REFUSED:
+                code, body = self.pack(**headers)
+                self.assertEqual((code, body["ok"]), (403, False), headers)
+            my_songs.assert_not_called()
+        self.assertFalse(serve._library_build_lock.locked())
+
+    def test_409_while_a_build_runs(self):
+        self.clean_songs()
+        with serve._library_build_lock:
+            self.assertEqual(self.pack()[0], 409)
+
+    def test_a_refusal_is_the_result_and_nothing_is_rebuilt(self):
+        before = snapshot(self.songs)                  # the sample: a .wma, a name twice
+        calls = self.group_mock.call_count
+        self.assertEqual(self.pack()[0], 202)
+        wait_for_build()
+        s = self.server.status()
+        self.assertEqual((s["pack"]["ok"], s["pack"]["pack"], s["pack"]["error"]),
+                         (False, None, "refused (nothing written, nothing moved)"))
+        self.assertIn("%s: songs/Old Song - Tape.wma: %s" % (pack.R_UNUSED, "format not supported"),
+                      s["pack"]["reasons"])
+        for line in s["pack"]["reasons"]:
+            self.assertNotIn(self.data_dir, line, "no path of this computer in the status")
+        self.assertEqual((s["building"], s["error"]), (False, None))
+        self.assertEqual(self.group_mock.call_count, calls, "nothing changed: no rebuild")
+        self.assertEqual(snapshot(self.songs), before)
+        self.assertFalse(os.path.exists(os.path.join(self.data_dir, ".trash")))
+
+    def test_a_failure_inside_the_pack_is_reported_and_rebuilt(self):
+        self.clean_songs()
+        with mock.patch.object(serve.pack, "my_songs", side_effect=RuntimeError("boom")):
+            self.assertEqual(self.pack()[0], 202)
+            wait_for_build()
+        s = self.server.status()
+        self.assertEqual(s["pack"], {"ok": False, "pack": None, "songs": 0, "trash": None,
+                                     "error": "boom", "reasons": []})
+        self.assertEqual((s["exists"], s["phase"], s["error"]), (True, 2, None),
+                         "whatever the pack left, the catalog is built again")
 
 
 # ---------------------------------------------------------------- main()

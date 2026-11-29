@@ -11,7 +11,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { createSongSheet, copyFacts, formatLength, ALSO_MAX } from "../src/js/ui/song-sheet.js";
+import { createSongSheet, copyFacts, formatLength, ALSO_MAX, SONGBOOK_NAME } from "../src/js/ui/song-sheet.js";
 
 // --- a minimal fake DOM (song-sheet.test.js's, plus focus and boxes) ---------------------------
 class El {
@@ -107,9 +107,23 @@ test("copyFacts: format, songbook + number as the filename writes it, length, ow
   assert.equal(copyFacts(ROX.copies[3], "The Police").artist, "", "case aside, the same artist");
   assert.equal(copyFacts(ROX.copies[3], "The Police").format, "Video");
   assert.equal(copyFacts({ kind: "midi", code: 77, source: "" }).number, "77", "no filename: the dial code");
-  assert.equal(copyFacts({ kind: "midi", code: "", source: "MY" }).number, "MY");
+  assert.equal(copyFacts({ kind: "midi", code: "", source: "MY" }).number, "My songs");
   assert.equal(copyFacts({ kind: "weird", artistName: "" }).format, "MIDI");
   assert.equal(copyFacts(null).number, "");
+});
+
+test("copyFacts: your own songs (MY) print their songbook as \"My songs\" (M8)", () => {
+  assert.deepEqual(SONGBOOK_NAME, { MY: "My songs" });
+  assert.equal(copyFacts({ kind: "audio", code: null, source: "MY", filename: "Ben&Ben - Leaves.mp3" }).number, "My songs");
+  assert.equal(copyFacts({ kind: "midi", code: 7, source: "MY", filename: "007 - Me - Mine.mid" }).number, "My songs 007",
+    "the number as the filename writes it, as every songbook");
+  assert.equal(copyFacts({ kind: "midi", code: 7, source: "MY" }).number, "My songs 7", "no filename: the dial code");
+  for (const tag of ["SBA", "SBB", "SBC", "MIDI"]) {
+    assert.equal(copyFacts({ kind: "midi", code: 1, source: tag, filename: "1 - A - T.mid" }).number, `${tag} 1`, `${tag}: the tag itself`);
+  }
+  assert.equal(copyFacts({ kind: "midi", code: 1, source: "my", filename: "1 - A - T.mid" }).number, "my 1", "only the exact tag");
+  assert.equal(copyFacts({ kind: "midi", code: 1, source: "toString", filename: "1 - A - T.mid" }).number, "toString 1",
+    "no inherited names");
 });
 
 // --- rendering ----------------------------------------------------------------------------------

@@ -260,7 +260,7 @@
            when the songs on disk changed since it was built, Rebuild (this computer only), and the
            problems and notes the build found. Filled in from GET /api/library/status. Below them,
            the Songs panel's count (library-ui.js) and this browser's offline cache (settings-ui.js),
-           which sat under Application → Library before song packs M6. -->
+           which sat under Application → Library before song packs M6. Then Add songs (M8). -->
       <details class="set-cat" data-cat="library" open>
         <summary>📚 Library</summary>
       <section id="set-library">
@@ -278,6 +278,52 @@
         </details>
         <div class="hint sub">Showing <em id="list-count">0</em> songs</div>
         <div id="cache-status" class="hint sub"></div>
+      </section>
+
+      <!-- Add songs (song packs M8, library-settings.js): how to add your own songs, the add-songs
+           check (POST /api/library/check: it reads a folder or a .zip on this computer and writes
+           nothing) and Pack my songs (POST /api/library/pack-my-songs). Only on this computer
+           (status.canRebuild, as Rebuild); elsewhere #lib-add-remote says where they work. The
+           report and the results are filled in as text: paths and names are never markup. -->
+      <section id="set-add-songs">
+        <h4>Add songs</h4>
+        <p id="lib-add-remote" class="lib-add-remote" hidden>Adding songs and packing them work only on the computer running Ka-Rae-oke.</p>
+        <div id="lib-add-local" hidden>
+          <ol class="hint sub lib-add-steps">
+            <li>Copy your song files into <code>data/songs/</code> on this computer: the <code>songs</code> folder in the app's <code>data</code> folder (or in <code>KARAEOKE_DATA_DIR</code>). Any sub-folder is fine.</li>
+            <li>Name each file <code>Artist - Title</code>, e.g. <code>Ben&amp;Ben - Leaves.mp3</code> with <code>Ben&amp;Ben - Leaves.lrc</code> beside it.</li>
+            <li>Press <strong>↻ Rebuild the song list</strong> above, then <strong>Reload</strong>.</li>
+          </ol>
+          <div class="hint sub">The naming rules, the repairs and what makes two files one song: <code>ADDING-SONGS.md</code> in the Ka-Rae-oke folder.</div>
+
+          <div class="sub-h">Check files first</div>
+          <div class="hint sub">Point the check at a folder or a .zip on this computer. It shows how each name reads, the repairs, the song and artist each file joins, exact copies and any problems — and copies or changes nothing.</div>
+          <form id="lib-check-form" class="row lib-check-form" autocomplete="off">
+            <label for="lib-check-path">Folder or .zip to check (its full path)</label>
+            <div class="lib-check-line">
+              <input id="lib-check-path" type="text" class="set-text" spellcheck="false" autocapitalize="off" placeholder="/home/me/Downloads/new-songs" />
+              <button id="lib-check-run" type="submit" class="reset-btn">Check</button>
+            </div>
+          </form>
+          <div id="lib-check-status" class="hint sub" role="status" aria-live="polite" hidden></div>
+          <div id="lib-check-report" class="lib-check-report" tabindex="0" role="region" aria-label="What the check found" hidden></div>
+
+          <div id="lib-pack-block" hidden>
+            <div class="sub-h">Pack my songs</div>
+            <div class="hint sub">Makes one song pack of everything in <code>data/songs/</code> and moves the original files to <code>data/.trash/</code>, which you empty yourself. The songs keep their names, so favorites, the queue and scores keep working.</div>
+            <div class="row lib-pack-row">
+              <button id="lib-pack" type="button" class="reset-btn">📦 Pack my songs</button>
+            </div>
+            <div id="lib-pack-confirm" class="lib-pack-confirm" role="group" aria-labelledby="lib-pack-confirm-text" hidden>
+              <p id="lib-pack-confirm-text"></p>
+              <div class="lib-pack-actions">
+                <button id="lib-pack-cancel" type="button" class="reset-btn">Cancel</button>
+                <button id="lib-pack-go" type="button" class="reset-btn danger">Pack them</button>
+              </div>
+            </div>
+          </div>
+          <div id="lib-pack-result" class="lib-pack-result hint sub" role="status" aria-live="polite" tabindex="-1" hidden></div>
+        </div>
       </section>
       </details>
 

@@ -741,3 +741,104 @@ def pack_source(folder: str, mtime: float = PACK_SOURCE_MTIME) -> dict:
     for name in skipped:
         del files[name]
     return {"files": files, "skipped": skipped}
+
+
+# ---------------------------------------------------------------- song files with real facts (M8)
+#
+# Builders for files whose facts (tools/song_facts.py) are known by construction: MIDI songs with
+# notes, a tempo map and lyrics, and MP3s made of real MPEG audio frame headers (silent payloads),
+# CBR or with a Xing / Info / VBRI frame count. Everything is computed here, nothing is read.
+
+def midi_meta(kind: int, data: bytes) -> bytes:
+    """A meta event (after its delta time): FF kind len data."""
+    return b"\xff" + bytes([kind]) + _vlq(len(data)) + data
+
+
+def midi_track(events) -> bytes:
+    """One MTrk chunk from [(delta ticks, event bytes)]; end-of-track is appended."""
+    body = b"".join(_vlq(delta) + event for delta, event in events) + b"\x00\xff\x2f\x00"
+    return b"MTrk" + struct.pack(">I", len(body)) + body
+
+
+def midi_bytes(tracks, division: int = 96, fmt: int = 1) -> bytes:
+    """A MIDI file from MTrk chunks (midi_track()); division < 0 is SMPTE timing, as written."""
+    return b"MThd" + struct.pack(">IHHh", 6, fmt, len(tracks), division) + b"".join(tracks)
+
+
+def midi_song(seconds: float = 40.0, lyrics=("Hel", "lo ", "world/", "second ", "line"),
+              lyric_kind: int = 0x05, tempo_us: int = 500000, division: int = 96,
+              channel: int = 0, program: int = 0) -> bytes:
+    """A playable song: one tempo, one note held from tick 0 for `seconds`, and lyric events (meta
+    `lyric_kind`: 0x05 lyrics, 0x01 KAR text) one tick apart at the start. "/" ends a line."""
+    ticks = int(round(seconds * 1e6 / tempo_us * division))
+    conductor = midi_track([(0, midi_meta(0x51, tempo_us.to_bytes(3, "big")))])
+    events = [(0, bytes([0xC0 | channel, program])), (0, bytes([0x90 | channel, 60, 100]))]
+    used = 0
+    for piece in lyrics:
+        events.append((1, midi_meta(lyric_kind, piece.encode("utf-8"))))
+        used += 1
+    events.append((ticks - used, bytes([0x80 | channel, 60, 0])))
+    return midi_bytes([conductor, midi_track(events)], division)
+
+
+_MPEG_KBPS = {(1, 1): (0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448),
+              (1, 2): (0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384),
+              (1, 3): (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320),
+              (2, 1): (0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256),
+              (2, 2): (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160),
+              (2, 3): (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160)}
+_MPEG_RATES = {1: (44100, 48000, 32000), 2: (22050, 24000, 16000), 25: (11025, 12000, 8000)}
+_MPEG_VERSION_BITS = {1: 3, 2: 2, 25: 0}
+
+
+def mpeg_frame(kbps: int = 128, sample_rate: int = 44100, mpeg: int = 1, layer: int = 3,
+               padding: int = 0, mono: bool = False, payload: bytes = b"") -> bytes:
+    """One MPEG audio frame: a real header, then `payload` and zeros up to the frame's size.
+    mpeg 1, 2 or 25 (2.5)."""
+    table = (1 if mpeg == 1 else 2, layer)
+    header = (0x7FF << 21) | (_MPEG_VERSION_BITS[mpeg] << 19) | ((4 - layer) << 17) | (1 << 16)
+    header |= _MPEG_KBPS[table].index(kbps) << 12
+    header |= _MPEG_RATES[mpeg].index(sample_rate) << 10
+    header |= padding << 9
+    header |= (3 if mono else 0) << 6
+    if layer == 1:
+        size = (kbps * 12000 // sample_rate + padding) * 4
+    elif layer == 2 or mpeg == 1:
+        size = kbps * 144000 // sample_rate + padding
+    else:
+        size = kbps * 72000 // sample_rate + padding
+    body = struct.pack(">I", header) + payload
+    return body + b"\x00" * (size - len(body))
+
+
+def mp3_samples_per_frame(mpeg: int = 1, layer: int = 3) -> int:
+    return 384 if layer == 1 else 1152 if (layer == 2 or mpeg == 1) else 576
+
+
+def id3v2_tag(body_size: int = 0, footer: bool = False) -> bytes:
+    """An ID3v2 tag holding `body_size` zero bytes (v2.4 with a footer when asked)."""
+    size = bytes(((body_size >> s) & 0x7F) for s in (21, 14, 7, 0))
+    head = b"ID3" + (b"\x04\x00\x10" if footer else b"\x03\x00\x00") + size
+    return head + b"\x00" * body_size + ((b"3DI" + head[3:]) if footer else b"")
+
+
+def mp3_bytes(frames: int, kbps: int = 128, sample_rate: int = 44100, mpeg: int = 1,
+              mono: bool = False, tag=None, tag_frames=None, tag_bytes=None,
+              id3: bytes = b"", junk: bytes = b"", tail: bytes = b"") -> bytes:
+    """An MP3 of `frames` silent frames, after `id3` and `junk`, then `tail` (e.g. an ID3v1 tag).
+    tag: None (CBR, no tag frame), "Xing", "Info" or "VBRI" — a first frame carrying that tag with
+    tag_frames (default `frames`) and tag_bytes (default the size of the audio from the tag frame
+    on; Xing / Info write both)."""
+    audio = b"".join(mpeg_frame(kbps, sample_rate, mpeg, mono=mono) for _ in range(frames))
+    head = b""
+    if tag is not None:
+        size = len(mpeg_frame(kbps, sample_rate, mpeg, mono=mono))
+        count = frames if tag_frames is None else tag_frames
+        total = size + len(audio) if tag_bytes is None else tag_bytes
+        if tag == "VBRI":
+            payload = b"\x00" * 32 + b"VBRI" + struct.pack(">HHHII", 1, 0, 75, total, count)
+        else:
+            side = {(1, False): 32, (1, True): 17}.get((mpeg, mono), 9 if mono else 17)
+            payload = b"\x00" * side + tag.encode("ascii") + struct.pack(">III", 3, count, total)
+        head = mpeg_frame(kbps, sample_rate, mpeg, mono=mono, payload=payload)
+    return id3 + junk + head + audio + tail
