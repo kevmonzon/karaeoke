@@ -34,6 +34,7 @@ import { cachedArrayBuffer } from "./asset-cache.js";
 import { MediaEngineBase } from "./media-engine.js";
 import { EQ_BANDS, EQ_Q, eqGainsFor, isFlat, fxLevelToGain, transposeForce } from "./music-fx.js";
 import { normalizeMeanSquare } from "./loudness.js";
+import { fixGsSysex } from "./gs-sysex-fix.js";
 
 // The pure half of readMusicMeanSquare lives with the meter it feeds; exported here too (plan contract).
 export { normalizeMeanSquare };
@@ -270,7 +271,9 @@ export class AudioEngine extends MediaEngineBase {
   /** Load a MIDI ArrayBuffer into the sequencer (does not auto-play). */
   loadSong(midiBuffer) {
     if (!this.ready) throw new Error("AudioEngine not initialised");
-    this.seq.loadNewSongList([{ binary: midiBuffer }]);
+    // The engine reads one GS part setting (TVA tremolo depth) as signed; hand it a corrected copy,
+    // or a part with the mod wheel up chops on and off (gs-sysex-fix.js). The caller's bytes are untouched.
+    this.seq.loadNewSongList([{ binary: fixGsSysex(midiBuffer).buffer }]);
     // `isFinished` is NOT cleared by loadNewSongList — it keeps describing the PREVIOUS song
     // until the new one is actually played. MEASURED: a freshly loaded song reported
     // {ended:true, currentTime:1.55, duration:179.46}, which app.js read as "this song is over".

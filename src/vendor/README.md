@@ -21,7 +21,11 @@ SpessaSynth files are redistributed **verbatim** (unmodified) from the upstream 
 - **SpessaSynth** — https://github.com/spessasus/SpessaSynth (Apache-2.0; core pinned
   at `spessasynth_core@4.0.18`). These three files are the self-contained build the app
   was verified against. To update, replace all three together with a matching build and
-  re-run the browser verification. (Note: older SpessaSynth releases were MIT; the
+  re-run the browser verification. **Check `../js/gs-sysex-fix.js` too:** 4.0.18 reads the GS
+  "LFO1/LFO2 TVA depth" part settings (`40 2x 06` / `40 2x 0A`) as signed around 64, and the app
+  rewrites those values into that signed form before a song reaches the engine. If a newer build
+  reads them unsigned (search the bundles for "LFO1 amplitude depth"), change or remove that
+  rewrite, or it becomes a bug of its own. (Note: older SpessaSynth releases were MIT; the
   vendored 4.x build is Apache-2.0 — keep `spessasynth.LICENSE` in sync with whatever
   version you vendor.)
 - **pako** — https://github.com/nodeca/pako (MIT).
