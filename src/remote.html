@@ -200,13 +200,30 @@
     <button data-tab="settings" class="tab"><span class="ti">⚙</span><span>You</span></button>
   </nav>
 
-  <!-- Song sheet: a tap on a search result. Play next / Play now follow the host's gates. -->
+  <!-- Song sheet: a tap on a search result. Play next / Play now follow the host's gates.
+       Song packs M7: a song with 2+ copies lists them (the one that plays first on top; a tap selects
+       the copy the buttons below then name), then "Other versions" and "Also sung by" — each entry
+       re-shows this sheet for that song. The middle scrolls; the buttons stay in reach. -->
   <div id="sheet" class="sheet" hidden>
     <div id="sheet-scrim" class="sheet-scrim"></div>
     <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
       <div class="sheet-head">
         <span id="sheet-kind" class="kind" aria-hidden="true"></span>
         <div class="meta"><div id="sheet-title" class="t"></div><div id="sheet-artist" class="a"></div></div>
+      </div>
+      <div id="sheet-body" class="sheet-body" hidden>
+        <section id="sheet-copies" class="sheet-sec" aria-labelledby="sheet-copies-h" hidden>
+          <h3 id="sheet-copies-h" class="sheet-sub">Copies</h3>
+          <ul id="sheet-copy-list" class="copy-list"></ul>
+        </section>
+        <section id="sheet-versions" class="sheet-sec" aria-labelledby="sheet-versions-h" hidden>
+          <h3 id="sheet-versions-h" class="sheet-sub">Other versions</h3>
+          <ul class="rel-list"></ul>
+        </section>
+        <section id="sheet-also" class="sheet-sec" aria-labelledby="sheet-also-h" hidden>
+          <h3 id="sheet-also-h" class="sheet-sub">Also sung by</h3>
+          <ul class="rel-list"></ul>
+        </section>
       </div>
       <button id="sheet-reserve" class="sheet-btn primary" type="button">Reserve</button>
       <button id="sheet-next" class="sheet-btn" type="button">Play next</button>

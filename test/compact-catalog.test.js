@@ -7,13 +7,18 @@
  *
  * The bodies below are built the way tools/serve.py `_compact_rows` builds them: sources start
  * with "", kinds are midi / video / audio, langs start with "".
+ *
+ * M7: decodeCompactSongs — the songs part of a grouped catalogue's body (tools/serve.py
+ * `_compact_songs`: song_cols, songs with their copies as ROW indexes, artists) — and the library
+ * song-groups.js buildGroups() makes of it over the decoded rows, as the phone does.
  */
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { decodeCompact, loadCompact } from "../src/js/compact-catalog.js";
+import { decodeCompact, decodeCompactSongs, loadCompact, SONG_COLS } from "../src/js/compact-catalog.js";
 import { Catalog, SOURCES, normalizeCode } from "../src/js/catalog.js";
+import { buildGroups } from "../src/js/song-groups.js";
 import { orderNumberMatches, mergeTiers } from "../src/js/search-core.js";
 import { createSearchClient } from "../src/js/search-client.js";
 
@@ -214,4 +219,103 @@ test("loadCompact returns null on any failure and never throws", async () => {
   assert.equal(await loadCompact("/c", async () => ({ ok: true, json: async () => ({ v: 2 }) })), null);
   assert.equal(await loadCompact("/c", null), null);
   assert.equal(await loadCompact("/c", async () => null), null);
+});
+
+// ---------------------------------------------------------------------------------------------
+// M7: the songs part
+// ---------------------------------------------------------------------------------------------
+const COLS = ["title", "artist", "version", "show", "family", "artists", "featured", "keywords", "copies"];
+/** LIB's rows plus songs (copies are row indexes, ranked) and artists, as serve.py sends them. */
+const GROUPED = {
+  ...LIB,
+  song_cols: COLS.slice(),
+  songs: [
+    ["Halo", "Beyoncé", "", "", "beyonce/halo", [0], [], [], [3]],
+    ["Barcelona", "Freddie Mercury", "", "", "freddiemercury/barcelona", [1], [2], ["OPM"], [0]],
+    ["Don't Stop Me Now", "Queen", "Live", "", "queen/dontstopmenow", [2], [], [], [5, 2]],   // ranked: 5 first
+  ],
+  artists: [["beyonce", "Beyoncé"], ["freddiemercury", "Freddie Mercury"], ["queen", "Queen"]],
+};
+
+test("SONG_COLS is the server's column list", () => {
+  assert.deepEqual([...SONG_COLS], COLS);
+  assert.ok(Object.isFrozen(SONG_COLS));
+});
+
+test("decodeCompactSongs: the songs in order, copies as row indexes, artists by position", () => {
+  const g = decodeCompactSongs(GROUPED);
+  assert.deepEqual(g.songs[2], { title: "Don't Stop Me Now", artist: "Queen", version: "Live", show: "",
+    family: "queen/dontstopmenow", artists: [2], featured: [], keywords: [], copies: [5, 2] });
+  assert.deepEqual(g.songs.map((s) => s.title), ["Halo", "Barcelona", "Don't Stop Me Now"]);
+  assert.deepEqual(g.songs[1].featured, [2]);
+  assert.deepEqual(g.songs[1].keywords, ["OPM"]);
+  assert.deepEqual(g.artists, [
+    { key: "beyonce", name: "Beyoncé", spellings: [] },
+    { key: "freddiemercury", name: "Freddie Mercury", spellings: [] },
+    { key: "queen", name: "Queen", spellings: [] },
+  ]);
+});
+
+test("decodeCompactSongs: no songs part (phase 1, an older server) or a broken one → null", () => {
+  assert.equal(decodeCompactSongs(LIB), null, "phase 1: rows only");
+  assert.equal(decodeCompactSongs({ ...GROUPED, v: 2 }), null);
+  for (const bad of [null, undefined, "x", [], 5]) assert.equal(decodeCompactSongs(bad), null, String(bad));
+  assert.equal(decodeCompactSongs({ ...GROUPED, songs: {} }), null);
+  assert.equal(decodeCompactSongs({ ...GROUPED, song_cols: "title,copies" }), null);
+  assert.equal(decodeCompactSongs({ ...GROUPED, artists: null }), null, "the server always sends both");
+  assert.equal(decodeCompactSongs({ ...GROUPED, song_cols: COLS.filter((c) => c !== "copies") }), null,
+    "no copies column: no song can be listed");
+  assert.deepEqual(decodeCompactSongs({ ...GROUPED, songs: [], artists: [] }), { songs: [], artists: [] });
+});
+
+test("decodeCompactSongs: columns are found by name (a server may add or reorder them)", () => {
+  const cols = ["copies", "extra", "title", "family"];
+  const g = decodeCompactSongs({ ...GROUPED, song_cols: cols, songs: [[[4, 1], { x: 1 }, "Ikaw", "yeng/ikaw"]] });
+  assert.deepEqual(g.songs, [{ title: "Ikaw", artist: "", version: "", show: "", family: "yeng/ikaw",
+    artists: [], featured: [], keywords: [], copies: [4, 1] }], "missing columns read as their defaults");
+});
+
+test("decodeCompactSongs: malformed entries are skipped or defaulted, never fatal", () => {
+  const g = decodeCompactSongs({ ...GROUPED, songs: [
+    "not a song", null, 7,
+    [12, null, { a: 1 }, ["x"], Infinity, [0, -1, 1.5, "2", 2, null, true], "nope", ["", "Frozen", 3, null], [3, -2, "1", 0.5, 1]],
+    ["Short"],                                                   // a short row: the rest default
+  ], artists: [["a", "A"], "junk", [7, null], null] });
+  assert.equal(g.songs.length, 2);
+  assert.deepEqual(g.songs[0], { title: "12", artist: "", version: "", show: "", family: "",
+    artists: [0, 2], featured: [], keywords: ["Frozen"], copies: [3, 1] });
+  assert.deepEqual(g.songs[1].copies, []);
+  assert.equal(g.songs[1].title, "Short");
+  assert.deepEqual(g.artists.map((a) => [a.key, a.name]), [["a", "A"], ["", ""], ["7", ""], ["", ""]],
+    "every position kept, so the songs' artist indexes stay valid");
+});
+
+test("decodeCompactSongs + buildGroups over the decoded rows: the host's songs, copy for copy", () => {
+  const rows = decodeCompact(GROUPED);
+  const g = decodeCompactSongs(GROUPED);
+  const cat = new Catalog();
+  cat.adopt(rows, { deferCodeIndex: true });
+  assert.equal(cat.library, null, "adopt clears the library: the phone builds it");
+  const lib = buildGroups({ songs: g.songs, artists: g.artists, recordOf: (i) => rows[i] });
+  assert.deepEqual(lib.groups.map((x) => x.copies.map((r) => r.i)), [[3], [0], [5, 2]], "ranked order kept");
+  assert.equal(lib.groups[2].copies[0], cat.songs[5], "the copies ARE the adopted records (ref { i, code })");
+  assert.equal(rows[5].group, lib.groups[2]);
+  assert.equal(rows[1].group, undefined, "a record in no song keeps none");
+  assert.equal(lib.artists[lib.groups[1].featured[0]].name, "Queen");
+  // A copy ref past the rows resolves to nothing: the song is dropped, as on the host.
+  const odd = buildGroups({ songs: decodeCompactSongs({ ...GROUPED, songs: [["Ghost", "", "", "", "", [], [], [], [99]]] }).songs,
+    artists: [], recordOf: (i) => rows[i] });
+  assert.equal(odd.groups.length, 0);
+});
+
+test("loadCompact also returns the songs part (grouping), null without one", async () => {
+  const ok = (json) => async () => ({ ok: true, status: 200, json: async () => json, headers: { get: () => null } });
+  const r = await loadCompact("/c", ok(GROUPED));
+  assert.equal(r.songs.length, 8);
+  assert.equal(r.rev, "abc123");
+  assert.deepEqual(r.grouping, decodeCompactSongs(GROUPED));
+  assert.equal((await loadCompact("/c", ok(LIB))).grouping, null, "phase 1: the phone lists records as before");
+  const broken = await loadCompact("/c", ok({ ...GROUPED, songs: "garbage" }));
+  assert.equal(broken.grouping, null, "a broken songs part is no failure…");
+  assert.equal(broken.songs.length, 8, "…the records still load");
 });

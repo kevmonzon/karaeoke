@@ -15,6 +15,13 @@
  * mix the two: an item whose `key` is BACK_ROW is drawn as an artist-kind row ("← Artists")
  * wherever it sits, so one artist's songs are a song list with a back row at index 0.
  *
+ * M7 (copies and versions): a song list can be a list of SONGS rather than copies (renderRows
+ * `groupRows`): each item is still a record — the copy that plays first here — but a record that
+ * belongs to a song (`record.group`) is drawn as that song: the song's title with its version tag,
+ * its artist line, a "N copies" chip, and the keyword hint that found it. Same <li>, same two
+ * lines, same height (measureRow is untouched), so the virtual window maths do not change. The
+ * lists that dial numbers, Recent, Favorites and the queue stay per copy, drawn as before.
+ *
  * Pure UI: it renders song/queue data and calls back into the player for
  * play/queue actions. Local state is only the selected + now-playing song (and each list's
  * roving row).
@@ -159,7 +166,7 @@ const kindSpan = (s) => {
  *        at an edge (listKeyPlan). The key is NOT prevented, so the key router still moves focus.
  * @param {(key:string, rowEl)=>void} [cb.onArtist]  optional (M6): Enter, a click or a tap on an
  *        artist-kind row (an artist, or the BACK_ROW). Never the song sheet; ★ / ＋ do not exist there.
- * @returns {{ renderRows, renderList, renderQueue, getSelectedSong, getList, setNowPlaying, refresh, focusRow, focusQueueRow }}
+ * @returns {{ renderRows, renderList, replaceItem, renderQueue, getSelectedSong, getList, setNowPlaying, refresh, focusRow, focusQueueRow }}
  */
 export function createLibraryUI({ onPlay, onQueue, onRemoveFromQueue, onToggleFavorite, isFavorite, onActivate = null, onQueueActivate = null, onEdge = null, onArtist = null }) {
   const viewport = $("song-list"); // the scroll container (overflow-y: auto, position: relative)
@@ -174,6 +181,8 @@ export function createLibraryUI({ onPlay, onQueue, onRemoveFromQueue, onToggleFa
   let nowPlaying = null;
   let emptyState = null;   // {title, hint} shown when `songs` is empty — see renderWindow
   let closeSet = null;     // Set of the rows that are close matches (marked "≈"), or null
+  let groupRows = false;   // M7: a record with a `group` is drawn as its song (renderRows)
+  let hints = null;        // M7: Map record → the keyword hint its row shows ("from Frozen"), or null
   // Roving tabindex: exactly ONE row is a tab stop, and the arrow keys move which. Without
   // this the 65k-row list was unreachable by keyboard entirely — you could Tab to the search
   // box and every button around it, but never to a song, which on a ten-foot app driven from
@@ -233,22 +242,36 @@ export function createLibraryUI({ onPlay, onQueue, onRemoveFromQueue, onToggleFa
     return li;
   }
 
-  // A row: kind icon · title / artist · [≈] · ★ · ＋. (No song number or songbook chip since Rae
-  // removed them on 2026-11-24 — the search still finds a song by its number.)
+  // Does row item `s` stand for its song (M7)? Only in a song list (groupRows) and only for a
+  // record that has one; a YouTube result or a record outside every song is drawn as itself.
+  const songOf = (s) => (groupRows && s && s.group && typeof s.group === "object" ? s.group : null);
+  // "playing": the copy itself, or — on a row that stands for its song — any copy of that song.
+  const isPlaying = (s) => !!nowPlaying && (s.id === nowPlaying.id || (!!songOf(s) && nowPlaying.group === s.group));
+
+  // A row: kind icon · title / artist · [N copies] · [≈] · ★ · ＋. (No song number or songbook chip
+  // since Rae removed them on 2026-11-24 — the search still finds a song by its number.)
+  // A song row (M7) keeps the same two lines: the song's title (+ its version tag) over its artist
+  // line (+ the keyword hint); the kind icon and the ★ are the picked copy's — favourites stay per copy.
   function makeSongRow(s, i, h) {
     const close = !!closeSet && closeSet.has(s);
+    const g = songOf(s);
+    const copies = g && Array.isArray(g.copies) ? g.copies.length : 0;
     const li = document.createElement("li");
-    li.className = "song" + (close ? " close-match" : "") +
+    li.className = "song" + (close ? " close-match" : "") + (g ? " song-group" : "") +
+      (copies > 1 ? " has-copies" : "") +
       (selectedSong && s.id === selectedSong.id ? " selected" : "") +
-      (nowPlaying && s.id === nowPlaying.id ? " playing" : "");
+      (isPlaying(s) ? " playing" : "");
     li.style.top = `${i * h}px`;
     li.tabIndex = i === focusIndex ? 0 : -1;   // roving tabindex — one stop for the whole list
     li.dataset.index = i;
     li.innerHTML =
       kindSpan(s) +
       `<span class="meta"><span class="title"></span><span class="artist"></span></span>`;
-    li.querySelector(".title").textContent = s.name || "(untitled)";
-    li.querySelector(".artist").textContent = s.artistName || "";
+    if (g) fillSongMeta(li, s, g, copies);
+    else {
+      li.querySelector(".title").textContent = s.name || "(untitled)";
+      li.querySelector(".artist").textContent = s.artistName || "";
+    }
     if (close) {
       // A glyph, not a colour: role="img" is what lets the aria-label name it (§5.19's QR precedent).
       const mark = document.createElement("span");
@@ -290,6 +313,42 @@ export function createLibraryUI({ onPlay, onQueue, onRemoveFromQueue, onToggleFa
       li.onclick = () => { focusIndex = i; selectRow(s); };
     }
     return li;
+  }
+
+  /**
+   * The two lines of a row that stands for song `g` (M7), and its "N copies" chip. Text only
+   * (titles are untrusted): textContent, and elements made one by one — never markup.
+   *   title line : g.title, then a small version tag when g.version ("Copacabana [English Version]")
+   *   artist line: g.artist; with a keyword hint (the row came from a keyword match) the line holds
+   *                the name and the hint as two spans, so a long name ellipsizes and the hint stays
+   *   chip       : "N copies" when the song has two or more, in its own grid track before ≈ / ★
+   */
+  function fillSongMeta(li, s, g, copies) {
+    const doc = li.ownerDocument || document;
+    const span = (cls, text) => {
+      const el = doc.createElement("span");
+      el.className = cls;
+      el.textContent = text;
+      return el;
+    };
+    const title = li.querySelector(".title");
+    title.textContent = g.title || s.name || "(untitled)";
+    if (g.version) {
+      // A real space before the tag, so a screen reader says "Copacabana English Version".
+      if (typeof doc.createTextNode === "function") title.appendChild(doc.createTextNode(" "));
+      title.appendChild(span("ver-tag", g.version));
+    }
+    const artist = li.querySelector(".artist");
+    const hint = hints ? hints.get(s) : "";
+    if (hint) {
+      artist.textContent = "";
+      artist.classList.add("with-hint");
+      artist.appendChild(span("artist-name", g.artist || ""));
+      artist.appendChild(span("kw-hint", hint));
+    } else {
+      artist.textContent = g.artist || "";
+    }
+    if (copies > 1) li.appendChild(span("copies-chip", `${copies.toLocaleString()} copies`));
   }
 
   // Render only the rows visible in the viewport (plus overscan).
@@ -427,14 +486,20 @@ export function createLibraryUI({ onPlay, onQueue, onRemoveFromQueue, onToggleFa
    * Either way: the same row height (measureRow), the same window (viewport + overscan + the
    * roving row), the same roving tabindex and listKeyPlan edges. getList() returns `items`.
    * @param {object[]} items
-   * @param {{rowKind?: "song"|"artist", empty?: {title:string, hint?:string}|null, closeSet?: Set<object>|null}} [o]
-   *        empty: what to say when the list comes back empty · closeSet: the song rows to mark "≈"
+   * @param {{rowKind?: "song"|"artist", empty?: {title:string, hint?:string}|null, closeSet?: Set<object>|null,
+   *          groupRows?: boolean, hints?: Map<object,string>|null}} [o]
+   *        empty: what to say when the list comes back empty · closeSet: the song rows to mark "≈" ·
+   *        groupRows (M7): each record with a `group` stands for its song (see the header) ·
+   *        hints (M7): record → the keyword hint its song row shows
    */
-  function renderRows(items, { rowKind: kind = "song", empty = null, closeSet: marks = null } = {}) {
+  function renderRows(items, { rowKind: kind = "song", empty = null, closeSet: marks = null,
+    groupRows: asSongs = false, hints: rowHints = null } = {}) {
     songs = Array.isArray(items) ? items : [];
     rowKind = kind === "artist" ? "artist" : "song";
     emptyState = empty || null;
     closeSet = rowKind === "song" ? marks : null;
+    groupRows = rowKind === "song" && !!asSongs;
+    hints = groupRows && rowHints instanceof Map && rowHints.size ? rowHints : null;
     focusIndex = 0;          // a new result set starts at the top
     pendingFocus = false;    // …but never steals focus from whatever the user is typing in
     setScrollHeight();
@@ -454,10 +519,28 @@ export function createLibraryUI({ onPlay, onQueue, onRemoveFromQueue, onToggleFa
   /**
    * The pre-M6 entry point, now a thin wrapper: a song list.
    * @param {{title:string, hint?:string}} [empty] what to say when the list comes back empty
-   * @param {{closeSet?: Set<object>}} [opts]  closeSet: the rows to mark "≈" (close matches)
+   * @param {{closeSet?: Set<object>, groupRows?: boolean, hints?: Map<object,string>}} [opts]
+   *        closeSet: the rows to mark "≈" (close matches) · groupRows / hints: see renderRows (M7)
    */
-  function renderList(newSongs, empty, { closeSet: marks = null } = {}) {
-    renderRows(newSongs, { rowKind: "song", empty: empty || null, closeSet: marks });
+  function renderList(newSongs, empty, { closeSet: marks = null, groupRows: asSongs = false, hints: rowHints = null } = {}) {
+    renderRows(newSongs, { rowKind: "song", empty: empty || null, closeSet: marks, groupRows: asSongs, hints: rowHints });
+  }
+
+  /**
+   * Put `next` where `prev` is in the list shown, in place (M7: the copy a song row plays changed
+   * because a copy was chosen in the song sheet). The scroll position, the roving row and focus
+   * stay; the "≈" mark and the keyword hint move with the row. Only the rows on screen are redrawn.
+   * @returns {number} how many rows changed (0: `prev` is not shown, or next is prev)
+   */
+  function replaceItem(prev, next) {
+    if (!prev || !next || prev === next) return 0;
+    let n = 0;
+    for (let i = 0; i < songs.length; i++) if (songs[i] === prev) { songs[i] = next; n++; }
+    if (!n) return 0;
+    if (closeSet && closeSet.has(prev)) { closeSet = new Set(closeSet); closeSet.delete(prev); closeSet.add(next); }
+    if (hints && hints.has(prev)) { hints = new Map(hints); hints.set(next, hints.get(prev)); hints.delete(prev); }
+    renderWindow();
+    return n;
   }
 
   // Re-measure the row height and repaint — when the Songs panel opens (it was display:none,
@@ -479,7 +562,7 @@ export function createLibraryUI({ onPlay, onQueue, onRemoveFromQueue, onToggleFa
       const s = songs[+li.dataset.index];
       if (!s) continue;
       li.classList.toggle("selected", !!selectedSong && s.id === selectedSong.id);
-      li.classList.toggle("playing", !!nowPlaying && s.id === nowPlaying.id);
+      li.classList.toggle("playing", isPlaying(s));
       li.tabIndex = +li.dataset.index === focusIndex ? 0 : -1; // keep the single tab stop honest
                                                               // without a rebuild
     }
@@ -638,6 +721,7 @@ export function createLibraryUI({ onPlay, onQueue, onRemoveFromQueue, onToggleFa
   return {
     renderRows, // M6: songs, artists, or a back row + songs, in the one virtual list
     renderList,
+    replaceItem, // M7: a song row's copy changed in place (a copy chosen in the sheet)
     renderQueue,
     getSelectedSong: () => selectedSong,
     getList: () => songs, // the currently-rendered list (used to skip to the next result)

@@ -157,3 +157,43 @@ test("the seek bar is the footer's sibling inside #stage, not its child", async 
   assert.match(css, /body\.foot-hidden \.seek-track \{ pointer-events: none; \}/);
   assert.match(css, /#stage \{ --seek-h:/, "its thickness is defined where both the footer and the bar can read it");
 });
+
+// M7 (copies and versions): app.js cannot be imported in Node (it boots on load), so its wiring of
+// the songs is pinned by its text: the sheet gets the song's facts, a moved highlight is remembered
+// only for the four acting buttons, the counts are songs, and the phase-2 reload is in place.
+test("app.js wires the songs: sheet facts, the chosen copy, song counts, the in-place reload", async () => {
+  const { readFileSync } = await import("node:fs");
+  const app = readFileSync(new URL("../src/js/app.js", import.meta.url), "utf8");
+  const body = (name) => {
+    const at = app.indexOf(`function ${name}(`);
+    assert.ok(at >= 0, `${name} is defined`);
+    const end = app.indexOf("\n}\n", at);
+    return app.slice(at, end);
+  };
+  const sheet = app.slice(app.indexOf("songSheet = createSongSheet({"), app.indexOf("});", app.indexOf("songSheet = createSongSheet({")));
+  assert.match(sheet, /songInfo: \(s\) => libraryView\.songInfo\(s\)/);
+  assert.match(sheet, /pick: \(g\) => libraryView\.pick\(g\)/);
+  assert.match(sheet, /isFavorite: \(s\) => libraryView\.isFavorite\(s\)/);
+
+  assert.match(app, /const CHOOSING_ACTIONS = new Set\(\["reserve", "next", "now", "favorite"\]\);/);
+  const onAction = body("onSheetAction");
+  const choose = onAction.indexOf("if (moved && CHOOSING_ACTIONS.has(id)) libraryView.chooseCopy(song);");
+  assert.ok(choose > 0, "a moved highlight is remembered");
+  assert.ok(choose > onAction.indexOf('if (mode === "queue")'), "…never for a queue row's sheet");
+  assert.ok(choose < onAction.indexOf("switch (id)"), "…before the action re-renders anything");
+
+  const boot = body("boot");
+  assert.match(boot, /setSongCount\(libraryView\.songCount\(\)\)/, "the status line counts songs");
+  assert.match(boot, /if \(catalog\.phase === 1\) watchForSongs\(\);/, "a phase-1 boot waits for the songs");
+
+  const reload = body("reloadSongList");
+  for (const step of ["await catalog.load();", "libraryView.afterReload();",
+    "reresolveInPlace(queue.list, (id) => catalog.getById(id))", "setSongCount(libraryView.songCount());",
+    'libraryView.rerender($("search").value);', "buildSearchIndex();", "return !!catalog.library;"]) {
+    assert.ok(reload.includes(step), `reloadSongList: ${step}`);
+  }
+  for (const never of ["playNow", "stopSong", "queue.restore", "queue.clear", "advanceQueue", "location.reload"]) {
+    assert.ok(!reload.includes(never), `reloadSongList never calls ${never}: the song plays on, the queue stays`);
+  }
+  assert.match(body("watchForSongs"), /watchForGroupedList\(\{ reload: reloadSongList \}\)/);
+});

@@ -196,6 +196,9 @@ class TestDocument(unittest.TestCase):
             self.assertNotIn("anchor", song)
             self.assertIn(song["plays_first"], song["copies"])
             self.assertEqual(song["plays_first"], sc.plays_first(files, song["copies"]))
+            self.assertEqual(song["copies"], sc.ranked_copies(files, song["copies"]),
+                             "copies are ranked by PLAYS FIRST (M7)")
+            self.assertEqual(song["copies"][0], song["plays_first"])
             for c in song["copies"]:
                 self.assertEqual(files[c]["song"], s_i)
                 seen.append(c)
@@ -625,6 +628,27 @@ class TestPlaysFirst(unittest.TestCase):
         files = [row()] * 6
         self.assertEqual(sc.plays_first(files, [5, 2, 4]), 2)
         self.assertEqual(self.first(row(code=None), row(code=None)), 0)
+
+    def test_ranked_copies_list_every_copy_in_plays_first_order(self):
+        files = [row(), row("audio", "SBB", 5, lyrics="a"), row("midi", "SBA", 9, lyric_lines=3),
+                 row("midi", "SBA", 2, lyric_lines=3), row("midi", "SBC", 1, lyric_lines=3)]
+        self.assertEqual(sc.ranked_copies(files, [0, 4, 3, 2, 1]), [1, 3, 2, 0, 4])   # songbook before lyrics
+        self.assertEqual(sc.ranked_copies(files, [4, 2])[0], sc.plays_first(files, [4, 2]))
+        self.assertEqual(sc.ranked_copies(files, []), [])
+
+    def test_the_built_song_lists_its_copies_ranked(self):
+        # files order puts the SBC copy first; PLAYS FIRST puts the SBA one (songbook order)
+        from song_files import parse_name
+        files = []
+        for name in ("01 - Some Artist - Some Song - SBC.mid", "02 - Some Artist - Some Song - SBA.kar"):
+            f = {"kind": "midi", "filename": name, "song": None, "lyric_lines": 9}
+            f.update(parse_name(name))
+            files.append(f)
+        with tempfile.TemporaryDirectory() as tmp:
+            songs, _artists = sc._group(tmp, files, lambda *a: None)
+        self.assertEqual(len(songs), 1)
+        self.assertEqual(songs[0]["copies"], [1, 0])
+        self.assertEqual(songs[0]["plays_first"], 1)
 
     def test_always_one_of_the_copies(self):
         files = [row("audio", "MY", 1, lyrics="a")] + [row()] * 3

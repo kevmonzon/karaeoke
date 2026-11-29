@@ -6,8 +6,16 @@
  * styles only what song-sheet.js renders into it:
  *
  *   .sheet-head      kind chip · .sheet-meta (.sheet-title, .sheet-artist) — the song row's
- *                    order and type
+ *                    order and type; a song's title carries its .ver-tag, its artist line the
+ *                    .sheet-count ("· 7 copies") (M7)
+ *   .sheet-copies    M7: "Copies", one <button class="copy" aria-pressed> per copy, ranked —
+ *                    .copy-fmt · .copy-main (.copy-num + .copy-first, .copy-artist) · .copy-len
  *   .sheet-actions   one full-width <button data-act> per action, one per line
+ *   .sheet-versions, .sheet-also   M7: "Other versions", "Also sung by" — a <button class="song-link">
+ *                    per song
+ *
+ * Everything is one column in the sheet's own scroll (overlays.css .ov-sheet overflow: auto); no
+ * section scrolls on its own, so the D-pad's geometry (spatial-nav) sees every button where it is.
  *
  * The first action is the primary (brand fill); "Remove" reads as destructive (red border +
  * tint, the label stays full --text like the confirm dialog's .danger); "Cancel" is quiet.
@@ -56,6 +64,90 @@
   -webkit-line-clamp: 2; line-clamp: 2;
 }
 
+/* M7: the song's version tag after its title, and its copy count after its artist line. */
+.sheet-title .ver-tag {
+  margin-inline-start: .3em; padding: 0 .45em; border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--text-muted) 16%, transparent); color: var(--text-muted);
+  font-size: .72em; font-weight: 600; vertical-align: .12em;
+}
+.sheet-count { font-variant-numeric: tabular-nums; }
+
+/* ---- Sections (M7): Copies, Other versions, Also sung by ------------------------------- */
+.sheet-section {
+  flex: none;
+  display: flex; flex-direction: column; gap: var(--s-2);
+  padding: var(--gap) var(--pad) 0;
+}
+.sheet-versions, .sheet-also { padding-bottom: var(--gap); }
+.sheet-section:last-child { padding-bottom: var(--pad); }
+.sheet-sub {
+  margin: 0;
+  color: var(--text-muted);
+  font: 800 var(--t-tiny)/1.2 var(--font-mono); letter-spacing: .1em; text-transform: uppercase;
+}
+.sheet-list { display: flex; flex-direction: column; gap: calc(6 / 16 * var(--u)); }
+
+/* A copy: format · songbook and number (+ "plays first") over its own artist · length. The one
+   the actions act on is aria-pressed: the teal edge and tint the rankings chips use. */
+.sheet-copies button.copy {
+  display: grid; grid-template-columns: calc(3.75 * var(--u)) minmax(0, 1fr) auto;
+  align-items: center; column-gap: var(--s-2);
+  width: 100%; min-width: 0; min-height: var(--hit); margin: 0;
+  padding: calc(6 / 16 * var(--u)) calc(12 / 16 * var(--u));
+  border-radius: var(--radius); border: 1px solid var(--border);
+  background: var(--surface-1); color: var(--text);
+  font-family: inherit; font-size: var(--t-body); line-height: 1.25; text-align: start;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease),
+              transform var(--dur-fast) var(--ease);
+}
+.sheet-copies button.copy[aria-pressed="true"] {
+  border-color: var(--brand-2);
+  background: color-mix(in srgb, var(--brand-2) 18%, transparent);
+  box-shadow: inset 0 0 0 1px var(--brand-2);
+}
+.copy-fmt {
+  color: var(--text-muted);
+  font: 800 var(--t-tiny)/1.2 var(--font-mono); letter-spacing: .06em; text-transform: uppercase;
+}
+.copy-main { display: flex; flex-direction: column; min-width: 0; }
+.copy-line { display: flex; align-items: baseline; gap: var(--s-2); min-width: 0; }
+.copy-num {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.copy-first {
+  flex: none; padding: 0 .5em; border-radius: var(--r-pill);
+  background: var(--brand-2); color: var(--brand-2-ink);
+  font-size: var(--t-tiny); font-weight: 700; line-height: 1.5; white-space: nowrap;
+}
+.copy-artist {
+  color: var(--text-muted); font-size: var(--t-label);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.copy-len {
+  min-width: calc(2.5 * var(--u)); text-align: end;
+  color: var(--text-muted); font-size: var(--t-label); font-variant-numeric: tabular-nums;
+}
+
+/* Another song (a version, another singer): quiet, full width, the title / artist wraps. */
+.sheet-section button.song-link {
+  display: block; width: 100%; min-width: 0; min-height: var(--hit); margin: 0;
+  padding: calc(8 / 16 * var(--u)) calc(12 / 16 * var(--u));
+  border-radius: var(--radius); border: 1px solid var(--border-soft);
+  background: transparent; color: var(--text);
+  font-family: inherit; font-size: var(--t-body); font-weight: 600; line-height: 1.25;
+  text-align: start; overflow-wrap: anywhere;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease),
+              transform var(--dur-fast) var(--ease);
+}
+.song-link .ver-tag {
+  margin-inline-start: .3em; padding: 0 .45em; border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--text-muted) 16%, transparent); color: var(--text-muted);
+  font-size: .8em; font-weight: 600;
+}
+
 /* ---- Actions ------------------------------------------------------------------------- */
 .sheet-actions {
   flex: none;
@@ -97,6 +189,7 @@
     border-color: var(--bad); background: color-mix(in srgb, var(--bad) 28%, transparent);
   }
   .sheet-actions button[data-act="cancel"]:hover { background: var(--surface-1); }
+  .sheet-copies button.copy:hover, .sheet-section button.song-link:hover { border-color: var(--brand-2); }
 }
 
 /* Press feedback, and the D-pad grow overlays.css gives other overlay buttons (the side padding
@@ -104,4 +197,6 @@
 @media (prefers-reduced-motion: no-preference) {
   .sheet-actions button:active { transform: scale(.98); }
   html[data-input="keys"] .sheet-actions button:focus-visible { transform: scale(1.04); }
+  .sheet-copies button.copy:active, .sheet-section button.song-link:active { transform: scale(.98); }
+  html[data-input="keys"] :is(.sheet-copies button.copy, .sheet-section button.song-link):focus-visible { transform: scale(1.03); }
 }

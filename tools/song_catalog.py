@@ -22,7 +22,8 @@ DOCUMENT (format 1; compact JSON: no indentation, separators (",", ":"), ensure_
    "songs":   [{"key", "family", "title", "version", "show", "artist", "artists", "featured",
                 "also", "category", "genre", "other_title", "writers", "copies", "keywords",
                 "plays_first": int}] | null,   # song_groups.group() fields (minus "anchor");
-                                               # copies index "files"; plays_first is one of copies
+                                               # copies index "files", ranked by PLAYS FIRST
+                                               # (M7): copies[0] == plays_first
    "artists": [{"key", "name", "spellings"}] | null,
    "notices": [{"level": "problem" | "note", "path": str, "text": str}]}  # index + pairing + mp4
 
@@ -127,6 +128,12 @@ def plays_first(files: list, copies: list) -> int:
     if not copies:
         raise ValueError("a song with no copies")
     return min(copies, key=lambda c: _plays_first_rank(files[c]) + (c,))
+
+
+def ranked_copies(files: list, copies: list) -> list:
+    """copies (indexes into files) in PLAYS FIRST order: the first plays first (= plays_first()),
+    the song sheet lists the rest in this order (M7)."""
+    return sorted(copies, key=lambda c: _plays_first_rank(files[c]) + (c,))
 
 
 def changed(catalog: dict, index) -> bool:
@@ -313,7 +320,8 @@ def _group(data_dir, files, report) -> tuple:
     songs = []
     for s_i, found in enumerate(result["songs"]):
         song = {k: v for k, v in found.items() if k != "anchor"}
-        song["plays_first"] = plays_first(files, song["copies"])
+        song["copies"] = ranked_copies(files, song["copies"])
+        song["plays_first"] = song["copies"][0]
         for c in song["copies"]:
             files[c]["song"] = s_i
         songs.append(song)

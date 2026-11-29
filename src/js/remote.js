@@ -17,17 +17,32 @@
  * the host is alive is judged with this device's clock only (hostIsLive) — never the server's
  * wall clock, so a phone whose clock is a minute off still works.
  *
- * SONGBOOK: /api/catalog/compact (compact-catalog.js, ~2 MB gzip) adopted into a Catalog, searched
- * with the host's three tiers: the number tier, Catalog.search, and close matches (typos) from the
- * search worker. A song is named to the host as ref { i, code } — row i of the compact list is the
- * host's catalog.songs[i]; the host checks the code and falls back to a code lookup.
- * The Search tab has the TV's All · Artists sub-tabs (2026-11-28): Artists groups the same songbook
- * with the TV's own library-browse.js (via remote-browse.js) and the field filters artist names.
+ * SONGBOOK: /api/catalog/compact (compact-catalog.js, ~1.7 MB gzip; ~3.4 MB with the songs, M7)
+ * adopted into a Catalog, searched with the host's three tiers: the number tier, Catalog.search, and
+ * close matches (typos) from the search worker. A song is named to the host as ref { i, code } — row i
+ * of the compact list is the host's catalog.songs[i]; the host checks the code and falls back to a
+ * code lookup. The Search tab has the TV's All · Artists sub-tabs (2026-11-28): Artists groups the
+ * same songbook with the TV's own library-browse.js (via remote-browse.js) and the field filters
+ * artist names.
+ *
+ * SONGS (song packs M7, "The phone remote groups songs the same way"): when the compact list carries
+ * a grouped catalogue's songs, the phone builds the TV's library from them — song-groups.js
+ * buildGroups() over the adopted records, kept as catalog.library (adopt() clears it; loadSongbook
+ * sets it again) — and lists one row per SONG: the empty field every song in the catalogue's order
+ * (its row shows the copy that plays first here), a typed query searchGroups() (keyword matches
+ * with their hint, "from Frozen"), the close tier mapped to songs. A digits-only query keeps the
+ * per-copy number tier: every number dials that exact copy. Artists counts songs. The song sheet
+ * lists a song's copies (ranked; the copy this phone chose last first — its own createChosenCopies
+ * store, REMOTE_CHOSEN_KEY), and Reserve / Play next / Play now name the SELECTED copy, as ref
+ * { i, code }; "Other versions" and "Also sung by" open those songs' sheets. Without the songs
+ * (phase 1, an older server) the phone lists records exactly as before.
  *
  * NUMBERS: the phone has no number pad and never types onto the karaoke screen (M8's `123` pad and
- * guests' live digits are gone), and it prints no song number — no dial code, no songbook chip.
+ * guests' live digits are gone), and its rows print no song number — no dial code, no songbook chip.
  * Digits typed into the search field still find songs by number (the number tier above). The code
- * still travels inside ref { i, code }: it is how the host checks which song a row means.
+ * still travels inside ref { i, code }: it is how the host checks which song a row means. The one
+ * place numbers show is the song sheet's copies list (M7, the plan's mockup: "MIDI · SBA 05973"),
+ * where they are how a guest tells one copy from another.
  *
  * LYRICS: the host publishes a lyric DOCUMENT for the song it is playing (lyrics-doc.js); the
  * phone fetches it when `songRev` changes and renders it with the host's own engines (stage or
@@ -48,7 +63,11 @@ import { REACTIONS } from "./reactions.js";
 import { stepVolume, stepMelody, adjustLabel, keyText, fmtSemis, stepNudge, fmtMs, nudgeLabel, NUDGE_MAX_MS } from "./remote-adjust.js";
 import { defaultPrefs, readPrefs } from "./remote-prefs.js";
 import { melodyLevel, melodyLevelLabel } from "./music-fx.js";
-import { createArtistBrowse, searchTabOf, songCountLabel, artistRowIndex } from "./remote-browse.js";
+import { createArtistBrowse, searchTabOf, songCountLabel, artistRowIndex, REMOTE_CHOSEN_KEY, songRowOf, songRowText,
+  searchSongRows, rowRecordIndexes, closeSongRows, copyLineText, copyCountLabel, relatedSongs, createSongSheet,
+  songCommand } from "./remote-browse.js";
+import { buildGroups, createChosenCopies } from "./song-groups.js";
+import { UNKNOWN_ARTIST_LABEL } from "./library-browse.js";
 
 const $ = (id) => document.getElementById(id);
 const KIND_ICON = { midi: "🎤", audio: "🎵", video: "🎞️", youtube: "🌐" };
@@ -63,6 +82,11 @@ let prefs = defaultPrefs();
 const catalog = new Catalog();
 let songbook = "loading";  // "loading" | "ready" | "off" (no compact catalogue: control-only)
 let searchClient = null;   // close-match index over catalog.songs (search-client.js)
+// M7: with the songs, catalog.library is the TV's library (buildGroups) and these two are its extras.
+let loose = [];            // records in no song (a malformed catalogue): listed and searched on their own
+let songList = null;       // the empty field's rows: every song, then the loose records (null: no songs)
+// The copy this phone chose last per song plays first here (its own store; song-groups.js).
+const chosen = createChosenCopies({ key: REMOTE_CHOSEN_KEY });
 // --- live host state -------------------------------------------------------
 let room = "";           // the room code we're connected to ("" until the gate is passed)
 let state = null;        // last host view {rev, ts, now, age, queue, settings, songRev, notice}
@@ -162,6 +186,14 @@ async function loadSongbook() {
   // are most of its time, and a phone on a slow CPU should be searchable sooner (plan R31).
   catalog.adopt(r.songs, { deferCodeIndex: true });
   try { performance.mark("songbook:adopted"); } catch (_) {}
+  // M7: a grouped catalogue's songs → the TV's library over these records (row i = record i), kept
+  // where the TV keeps its own (adopt() just cleared it). Phase 1 / an older server: none, as before.
+  catalog.library = r.grouping
+    ? buildGroups({ songs: r.grouping.songs, artists: r.grouping.artists, recordOf: (i) => r.songs[i] })
+    : null;
+  loose = catalog.library ? catalog.songs.filter((s) => !s.group) : [];
+  songList = catalog.library ? (loose.length ? [...catalog.library.groups, ...loose] : catalog.library.groups) : null;
+  try { performance.mark("songbook:grouped"); } catch (_) {}
   setTimeout(() => { try { catalog.ensureCodeIndex(); } catch (_) {} }, 0);
   songbook = "ready";
   try {
@@ -1020,11 +1052,15 @@ function setSearchTab(tab) {
   runSearch(input.value);
 }
 
+// What Artists groups: the songs (M7: counted in songs, as the TV's Artists tab) when the compact
+// list carried them, else the records as before.
+const browseSource = () => catalog.library || catalog.songs;
+
 /** Artists: every artist A→Z with "(Unknown artist)" last, narrowed by the field's words. The
  *  index is built here on the first visit (remote-browse.js), never before. */
 function showArtists(q, fromKey = null) {
   artistShown = null;
-  if (songbook === "ready" && !artistBrowse.ready(catalog.songs)) {
+  if (songbook === "ready" && !artistBrowse.ready(browseSource())) {
     // First visit: grouping ~123k songs into ~20k artists blocks for a moment (measured 1.5 s at
     // 4× CPU). Say so and let the selected tab paint first, then build; a tab switch or a keystroke
     // meanwhile (a newer searchGen) cancels, and the next visit builds instead.
@@ -1033,12 +1069,12 @@ function showArtists(q, fromKey = null) {
     const gen = searchGen;
     requestAnimationFrame(() => setTimeout(() => {
       if (gen !== searchGen || searchTab !== "artists") return;
-      artistBrowse.index(catalog.songs);
+      artistBrowse.index(browseSource());
       showArtists(q, fromKey);
     }, 0));
     return;
   }
-  const rows = songbook === "ready" ? artistBrowse.artists(catalog.songs, q) : [];
+  const rows = songbook === "ready" ? artistBrowse.artists(browseSource(), q) : [];
   results = { q, kind: "artists", rows, close: [], yt: [], looking: false };
   renderResults();
   if (fromKey != null) scrollToRow(artistRowIndex(rows, fromKey));
@@ -1048,7 +1084,7 @@ function showArtists(q, fromKey = null) {
 function openArtist(key, opener) {
   const hadFocus = !!opener && document.activeElement === opener;
   ++searchGen;   // a late close-match or YouTube reply must not draw over this list
-  const { rows } = artistBrowse.artistSongs(catalog.songs, key);
+  const { rows } = artistBrowse.artistSongs(browseSource(), key);
   artistShown = key;
   results = { q: results.q, kind: "artist", rows, close: [], yt: [], looking: false };
   renderResults();
@@ -1086,13 +1122,18 @@ function focusRow(i) {
 // Tiers 1 and 2, as library-view.js searchTiers computes them on the host (mirrored here so the
 // phone does not import the host's list UI): a digits-only query lists every song numbered
 // exactly that (leading zeros ignored, every songbook, in songbook order), then the code-prefix
-// matches; anything else is exactly Catalog.search, in its order.
+// matches — copies, not songs (M7: every number dials that exact copy); anything else is exactly
+// Catalog.search, in its order — or, with the songs (M7), searchGroups() over the songs, then the
+// records in no song. `total` = the exact tier's length before the SEARCH_LIMIT cut.
 function phoneTiers(q) {
   if (/^\d+$/.test(q.trim())) {
     const exact = orderNumberMatches(catalog.lookupCode(normalizeCode(q), "all"), SOURCES);
-    return { rows: mergeTiers(exact, catalog.search(q, SEARCH_LIMIT)), numeric: true };
+    const rows = mergeTiers(exact, catalog.search(q, SEARCH_LIMIT));
+    return { rows, numeric: true, total: rows.length };
   }
-  return { rows: catalog.search(q, SEARCH_LIMIT), numeric: false };
+  if (catalog.library) return { ...searchSongRows(catalog.library, loose, q, SEARCH_LIMIT), numeric: false };
+  const rows = catalog.search(q, SEARCH_LIMIT);
+  return { rows, numeric: false, total: rows.length };
 }
 
 function runSearch(raw) {
@@ -1102,23 +1143,28 @@ function runSearch(raw) {
   if (searchTab === "artists") { showArtists(q); return; }
   // An empty field lists every song, in the TV's order (Rae, 2026-11-25: "list all songs like in
   // main screen" — the host's All tab with no query is catalog.songs itself, §5.37).
+  // With the songs (M7): one row per song, in the catalogue's order (the TV's All tab since M7).
   if (!q) {
-    results = { q, kind: "songs", rows: songbook === "ready" ? catalog.songs : [], close: [], yt: [], looking: false };
+    results = { q, kind: "songs", rows: songbook === "ready" ? (songList || catalog.songs) : [], close: [], yt: [], looking: false };
     renderResults();
     return;
   }
   const tiers = phoneTiers(q);
   const rows = tiers.rows.slice(0, SEARCH_LIMIT);
   // Tier 3 — close matches (typos), only for a short exact tier and a word of 4+ letters.
-  const wantClose = !tiers.numeric && tiers.rows.length < FUZZY_BELOW && !!searchClient && searchClient.ready
+  const wantClose = !tiers.numeric && tiers.total < FUZZY_BELOW && !!searchClient && searchClient.ready
     && tokenize(q).some((t) => t.length >= 4);
   results = { q, kind: "songs", rows, close: [], yt: [], looking: wantClose && !rows.length };
   renderResults();
   if (wantClose) {
     const songs = catalog.songs;
-    searchClient.query(q, { exclude: tiers.rows.map((s) => s.i) }).then((hits) => {
-      if (gen !== searchGen || catalog.songs !== songs) return;   // the query (or the songbook) moved on
-      results.close = (hits || []).map((h) => songs[h.i]).filter(Boolean).slice(0, MAX_CLOSE);
+    const library = catalog.library;
+    // The close index is per record (copy); with the songs each hit stands for its song, once, and
+    // a song the exact tier already lists is skipped (its copies are excluded up front).
+    searchClient.query(q, { exclude: rowRecordIndexes(tiers.rows) }).then((hits) => {
+      if (gen !== searchGen || catalog.songs !== songs || catalog.library !== library) return;   // the query (or the songbook) moved on
+      const recs = (hits || []).map((h) => songs[h.i]).filter(Boolean);
+      results.close = library ? closeSongRows(recs, tiers.rows, MAX_CLOSE) : recs.slice(0, MAX_CLOSE);
       results.looking = false;
       renderResults();
     }).catch(() => { if (gen === searchGen) { results.looking = false; renderResults(); } });
@@ -1181,7 +1227,10 @@ function vItem(i) {
   return [yt[i - close.length], "song"];
 }
 function makeRow(item, how) {
-  return how === "artist" || how === "back" ? artistRow(item, how === "back") : songRow(item, how === "close");
+  if (how === "artist" || how === "back") return artistRow(item, how === "back");
+  // A song (M7: a group, or a search match with its hint) or a record (a copy, a YouTube result).
+  const song = songRowOf(item);
+  return song ? groupRow(song, how === "close") : songRow(item, how === "close");
 }
 
 /** The window of rows [first, last] that is on screen, for n rows of height h. Pure. */
@@ -1255,22 +1304,61 @@ function songRow(s, close) {
   const meta = el("span", "meta");
   meta.append(el("span", "t", s.name || "(untitled)"), el("span", "a", s.artistName || ""));
   b.append(icon, meta);
-  if (close) {
-    // A glyph, not a colour: role="img" is what lets the aria-label name it.
-    const mark = el("span", "close-mark", "≈");
-    mark.setAttribute("role", "img");
-    mark.setAttribute("aria-label", "close match");
-    mark.title = "Close match";
-    b.appendChild(mark);
-  }
+  if (close) b.appendChild(closeMark());
   b.onclick = () => openSheet(s, b);
   li.appendChild(b);
   return li;
 }
 
+// A glyph, not a colour: role="img" is what lets the aria-label name it.
+function closeMark() {
+  const mark = el("span", "close-mark", "≈");
+  mark.setAttribute("role", "img");
+  mark.setAttribute("aria-label", "close match");
+  mark.title = "Close match";
+  return mark;
+}
+
+// A song row (M7): the song row's box — kind icon (of the copy that plays first here) · the title
+// with its version tag over the artist line and the keyword hint ("from Frozen") · "N copies" when
+// it has 2+, [≈]. Same two lines as a record row, so the one measured height places every row.
+function groupRow({ group, hint }, close) {
+  const text = songRowText(group, hint);
+  const first = chosen.pick(group);
+  const li = document.createElement("li");
+  li.className = "song song-group" + (close ? " close-match" : "");
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "song-btn";
+  b.setAttribute("aria-haspopup", "dialog");
+  const icon = el("span", "kind", KIND_ICON[first && first.kind] || "🎵");
+  const meta = el("span", "meta");
+  const t = el("span", "t", text.title || "(untitled)");
+  if (text.version) t.append(" ", el("span", "vtag", text.version));
+  const a = el("span", "a", text.artist);
+  if (text.hint) a.append(text.artist ? " · " : "", el("span", "hint", text.hint));
+  meta.append(t, a);
+  b.append(icon, meta);
+  if (text.copies || close) {
+    const side = el("span", "side");
+    if (text.copies) side.appendChild(el("span", "copies", text.copies));
+    if (close) side.appendChild(closeMark());
+    b.appendChild(side);
+  }
+  b.onclick = () => openSheet(group, b);
+  li.appendChild(b);
+  return li;
+}
+
 // --- the song sheet: Reserve / Play next / Play now ---------------------------------------
-let sheetSong = null;
+// M7: a song with 2+ copies lists them (ranked: the copy that plays first here on top); a tap moves
+// the selection and the three actions name THAT copy (remote-browse.js createSongSheet decides which
+// copy, and remembers a moved choice). "Other versions" / "Also sung by" re-show the sheet for that
+// song. A record in no song (phase 1, YouTube) shows as before: no copies, no links.
+let sheetSong = null;      // the selected copy (a record) while the sheet is open, else null
 let sheetOpener = null;
+const songSheet = createSongSheet({ chosen });
+let copyButtons = [];      // [button, its copy] of the copies list on screen
 
 function wireSheet() {
   $("sheet-reserve").onclick = () => sheetAct("enqueue");
@@ -1281,17 +1369,104 @@ function wireSheet() {
   $("sheet").addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); closeSheet(); } });
 }
 
-function openSheet(song, opener) {
-  sheetSong = song;
+/** Open the sheet for a list item — a song (group or search match) or a record. `opener` = the
+ *  tapped row's button, focused again when the sheet closes. */
+function openSheet(item, opener) {
   sheetOpener = opener || null;
-  $("sheet-kind").textContent = KIND_ICON[song.kind] || "🎵";
-  $("sheet-title").textContent = song.name || "(untitled)";
-  // No song number and no songbook (Rae, 2026-11-24) — as on the TV's own sheet.
-  $("sheet-artist").textContent = song.artistName || "";
-  renderSheet();
+  showSheetFor(item);
   $("sheet").hidden = false;
   document.body.classList.add("sheet-open");
   $("sheet-reserve").focus();
+}
+
+// Draw the sheet for `item` (also a related song tapped inside an open sheet: its opener stays).
+function showSheetFor(item) {
+  const st = songSheet.open(item);
+  sheetSong = st.selected;
+  const group = st.group;
+  const s = st.selected || {};
+  const title = $("sheet-title");
+  title.textContent = (group ? group.title : s.name) || "(untitled)";
+  if (group && group.version) title.append(" ", el("span", "vtag", group.version));
+  // The song's artist line, and how many copies it has (the plan's sheet: "Whitney Houston · 7
+  // copies"). The rows of a song print no numbers; the copies list below does.
+  $("sheet-artist").textContent = group
+    ? [group.artist, st.copies.length >= 2 ? copyCountLabel(st.copies.length) : ""].filter(Boolean).join(" · ")
+    : (s.artistName || "");
+  drawCopies(st);
+  const { versions, also } = relatedSongs(catalog.library, group);
+  // A version by its tag ("English Version"), the plain song by its title; a singer by name.
+  drawRelated("sheet-versions", versions, (g) => [g.version || g.title, ""]);
+  drawRelated("sheet-also", also, (g) => [g.artist || UNKNOWN_ARTIST_LABEL, g.version]);
+  $("sheet-body").hidden = $("sheet-copies").hidden && $("sheet-versions").hidden && $("sheet-also").hidden;
+  $("sheet-body").scrollTop = 0;
+  renderSheet();
+}
+
+// The copies list, 2+ copies only: format · songbook + number (· the artist as written, when it is
+// not the song's) · "plays first" on the first. aria-pressed marks the selected copy.
+function drawCopies(st) {
+  const ul = $("sheet-copy-list");
+  ul.replaceChildren();
+  copyButtons = [];
+  const many = !!st.group && st.copies.length >= 2;
+  $("sheet-copies").hidden = !many;
+  if (!many) { syncSheetKind(); return; }
+  st.copies.forEach((rec, n) => {
+    const text = copyLineText(rec, st.group);
+    const li = document.createElement("li");
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "copy-btn";
+    const fmt = el("span", "copy-fmt", text.format || "—");
+    const what = el("span", "copy-what");
+    what.append(el("span", "copy-num", text.number || "(no number)"));
+    if (text.artist) what.append(el("span", "copy-artist", text.artist));
+    b.append(fmt, what);
+    if (n === 0) b.appendChild(el("span", "copy-first", "plays first"));
+    b.onclick = () => { songSheet.select(rec); sheetSong = songSheet.state.selected; markCopies(); };
+    copyButtons.push([b, rec]);
+    li.appendChild(b);
+    ul.appendChild(li);
+  });
+  markCopies();
+}
+
+// Move the highlight (no redraw: the tapped copy keeps focus) and the header's kind icon.
+function markCopies() {
+  for (const [b, rec] of copyButtons) {
+    const on = rec === sheetSong;
+    b.classList.toggle("selected", on);
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+  }
+  syncSheetKind();
+}
+
+function syncSheetKind() {
+  $("sheet-kind").textContent = KIND_ICON[sheetSong && sheetSong.kind] || "🎵";
+}
+
+// "Other versions" / "Also sung by": one button per song — `label(g)` gives [main text, version tag]
+// — that re-shows the sheet for it (focus goes to Reserve: the tapped entry is redrawn away).
+function drawRelated(id, groups, label) {
+  const sec = $(id);
+  const ul = sec.querySelector("ul");
+  ul.replaceChildren();
+  sec.hidden = !groups.length;
+  for (const g of groups) {
+    const [main, tag] = label(g);
+    const li = document.createElement("li");
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "rel-btn";
+    const t = el("span", "rel-t", main || "");
+    if (tag) t.append(main ? " " : "", el("span", "vtag", tag));
+    b.append(t);
+    if (g.copies.length >= 2) b.append(el("span", "copies", copyCountLabel(g.copies.length)));
+    b.onclick = () => { showSheetFor(g); $("sheet-reserve").focus(); };
+    li.appendChild(b);
+    ul.appendChild(li);
+  }
 }
 
 function closeSheet() {
@@ -1311,17 +1486,12 @@ function renderSheet() {
   $("sheet-now").hidden = !canPlayNow();
 }
 
+// The selected copy (and, when the guest moved the selection, it is remembered as this phone's
+// choice for the song) — named to the host by its own row: ref { i, code } (songCommand).
 function sheetAct(type) {
-  const s = sheetSong;
+  const s = sheetSong ? songSheet.act() : null;
   closeSheet();
   if (s) requestSong(type, s);
-}
-
-// The command naming a song to the host: a library song by its compact row (the host checks the
-// code, then falls back to the code + songbook), a YouTube result by its video id.
-function songCommand(type, s) {
-  if (s.kind === "youtube") return { type, kind: "youtube", videoId: s.videoId || "", name: s.name || "", artist: s.artistName || "" };
-  return { type, ref: { i: s.i, code: s.code }, source: s.source || "", name: s.name || "", artist: s.artistName || "", kind: s.kind };
 }
 
 // The mirror shape of a queued song, for the optimistic overlay (reconciled by ref.i, else id).

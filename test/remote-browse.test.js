@@ -130,5 +130,8 @@ test("the phone page wires All · Artists (structure only: remote.js boots a DOM
   assert.match(js, /\$\("r-yt"\)\.hidden = t === "artists"/, "no YouTube on Artists");
   // The TV's grouping, imported — never a second copy that could drift from the TV's Artists tab.
   assert.match(mod, /from "\.\/library-browse\.js"/);
+  // M7: the songs are the TV's too — song-groups.js's search, artists-in-songs and ranking, imported.
+  assert.match(mod, /import \{ groupArtistIndex, groupsByArtist, searchGroups \} from "\.\/song-groups\.js"/);
+  assert.doesNotMatch(mod, /localStorage/, "storage only through the createChosenCopies() it is handed");
   assert.doesNotMatch(mod, /library-ui|library-view|document\.|window\./, "pure: no host list UI, no DOM");
 });

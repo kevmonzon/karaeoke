@@ -572,7 +572,9 @@ test("host disallow flags are mirrored but not guest-settable", () => {
 });
 
 // --- the phone page (structure only: remote.js boots a DOM on import) ----------------------------
-test("the phone has no number pad and prints no song numbers", () => {
+// Song packs M7: the one place a number shows is the song sheet's copies list ("MIDI · SBA 05973",
+// the plan's mockup), where it tells one copy of a song from another — never a row.
+test("the phone has no number pad and its rows print no song numbers", () => {
   const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
   const html = read("../src/remote.html");
   const js = read("../src/js/remote.js");
@@ -586,6 +588,10 @@ test("the phone has no number pad and prints no song numbers", () => {
   assert.doesNotMatch(css, /\.numpad|\.pad-toggle|\.src-chip|\.song \.code|\.song \.num\b/);
   // The number tier stays: digits typed into the field still find songs by number.
   assert.match(js, /orderNumberMatches\(catalog\.lookupCode\(normalizeCode\(q\), "all"\), SOURCES\)/);
+  // M7: numbers reach the screen only through the sheet's copies list.
+  assert.equal(js.split("copyLineText(").length - 1, 1, "one caller: drawCopies");
+  assert.ok(js.indexOf("copyLineText(") > js.indexOf("function drawCopies("), "inside the sheet's copies list");
+  assert.doesNotMatch(js, /copyNumber\(/, "remote.js never formats a number itself");
 });
 
 // --- R13 (review, 2026-11-24): a host request that never settles must not stop the loop --------

@@ -45,7 +45,7 @@ import { createDurationHints } from "./duration-hints.js";
 import { createScorePresentation, SCORE_CARD_MS } from "./score-presentation.js";
 import { createQueue } from "./queue.js";
 import { createSession } from "./session.js";
-import { createLibraryView, enterDecision } from "./library-view.js";
+import { createLibraryView, enterDecision, watchForGroupedList, reresolveInPlace } from "./library-view.js";
 import { createRankings } from "./rankings.js";
 import { createSearchClient } from "./search-client.js";
 import { createRemoteGlue } from "./remote-glue.js";
@@ -228,7 +228,13 @@ async function boot() {
   });
   // The one "what do you want to do with this song?" sheet. It only renders and reports the
   // choice; onSheetAction carries it out (the queue, the player and the overlays are ours).
-  songSheet = createSongSheet({ el: $("ov-song"), onAction: onSheetAction });
+  // M7: a copy of a song shows the song's copies, versions and other singers (library-view).
+  songSheet = createSongSheet({
+    el: $("ov-song"), onAction: onSheetAction,
+    songInfo: (s) => libraryView.songInfo(s),
+    pick: (g) => libraryView.pick(g),
+    isFavorite: (s) => libraryView.isFavorite(s),
+  });
   titleCard = createTitleCard({ el: $("title-card") });   // the videoke-style intro card (Rae, 2026-11-24)
   settingsUI = createSettingsUI({
     settings, mic, onToggleMic: toggleMic, onCalibrate: openCalibration, onEraseAll: eraseAllData,
@@ -275,8 +281,8 @@ async function boot() {
   applyMusicFx();
 
   try {
-    const n = await loadSongList();
-    setSongCount(n);
+    await loadSongList();
+    setSongCount(libraryView.songCount());   // M7: songs, not files, once the catalogue has them
     durations.load(); // learned song lengths → queue ETA on the phones
     // "Tonight's recap" was removed (Rae, 2026-11-24): forget its stored log once.
     try { localStorage.removeItem("karaeoke.recap.v1"); } catch { /* storage blocked */ }
@@ -290,6 +296,8 @@ async function boot() {
     // Its own task, not awaited: the hand-off copies every title + artist, and should not
     // lengthen the task that paints the list. Close matches start once the index is ready.
     setTimeout(buildSearchIndex, 0);
+    // M7 (A7): a list from the build's first phase (files only) — the songs follow in place.
+    if (catalog.phase === 1) watchForSongs();
   } catch (e) {
     setStatus("Could not load the song list. Rebuild it in Settings → Library.", { error: true });
     console.error(e);
@@ -1628,12 +1636,18 @@ function resolveQueueIndex(index, id) {
   return best;
 }
 
-function onSheetAction(id, song, { mode, index } = {}) {
+// The actions that remember a copy chosen in the sheet (M7) — never Cancel.
+const CHOOSING_ACTIONS = new Set(["reserve", "next", "now", "favorite"]);
+
+function onSheetAction(id, song, { mode, index, moved = false } = {}) {
   // Close first: overlays-dom hands focus back to the row (the opener) before the action
   // re-renders anything, so the list's own focus restore follows the song from there.
   closeOverlay("song");
   if (!song) return;
   if (mode === "queue") { queueSheetAction(id, song, index); return; }
+  // M7: the highlight was moved to this copy and then acted on: it plays first from now on, and a
+  // song row on screen shows it (in place). A sheet acted on as it opened records nothing.
+  if (moved && CHOOSING_ACTIONS.has(id)) libraryView.chooseCopy(song);
   // Reserve and Play next write their toast BEFORE acting: with nothing playing they start the
   // song at once, and anything the play path says (an error) should then win.
   switch (id) {
@@ -2918,6 +2932,37 @@ async function loadSongList() {
   setStatus("Building the song list…");
   if (!(await waitForSongList())) throw new Error("the song list was not built");
   return await catalog.load();
+}
+
+// M7 (A7): the TV booted on the build's first phase (one row per file). Wait for the phase-2 list
+// (library-view watchForGroupedList: GET /api/library/status every 3 s, giving up after a minute
+// of unreadable answers or when no build will write one), then reload it IN PLACE.
+let songsWatch = null;
+function watchForSongs() {
+  if (songsWatch && songsWatch.running) return;
+  songsWatch = watchForGroupedList({ reload: reloadSongList });
+}
+
+/**
+ * Load the song list again without a page reload (A7): the playing song carries on untouched
+ * (`current` keeps its record; its engine never hears of this), every queued song stays where it
+ * is — re-resolved by id, one whose id is gone keeps its old record — and favourites, recent and
+ * the session are kept by id already. Then the close-match index, the active view and the counts.
+ * @returns {Promise<boolean>} true when the list now has its songs (catalog.library)
+ */
+async function reloadSongList() {
+  await catalog.load();
+  libraryView.afterReload();          // YouTube records resolve again (load() cleared the ids)
+  if (reresolveInPlace(queue.list, (id) => catalog.getById(id))) {
+    renderQueueView();                // queue.onChange's work, minus the mutation it reacts to
+    saveSession();
+    if (remoteHost) remoteHost.push();
+  }
+  if (current) lib.setNowPlaying(current);
+  setSongCount(libraryView.songCount());
+  libraryView.rerender($("search").value);
+  buildSearchIndex();                 // the index speaks in catalog.songs indexes: build it anew
+  return !!catalog.library;
 }
 
 // The close-match index over every title + artist (search-client.js). Never awaited: the

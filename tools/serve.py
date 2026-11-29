@@ -811,10 +811,15 @@ def _sse_serve(slot, code, role, write, peer_closed=lambda: False) -> None:
 
 # The compact phone catalogue: one row per song in the host's catalog.songs order, the
 # repeated strings (source tag, kind, language) as dictionary indices, gzip on the wire.
-# Made from DATA_DIR/song-catalog.json (_compact_song_rows, song packs M5).
+# Made from DATA_DIR/song-catalog.json (_compact_song_rows, song packs M5). Since M7 a grouped
+# (phase 2) catalogue also carries its songs — the copies of one song, as row indices — and
+# its artists, so the phone lists songs as the TV does ("songs", "song_cols", "artists").
 _COMPACT_SOURCES = ("", "SBA", "SBB", "SBC", "MIDI")
 _COMPACT_KINDS = ("midi", "video", "audio")
 _COMPACT_COLS = ("code", "name", "artist", "source", "kind", "lang")
+_COMPACT_SONG_COLS = ("title", "artist", "version", "show", "family", "artists", "featured",
+                      "keywords", "copies")
+_COMPACT_SONG_TEXT = ("title", "artist", "version", "show", "family")
 _compact_lock = threading.Lock()   # one build at a time: two phones must not both parse 24 MB
 _compact_cache = None              # (file key, identity body, gzip body, etag)
 
@@ -832,16 +837,22 @@ def _compact_song_rows(doc) -> dict:
     Rows in doc["files"] order, one per entry catalog.js load() makes a record of, each
     [code ("" for none), name, artistName, sourceIdx, kindIdx, langIdx] with the dictionaries of
     format v1, so compact-catalog.js decodes it unchanged. A document that is not one (None when
-    the file is missing or unreadable) gives the body of an empty library."""
+    the file is missing or unreadable) gives the body of an empty library.
+
+    M7: when doc["songs"] is a list (phase 2) the body also has "song_cols", "songs" and
+    "artists" (_compact_songs); otherwise none of the three, so a phase-1 body is exactly the
+    body of before. "v" stays 1: a phone from before M7 ignores the keys it does not know."""
     sources = list(_COMPACT_SOURCES)
     src_ix = {s: i for i, s in enumerate(sources)}
     langs = [""]
     lang_ix = {"": 0}
     rows = []
+    row_of = {}                       # index in doc["files"] -> its row (the songs' copies)
     files = doc.get("files") if isinstance(doc, dict) else None
-    for f in files if isinstance(files, list) else ():
+    for fi, f in enumerate(files if isinstance(files, list) else ()):
         if not _compact_song_file(f):
             continue
+        row_of[fi] = len(rows)
         src = f.get("source")
         src = src if isinstance(src, str) else ""
         si = src_ix.get(src)
@@ -861,8 +872,61 @@ def _compact_song_rows(doc) -> dict:
                      "" if name is None else str(name),
                      "" if artist is None else str(artist),
                      si, _COMPACT_KINDS.index(f["kind"]), li])
-    return {"v": 1, "sources": sources, "kinds": list(_COMPACT_KINDS), "langs": langs,
+    body = {"v": 1, "sources": sources, "kinds": list(_COMPACT_KINDS), "langs": langs,
             "cols": list(_COMPACT_COLS), "rows": rows}
+    if isinstance(doc, dict) and isinstance(doc.get("songs"), list):
+        body.update(_compact_songs(doc["songs"], doc.get("artists"), row_of))
+    return body
+
+
+def _compact_int_refs(refs, limit=None) -> list:
+    """The ints >= 0 of refs (and < limit when given), in order; anything else is skipped (a
+    bool is not an int here: JSON true is no index)."""
+    if not isinstance(refs, list):
+        return []
+    return [r for r in refs if type(r) is int and r >= 0 and (limit is None or r < limit)]
+
+
+def _compact_text(v) -> str:
+    """A song's text field as song-groups.js reads it: a string as is, none as "", else str()."""
+    return v if isinstance(v, str) else "" if v is None else str(v)
+
+
+def _compact_songs(songs: list, artists, row_of: dict) -> dict:
+    """Pure: the songs part of the compact body (M7) — {"song_cols", "songs", "artists"}.
+    One row per song, in the document's order, of the columns _COMPACT_SONG_COLS:
+      title, artist, version, show, family   text ("" when missing; not a string -> str())
+      artists, featured   indexes into "artists" (= the document's, same order): ints in range
+      keywords            the song's keywords (strings; empty or other values skipped)
+      copies              ROW indexes: each copy (a "files" index) mapped to its row, in the
+                          document's ranked order (copies[0] plays first); a copy that is no row
+                          (an entry the host does not list, a bad ref) is dropped
+    A song that is not an object, or is left with no copy, is OMITTED: the host's
+    song-groups.js buildGroups() drops the same songs (it keeps only songs with a record), so
+    the phone's songs are the host's, in the same order. "artists" keeps every position of the
+    document's list as [key, name] (a malformed entry -> ["", ""]) so the indexes stay valid;
+    the spellings are left out (the phone matches artist names only)."""
+    artist_rows = []
+    for a in artists if isinstance(artists, list) else ():
+        if isinstance(a, dict):
+            artist_rows.append([_compact_text(a.get("key")), _compact_text(a.get("name"))])
+        else:
+            artist_rows.append(["", ""])
+    n_artists = len(artist_rows)
+    out = []
+    for s in songs:
+        if not isinstance(s, dict):
+            continue
+        copies = [row_of[c] for c in _compact_int_refs(s.get("copies")) if c in row_of]
+        if not copies:
+            continue
+        keywords = s.get("keywords")
+        out.append([_compact_text(s.get(k)) for k in _COMPACT_SONG_TEXT]
+                   + [_compact_int_refs(s.get("artists"), n_artists),
+                      _compact_int_refs(s.get("featured"), n_artists),
+                      [k for k in keywords if isinstance(k, str) and k] if isinstance(keywords, list) else [],
+                      copies])
+    return {"song_cols": list(_COMPACT_SONG_COLS), "songs": out, "artists": artist_rows}
 
 
 def _load_song_catalog_doc(path):
@@ -885,8 +949,10 @@ def _compact_file_key(path):
 def _compact_catalog() -> tuple:
     """(identity_body, gzip_body, etag) for GET /api/catalog/compact, cached until
     DATA_DIR/song-catalog.json changes (size + mtime_ns). The ETag hashes the body, so an
-    unchanged library keeps its ETag across restarts (and across the catalog's phase 1 -> 2
-    rewrite, which changes no row) and a phone's cached copy stays valid."""
+    unchanged library keeps its ETag across restarts and a phone's cached copy stays valid.
+    The catalog's phase 1 -> 2 rewrite changes no row but adds the songs (M7), so the body and
+    its ETag change then: a phone that loaded phase 1 downloads the list once more and gets
+    the songs; phase 2 rewrites of an unchanged library keep the ETag."""
     global _compact_cache
     path = _song_catalog_path()
     key = _compact_file_key(path)

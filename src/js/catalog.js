@@ -13,6 +13,8 @@
  * data/songs/, or "".
  */
 
+import { buildGroups } from "./song-groups.js";
+
 // Above this many matches, skip the relevance sort and return in catalog order — keeps a
 // broad single-word query (thousands of hits) snappy per keystroke. Narrow (multi-token)
 // queries — the ones ranking actually helps — are well under this.
@@ -60,17 +62,21 @@ export class Catalog {
     this.bySourceCode = new Map(); // `${source}:${code}` → every record, catalogue order
     this._byCodeAll = new Map();   // code → every record of every source, catalogue order
     this._codeIndexPending = false; // adopt(…, {deferCodeIndex}) left the three code maps unbuilt
-    this.groups = null;      // song-catalog.json "songs" (null before its phase 2), for M7
+    this.groups = null;      // song-catalog.json "songs" as loaded (null before its phase 2)
     this.artists = null;     // song-catalog.json "artists" (null before its phase 2)
     this.sources = null;     // song-catalog.json "sources" (the packs and data/songs/)
+    this.phase = null;       // song-catalog.json "phase": 1 (files only) or 2 (grouped)
+    /** M7: buildGroups() over this.songs (song-groups.js) — the songs with their copies, ranked —
+     *  or null before phase 2. Each record of a song carries `record.group`. */
+    this.library = null;
   }
 
   /**
    * Load the song catalog document (song packs M5) and index it. Required: a failed fetch throws
    * (a 404 — the server has not built it yet — as an Error with `status` 404). One record per
    * usable entry of doc.files, in order (see fileRecord); the first record keeps an id that two
-   * records share (a valid document never has two). Keeps the document's groups, artists and
-   * sources for the song views (M7): the list is still one row per file.
+   * records share (a valid document never has two). Keeps the document's groups, artists, sources
+   * and phase, and (phase 2) builds `library` — the songs with their copies (song-groups.js, M7).
    * @returns total number of songs loaded.
    */
   async load(url = "/song-catalog.json") {
@@ -90,9 +96,11 @@ export class Catalog {
     this.byId.clear();
     this._clearCodeIndex();
     this._codeIndexPending = false;
-    for (const f of doc.files) {
-      const s = fileRecord(f);
+    const recordAt = new Map();   // index in doc.files → its record (an unusable entry has none)
+    for (let fi = 0; fi < doc.files.length; fi++) {
+      const s = fileRecord(doc.files[fi]);
       if (!s) continue;
+      recordAt.set(fi, s);
       if (this.byId.has(s.id)) {
         let n = 2;
         while (this.byId.has(`${s.id}#${n}`)) n++;
@@ -105,6 +113,11 @@ export class Catalog {
     this.groups = doc.songs ?? null;
     this.artists = doc.artists ?? null;
     this.sources = doc.sources;
+    this.phase = doc.phase ?? null;
+    this.library = Array.isArray(doc.songs)
+      ? buildGroups({ songs: doc.songs, artists: Array.isArray(doc.artists) ? doc.artists : [],
+        recordOf: (fi) => recordAt.get(fi) })
+      : null;
     return this.songs.length;
   }
 
@@ -123,6 +136,7 @@ export class Catalog {
    */
   adopt(songs, { deferCodeIndex = false } = {}) {
     this.songs = Array.isArray(songs) ? songs.filter((s) => s && typeof s === "object") : [];
+    this.library = null;     // M7: the caller (the phone) builds the songs for these records itself
     this.byCode.clear();
     this.byId.clear();
     this._clearCodeIndex();

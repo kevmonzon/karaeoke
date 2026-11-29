@@ -185,6 +185,26 @@ body.audio-mode.midi-mode .midi-mixer { display: none; }
 /* A close-match row gets one more track, for its "≈" before the ★. */
 .song.close-match { grid-template-columns: var(--song-lead) 1fr auto auto auto; }
 .song .close-mark { color: var(--muted); font-size: var(--t-body); font-weight: 700; line-height: 1; }
+/* A row that stands for a song (M7, library-ui groupRows): the same two lines and the same height.
+   The title line carries the version tag; the artist line can carry the keyword hint that found it
+   (the name ellipsizes, the hint stays); a song with 2+ copies gets a "N copies" chip in one more
+   track before the ≈ / ★ (so a close-match song row has two more). */
+.song.has-copies { grid-template-columns: var(--song-lead) 1fr auto auto auto; }
+.song.has-copies.close-match { grid-template-columns: var(--song-lead) 1fr auto auto auto auto; }
+.song .ver-tag {
+  margin-inline-start: .3em; padding: 0 .45em; border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--text-muted) 16%, transparent); color: var(--text-muted);
+  font-size: .8em; font-weight: 600;
+}
+.song .artist.with-hint { display: flex; align-items: baseline; gap: .5em; }
+.song .artist-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.song .kw-hint { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; color: var(--accent-2); font-style: italic; }
+.song .copies-chip {
+  padding: calc(3 / 16 * var(--u)) calc(7 / 16 * var(--u)); border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--brand-2) 16%, transparent); color: var(--text);
+  font-size: var(--t-tiny); font-weight: 700; line-height: 1.2; white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 button.add {
   background: var(--surface-2); border: 1px solid var(--border); color: var(--text);
   width: calc(28 / 16 * var(--u)); height: calc(28 / 16 * var(--u));

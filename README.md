@@ -300,12 +300,18 @@ number).
   1. **A number** (digits only) lists every song with exactly that number in **every songbook** —
      SBA, then SBB, SBC and MIDI (leading zeros don't matter: `00123` finds 123) — then the
      numbers that start with it.
-  2. **Exact matches** — every word you typed found in the title, artist or language.
+  2. **Exact matches** — one row per song: every word you typed found in its title, version or
+     artist (those first), or in one of its copies' names, its songbook or language, or the song's
+     **keywords** — its show, other titles, genre, writers. A song found through a keyword says why
+     in small type under its title, e.g. *Idina Menzel · from Frozen*.
   3. **Close matches**, marked **≈** — words a typo or two away (`barcelna` → Barcelona). They are
      looked for only when the exact list is short and a word has 4+ letters, and always come after
      the exact ones (⚙ → Songs & search → Search → **Also show close matches (typos)**).
-- Rows show the **title and artist** only — no song numbers on screen. Typing a number still finds
-  the song.
+- Rows show the **title and artist** only — no song numbers on the rows. Typing a number still finds
+  the song (the number lists that exact copy).
+- **One song, one row.** The same song in several songbooks, or as MIDI and as audio, is one row
+  with an **N copies** chip. A version (Acoustic, Live, Tagalog …) is a song of its own, its version
+  tagged after the title, right after the plain song.
 - **Enter** in the search box takes the top row: by default it **reserves** it while a song is
   playing and **plays it at once** when the stage is idle (⚙ → Songs & search → Search → **Enter in
   search**: also *Always reserve* or *Always play now*).
@@ -320,6 +326,13 @@ number).
   queue), **Play next** (first in the queue), **Play now**, **★ Favorite**, **Cancel**. A
   double-click does *not* play — Play now is one tap in the sheet. The row's own **★** and **＋**
   still act directly.
+- **Copies.** For a song with several copies the sheet lists them — format (MIDI / Audio / Video),
+  songbook and number, length — best first: not broken, a real recording before MIDI, then songbook
+  order, lyrics, the lowest number. The first is marked **plays first**. Pick another (↑ from
+  Reserve on a remote) and Reserve, Play next, Play now and Favorite use **that copy**; it then plays
+  first for this song in this browser from now on. The sheet also lists **Other versions** of the
+  song and **Also sung by** (the same title by other artists); pick one to open it. The queue,
+  favourites, scores and play counts are kept per copy.
 - **The queue** is the last tab of Songs — **All · Artists · Rankings · Queue**, with the number of
   waiting songs on the tab. **Q**, the **Green** key or the queue count at the top of the stage open
   Songs straight on it (the count again closes it). It lists what's waiting, with the name of the
@@ -571,7 +584,9 @@ tab (with the room code) and ⚙ → Phones & party → Remote show the state (*
   **Artists**: every artist A→Z with their song count (the same list as the TV's Artists tab), and the
   field filters the names; tap an artist for their songs, **← Artists** to go back to where you were.
   **Tap a song** for **Reserve**, **Play next** and **Play now** — the last two only when the host
-  allows them (see below). Typing a number finds that song number.
+  allows them (see below). Songs are grouped as on the TV: one row per song, and the sheet lists its
+  copies (tap one to sing that copy; your phone remembers it) and its other versions. Typing a
+  number finds that song number.
 - **Queue** — the live queue with an "added by" name and a rough **"~7 min"** wait for each song,
   plus move up / down, remove, and **⤒ Play next** (when the host allows jumping the queue).
 - **You** — your nickname (shown on songs you add), the lyric offset, device theme & text size,
