@@ -380,7 +380,7 @@ body.sheet-open { overflow: hidden; }
 .copy-btn:focus-visible, .rel-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .copy-fmt { flex: 0 0 3.6em; font-weight: 700; font-size: 13px; }
 .copy-what { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.copy-num { font-variant-numeric: tabular-nums; }
+.copy-book { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .copy-artist { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .copy-first { flex: none; color: var(--accent); font-size: 12px; font-weight: 600; }
 .rel-t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

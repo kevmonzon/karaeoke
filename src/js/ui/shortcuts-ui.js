@@ -352,7 +352,7 @@ export function createShortcutsUI({ el, getOverrides, setOverrides, doc = docume
     if (fixed && fixed.action === "back") { swallow(e); endCapture(true); return; }
     if (name === "Enter" || name === "Tab" || (name === "" && e.keyCode === 13)) return;
     swallow(e);
-    if (fixed && fixed.action === "digit") { msg.textContent = `0–9 type a song number, so they can't be shortcuts.${AGAIN}`; return; }
+    if (fixed && fixed.action === "digit") { msg.textContent = `0–9 open the song search, so they can't be shortcuts.${AGAIN}`; return; }
     if (name === "") { msg.textContent = `That button sends no key name, so it can't be a shortcut.${AGAIN}`; return; }
     if (!isRebindableKey(name)) { msg.textContent = `${keyLabel(name)} can't be a shortcut.${AGAIN}`; return; }
     choose(name);

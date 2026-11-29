@@ -1049,7 +1049,7 @@ function setSearchTab(tab) {
     b.tabIndex = on ? 0 : -1;   // one tab stop for the tablist
   }
   const input = $("r-search");
-  input.placeholder = t === "artists" ? "Filter artists" : "Search songs · number · artist";
+  input.placeholder = t === "artists" ? "Filter artists" : "Search songs · artist";
   input.setAttribute("aria-label", t === "artists" ? "Filter artists" : "Search");
   $("r-yt").hidden = t === "artists";   // no YouTube on Artists, as on the TV
   runSearch(input.value);
@@ -1392,7 +1392,7 @@ function showSheetFor(item) {
   title.textContent = (group ? group.title : s.name) || "(untitled)";
   if (group && group.version) title.append(" ", el("span", "vtag", group.version));
   // The song's artist line, and how many copies it has (the plan's sheet: "Whitney Houston · 7
-  // copies"). The rows of a song print no numbers; the copies list below does.
+  // copies"). The rows of a song print no numbers, nor does the copies list below.
   $("sheet-artist").textContent = group
     ? [group.artist, st.copies.length >= 2 ? copyCountLabel(st.copies.length) : ""].filter(Boolean).join(" · ")
     : (s.artistName || "");
@@ -1406,7 +1406,7 @@ function showSheetFor(item) {
   renderSheet();
 }
 
-// The copies list, 2+ copies only: format · songbook + number (· the artist as written, when it is
+// The copies list, 2+ copies only: format · songbook, never a number (· the artist as written, when it is
 // not the song's) · "plays first" on the first. aria-pressed marks the selected copy.
 function drawCopies(st) {
   const ul = $("sheet-copy-list");
@@ -1423,7 +1423,7 @@ function drawCopies(st) {
     b.className = "copy-btn";
     const fmt = el("span", "copy-fmt", text.format || "—");
     const what = el("span", "copy-what");
-    what.append(el("span", "copy-num", text.number || "(no number)"));
+    what.append(el("span", "copy-book", text.book || text.format || "—"));
     if (text.artist) what.append(el("span", "copy-artist", text.artist));
     b.append(fmt, what);
     if (n === 0) b.appendChild(el("span", "copy-first", "plays first"));

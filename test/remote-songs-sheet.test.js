@@ -19,7 +19,7 @@ import { decodeCompact, decodeCompactSongs } from "../src/js/compact-catalog.js"
 import { Catalog } from "../src/js/catalog.js";
 import { buildGroups, createChosenCopies, CHOSEN_KEY } from "../src/js/song-groups.js";
 import {
-  createSongSheet, songCommand, copyFormat, copyNumber, copyLineText, relatedSongs, ALSO_SUNG_MAX,
+  createSongSheet, songCommand, copyFormat, copyBook, copyLineText, relatedSongs, ALSO_SUNG_MAX,
   REMOTE_CHOSEN_KEY, FORMAT_LABEL,
 } from "../src/js/remote-browse.js";
 import { copyFacts as tvCopyFacts } from "../src/js/ui/song-sheet.js";
@@ -85,9 +85,9 @@ function sheetWith(storage = memoryStorage()) {
 
 // ---------------------------------------------------------------------------------------------
 test("your own songs (MY) print as \"My songs\", the same line as the TV's sheet (M8)", () => {
-  assert.equal(copyNumber({ source: "MY", code: 7 }), "My songs 7", "MY numbers are not padded");
-  assert.equal(copyNumber({ source: "my", code: 7 }), "my 7", "only the exact tag");
-  assert.equal(copyNumber({ source: "constructor", code: 7 }), "constructor 7", "no inherited names");
+  assert.equal(copyBook({ source: "MY", code: 7 }), "My songs", "the songbook, never the number");
+  assert.equal(copyBook({ source: "my", code: 7 }), "my", "only the exact tag");
+  assert.equal(copyBook({ source: "constructor", code: 7 }), "constructor", "no inherited names");
   const b = body();
   b.rows.push(R("", "Leaves", "Ben&Ben", "MY", "audio"));                              // 8
   b.songs.push(["Leaves", "Ben&Ben", "", "", "benandben/leaves", [3], [], [], [8]]);
@@ -96,37 +96,39 @@ test("your own songs (MY) print as \"My songs\", the same line as the TV's sheet
   const mine = records[8];
   assert.equal(mine.source, "MY");
   const leaves = library.groups.find((g) => g.copies.includes(mine));
-  assert.deepEqual(copyLineText(mine, leaves), { format: "Audio", number: "My songs", artist: "" });
-  // The TV (copyFacts) and the phone (copyNumber) give the same line for the same copy, given a
-  // filename that writes its number as the phone pads it.
+  assert.deepEqual(copyLineText(mine, leaves), { format: "Audio", book: "My songs", artist: "" });
+  // The TV (copyFacts) and the phone (copyBook) give the same songbook for the same copy, and
+  // neither prints its number (Rae, 2026-11-30).
   const copies = [
     { kind: "midi", source: "MY", code: "", filename: "Me - Mine.mid" },
     { kind: "audio", source: "MY", code: 12, filename: "12 - Me - Mine.mp3" },
     { kind: "midi", source: "SBA", code: 5973, filename: "05973 - Police - Roxanne - SBA.kar" },
     { kind: "midi", source: "MIDI", code: 1686, filename: "1686 - A - T - OPM - MIDI.mid" },
   ];
-  for (const c of copies) assert.equal(copyNumber(c), tvCopyFacts(c).number, c.filename);
+  for (const c of copies) {
+    assert.equal(copyBook(c), tvCopyFacts(c).book, c.filename);
+    assert.doesNotMatch(JSON.stringify([copyBook(c), tvCopyFacts(c)]), /\d{2,}/, c.filename);
+  }
 });
 
-test("a copy line: format, songbook + number as the filename spells it, the artist as written", () => {
+test("a copy line: format, songbook (no number), the artist as written", () => {
   const { records, library } = phone();
   assert.deepEqual(FORMAT_LABEL, { midi: "MIDI", audio: "Audio", video: "Video" });
   assert.equal(copyFormat(records[2]), "Audio");
   assert.equal(copyFormat(records[0]), "MIDI");
   assert.equal(copyFormat({ kind: "video" }), "Video");
   assert.equal(copyFormat({ kind: "youtube" }), "");
-  assert.equal(copyNumber(records[0]), "Songbook A 05973");
-  assert.equal(copyNumber(records[2]), "Songbook B 00001");
-  assert.equal(copyNumber(records[6]), "MIDI 1686", "MIDI numbers are not padded");
-  assert.equal(copyNumber({ source: "SBC", code: 400 }), "Songbook C 000400");
-  assert.equal(copyNumber({ source: "SBA", code: 123456 }), "Songbook A 123456", "longer than the pad: as is");
-  assert.equal(copyNumber({ source: "MY", code: "" }), "My songs", "no number: the songbook alone");
-  assert.equal(copyNumber({ source: "", code: 42 }), "42");
-  assert.equal(copyNumber({ source: "SBA", code: "A12" }), "Songbook A A12", "not digits: never padded");
-  assert.equal(copyNumber({ source: "", code: null }), "");
-  assert.equal(copyNumber(null), "");
+  assert.equal(copyBook(records[0]), "Songbook A");
+  assert.equal(copyBook(records[2]), "Songbook B");
+  assert.equal(copyBook(records[6]), "MIDI", "an unlisted tag as itself");
+  assert.equal(copyBook({ source: "SBC", code: 400 }), "Songbook C");
+  assert.equal(copyBook({ source: "MY", code: "" }), "My songs");
+  assert.equal(copyBook({ source: "", code: 42 }), "", "no songbook: nothing — never the number");
+  assert.equal(copyBook({ source: "SBA", code: "A12" }), "Songbook A");
+  assert.equal(copyBook({ source: "", code: null }), "");
+  assert.equal(copyBook(null), "");
   const police = library.groups[0];
-  assert.deepEqual(copyLineText(records[1], police), { format: "MIDI", number: "Songbook A 20856", artist: "Police" },
+  assert.deepEqual(copyLineText(records[1], police), { format: "MIDI", book: "Songbook A", artist: "Police" },
     "the artist as written, when it is another spelling");
   assert.equal(copyLineText(records[3], police).artist, "", "only case differs: the same artist");
   assert.equal(copyLineText(records[0], police).artist, "");
@@ -269,8 +271,11 @@ test("remote.js builds the library after adopt and lists, searches and opens son
   const row = js.slice(js.indexOf("function groupRow("), js.indexOf("// --- the song sheet"));
   assert.ok(sheet.length > 1000 && row.length > 500);
   for (const part of [sheet, row]) assert.doesNotMatch(part, /innerHTML|insertAdjacentHTML|outerHTML/);
-  // Rows print no numbers; the copies list is the one place they show.
-  assert.doesNotMatch(row, /copyNumber|copyLineText|\.code\b/);
+  // Rows print no numbers, and neither does the copies list (songbooks only, 2026-11-30).
+  assert.doesNotMatch(row, /copyBook|copyLineText|\.code\b/);
+  const copiesList = js.slice(js.indexOf("function drawCopies("), js.indexOf("function markCopies("));
+  assert.ok(copiesList.length > 300, "drawCopies found");
+  assert.doesNotMatch(copiesList, /\.code\b|copyNumber|\(no number\)/);
   assert.match(sheet, /copyLineText\(rec, st\.group\)/);
 });
 

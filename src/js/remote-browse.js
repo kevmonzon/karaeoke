@@ -22,7 +22,7 @@
  */
 import { buildArtistIndex, songsByArtist, filterArtists, UNKNOWN_ARTIST, UNKNOWN_ARTIST_LABEL } from "./library-browse.js";
 import { groupArtistIndex, groupsByArtist, searchGroups } from "./song-groups.js";
-import { songbookName, numberDigits } from "./songbooks.js";
+import { songbookName } from "./songbooks.js";
 
 /** The Search tab's sub-tabs, in order. */
 export const SEARCH_TABS = Object.freeze(["all", "artists"]);
@@ -154,20 +154,14 @@ export function copyFormat(record) {
 }
 
 /**
- * Pure: a copy's songbook and number as the library declares them (songbooks.js) — "Songbook A 05973",
- * "MIDI 1686": the songbook's name (an unlisted tag as itself) and the number padded to the
- * songbook's digits (none for a songbook that sets no digits); the songbook alone when it has no
- * number ("My songs"), the number alone when it has no songbook, "" for neither. The TV sheet's copy
- * line (ui/song-sheet.js copyFacts) names songbooks the same way.
+ * Pure: a copy's songbook as the library declares it (songbooks.js) — "Songbook A", "My songs", an
+ * unlisted tag as itself, "" for none. Never the song's number: Rae took the last numbers off the
+ * screen on 2026-11-30 (a typed number still finds the copy). The TV sheet's copy line
+ * (ui/song-sheet.js copyFacts `book`) names songbooks the same way.
  */
-export function copyNumber(record) {
+export function copyBook(record) {
   if (!record || typeof record !== "object") return "";
-  const source = typeof record.source === "string" ? record.source : "";
-  const code = record.code === "" || record.code == null ? "" : String(record.code);
-  const digits = numberDigits(source);
-  const num = digits && /^\d+$/.test(code) ? code.padStart(digits, "0") : code;
-  const book = songbookName(source);
-  return [book, num].filter(Boolean).join(" ");
+  return songbookName(typeof record.source === "string" ? record.source : "");
 }
 
 /**
@@ -251,8 +245,8 @@ export function closeSongRows(records, shown = [], max = Infinity) {
 }
 
 /**
- * Pure: what one copy line of the sheet says — `{ format, number, artist }`: its format, its
- * songbook and number, and the artist as its filename writes it when that differs from the song's
+ * Pure: what one copy line of the sheet says — `{ format, book, artist }`: its format, its
+ * songbook (no number), and the artist as its filename writes it when that differs from the song's
  * artist line, case aside ("" when it is the same) — the TV sheet's rule (ui/song-sheet.js
  * copyFacts), so both screens show the same lines. (The phone has no copy lengths: the compact
  * rows carry none.)
@@ -262,7 +256,7 @@ export function copyLineText(record, group) {
   const song = group && typeof group.artist === "string" ? group.artist.trim() : "";
   return {
     format: copyFormat(record),
-    number: copyNumber(record),
+    book: copyBook(record),
     artist: own && own.toLowerCase() !== song.toLowerCase() ? own : "",
   };
 }

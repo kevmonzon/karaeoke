@@ -87,9 +87,10 @@ test("nameText, readText, listText", () => {
   assert.equal(nameText({ artist: "Ben&Ben", title: "Leaves", version: "Acoustic" }), "Ben&Ben – Leaves (Acoustic)");
   assert.equal(nameText({ artist: "", title: "Leaves" }), "Leaves");
   assert.equal(nameText(null), "");
-  assert.equal(readText({ code: 5973, artist: "Police", title: "Roxanne", version: "", songbook: "SBA" }), "Police – Roxanne · No. 5973 · Songbook A");
+  assert.equal(readText({ code: 5973, artist: "Police", title: "Roxanne", version: "", songbook: "SBA" }), "Police – Roxanne · Songbook A",
+    "no song number on screen (Rae, 2026-11-30)");
   assert.equal(readText({ code: null, artist: "Me", title: "Mine", songbook: "MY" }), "Me – Mine · My songs", "MY reads as My songs");
-  assert.equal(readText({ code: 0, title: "Zero", songbook: "" }), "Zero · No. 0", "0 is a number");
+  assert.equal(readText({ code: 0, title: "Zero", songbook: "" }), "Zero", "not even 0");
   assert.equal(readText({ code: null, artist: "Ben&Ben", title: "Leaves (Acoustic)", version: "Acoustic", songbook: "MY" }),
     "Ben&Ben – Leaves (Acoustic) · My songs", "the file's own title already writes its version");
   assert.equal(readText({ code: null, artist: "A", title: "T", version: "Live", songbook: "" }), "A – T (Live)");
@@ -111,7 +112,7 @@ test("checkFileLines: the name, how it reads and shows, the song it joins, then 
   const repaired = checkFileLines(report().files[1]);
   assert.equal(repaired.name, "MIDI · OPM/Jos`e Mari Chan - Christmas in Our Hearts.kar");
   assert.deepEqual(repaired.lines, [
-    { kind: "read", text: "Reads as Jos`e Mari Chan – Christmas in Our Hearts · No. 42 → shown as José Mari Chan – Christmas in Our Hearts" },
+    { kind: "read", text: "Reads as Jos`e Mari Chan – Christmas in Our Hearts → shown as José Mari Chan – Christmas in Our Hearts" },
     { kind: "song", text: "New song · new artist" },
     { kind: "repair", text: "Repair: accent: Jos`e Mari Chan → José Mari Chan" },
     { kind: "note", text: "Note: also a MIDI song of its own; x.mp3 uses other lyrics" },
@@ -347,7 +348,7 @@ test("wiring: Check POSTs the path, says it is checking, then draws the report a
     "Checked /home/me/new songs",
     "2 files · 2 songs, 1 new · 1 joins a song you have · 1 problem",
     ["Audio · Ben&Ben - Leaves.mp3 + Ben&Ben - Leaves.lrc", "Reads as Ben&Ben – Leaves · My songs", "Joins Ben&Ben – Leaves (2 copies)"],
-    ["MIDI · OPM/Jos`e Mari Chan - Christmas in Our Hearts.kar", "Reads as Jos`e Mari Chan – Christmas in Our Hearts · No. 42 → shown as José Mari Chan – Christmas in Our Hearts",
+    ["MIDI · OPM/Jos`e Mari Chan - Christmas in Our Hearts.kar", "Reads as Jos`e Mari Chan – Christmas in Our Hearts → shown as José Mari Chan – Christmas in Our Hearts",
       "New song · new artist", "Repair: accent: Jos`e Mari Chan → José Mari Chan", "Note: also a MIDI song of its own; x.mp3 uses other lyrics"],
     "1 problem",
     "OPM/Old Song.wma: format not supported",

@@ -455,7 +455,8 @@ test("shortcuts UI: digits and nameless keys are refused; capture goes on", () =
   for (const ev of [{ key: "5", code: "Digit5" }, { key: "Unidentified", code: "Numpad5" }]) {
     const e = s.doc.key(ev.key, ev);
     assert.equal(e.defaultPrevented, true, "a digit would open Songs: swallowed");
-    assert.match(s.prompt().one(".sc-msg").textContent, /song number/);
+    assert.match(s.prompt().one(".sc-msg").textContent, /0–9 open the song search/);
+    assert.doesNotMatch(s.prompt().one(".sc-msg").textContent, /song number/, "no song numbers on screen (2026-11-30)");
   }
   s.doc.key("Unidentified", { keyCode: 999 });
   assert.match(s.prompt().one(".sc-msg").textContent, /no key name/);

@@ -243,7 +243,7 @@ The app knows two songbooks by itself, **MY** and **MIDI**. Declare the others y
 |---|---|
 | `tag` | what the filenames end in: capitals and digits, a capital first, at most 16 (not MY or MIDI) |
 | `name` | how the screen names it — a copy reads *Songbook A 05973* (default: the tag) |
-| `number_digits` | the phone shows that songbook's numbers with this many digits, `05973` (1–9; default: as stored) |
+| `number_digits` | how many digits the songbook's numbers have, `05973` (1–9; default: as stored) — accepted for older files; no screen shows song numbers any more |
 | `genre_field` | `true`: a name with three fields left reads *artist - title - genre* |
 | `audio_title_junk` | `true`: an audio file's title loses up to 3 stray characters before its first letter |
 | `plays_first` | a song's copies, best first, by songbook (after "not broken" and "a recording before MIDI", §6) |
@@ -434,9 +434,9 @@ number).
   double-click does *not* play — Play now is one tap in the sheet. The row's own **★** and **＋**
   still act directly.
 - **Copies.** For a song with several copies the sheet lists them — format (MIDI / Audio / Video),
-  songbook and number (the songbook by its name in `data/songbooks.json`, e.g. "Songbook A 05973";
-  your own songs as "My songs"), length — best first: not broken, a real recording before MIDI, then songbook
-  order, lyrics, the lowest number. The first is marked **plays first**. Pick another (↑ from
+  songbook (by its name in `data/songbooks.json`, e.g. "Songbook A"; your own songs as "My songs" —
+  no song numbers anywhere on screen), length — best first: not broken, a real recording before MIDI,
+  then songbook order, lyrics, the lowest number. The first is marked **plays first**. Pick another (↑ from
   Reserve on a remote) and Reserve, Play next, Play now and Favorite use **that copy**; it then plays
   first for this song in this browser from now on. The sheet also lists **Other versions** of the
   song and **Also sung by** (the same title by other artists); pick one to open it. The queue,

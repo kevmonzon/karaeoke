@@ -220,13 +220,13 @@ function readName(o) {
   return nameText(written ? { ...o, version: "" } : o);
 }
 
-/** A file's "read" → "Police – Roxanne · No. 5973 · Songbook A" (the songbook's name, as the library
- *  declares it: songbooks.js; MY reads "My songs"). The read title is the file's own, brackets and
- *  all ("Leaves (Acoustic)"): its version is not added twice. */
+/** A file's "read" → "Police – Roxanne · Songbook A" (the songbook's name, as the library declares
+ *  it: songbooks.js; MY reads "My songs"). No song number: Rae took the last numbers off the screen
+ *  on 2026-11-30. The read title is the file's own, brackets and all ("Leaves (Acoustic)"): its
+ *  version is not added twice. */
 export function readText(read) {
   const o = read && typeof read === "object" ? read : {};
   const bits = [readName(o)];
-  if (o.code !== null && o.code !== undefined && o.code !== "") bits.push(`No. ${str(o.code)}`);
   const book = str(o.songbook);
   if (book) bits.push(songbookName(book));
   return bits.filter(Boolean).join(" · ");

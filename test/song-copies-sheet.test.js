@@ -105,28 +105,28 @@ test("formatLength: m:ss, rounded; nothing for a missing length", () => {
   for (const v of [undefined, null, "", 0, -3, NaN, "abc"]) assert.equal(formatLength(v), "", String(v));
 });
 
-test("copyFacts: format, songbook + number as the filename writes it, length, own artist when it differs", () => {
-  assert.deepEqual(copyFacts(ROX.copies[0], "The Police"), { format: "Audio", number: "Songbook B 00001", length: "4:55", artist: "Police" });
-  assert.deepEqual(copyFacts(ROX.copies[2], "The Police"), { format: "MIDI", number: "Songbook A 20856", length: "", artist: "" });
+test("copyFacts: format, songbook (never the number), length, own artist when it differs", () => {
+  assert.deepEqual(copyFacts(ROX.copies[0], "The Police"), { format: "Audio", book: "Songbook B", length: "4:55", artist: "Police" });
+  assert.deepEqual(copyFacts(ROX.copies[2], "The Police"), { format: "MIDI", book: "Songbook A", length: "", artist: "" });
   assert.equal(copyFacts(ROX.copies[3], "The Police").artist, "", "case aside, the same artist");
   assert.equal(copyFacts(ROX.copies[3], "The Police").format, "Video");
-  assert.equal(copyFacts({ kind: "midi", code: 77, source: "" }).number, "77", "no filename: the dial code");
-  assert.equal(copyFacts({ kind: "midi", code: "", source: "MY" }).number, "My songs");
+  assert.equal(copyFacts({ kind: "midi", code: 77, source: "" }).book, "", "no songbook: nothing — not the dial code");
+  assert.equal(copyFacts({ kind: "midi", code: "", source: "MY" }).book, "My songs");
   assert.equal(copyFacts({ kind: "weird", artistName: "" }).format, "MIDI");
-  assert.equal(copyFacts(null).number, "");
+  assert.equal(copyFacts(null).book, "");
+  assert.equal("number" in copyFacts(ROX.copies[0]), false, "no number field at all (Rae, 2026-11-30)");
 });
 
 test("copyFacts: your own songs (MY) print their songbook as \"My songs\" (M8)", () => {
-  assert.equal(copyFacts({ kind: "audio", code: null, source: "MY", filename: "Ben&Ben - Leaves.mp3" }).number, "My songs");
-  assert.equal(copyFacts({ kind: "midi", code: 7, source: "MY", filename: "007 - Me - Mine.mid" }).number, "My songs 007",
-    "the number as the filename writes it, as every songbook");
-  assert.equal(copyFacts({ kind: "midi", code: 7, source: "MY" }).number, "My songs 7", "no filename: the dial code");
+  assert.equal(copyFacts({ kind: "audio", code: null, source: "MY", filename: "Ben&Ben - Leaves.mp3" }).book, "My songs");
+  assert.equal(copyFacts({ kind: "midi", code: 7, source: "MY", filename: "007 - Me - Mine.mid" }).book, "My songs",
+    "the filename's number is not printed");
   for (const [tag, shown] of [["SBA", "Songbook A"], ["SBB", "Songbook B"], ["SBC", "Songbook C"], ["MIDI", "MIDI"]]) {
-    assert.equal(copyFacts({ kind: "midi", code: 1, source: tag, filename: "1 - A - T.mid" }).number, `${shown} 1`,
+    assert.equal(copyFacts({ kind: "midi", code: 1, source: tag, filename: "1 - A - T.mid" }).book, shown,
       `${tag}: shown as ${shown} (the table's name; a tag it lacks shows as itself)`);
   }
-  assert.equal(copyFacts({ kind: "midi", code: 1, source: "my", filename: "1 - A - T.mid" }).number, "my 1", "only the exact tag");
-  assert.equal(copyFacts({ kind: "midi", code: 1, source: "toString", filename: "1 - A - T.mid" }).number, "toString 1",
+  assert.equal(copyFacts({ kind: "midi", code: 1, source: "my", filename: "1 - A - T.mid" }).book, "my", "only the exact tag");
+  assert.equal(copyFacts({ kind: "midi", code: 1, source: "toString", filename: "1 - A - T.mid" }).book, "toString",
     "no inherited names");
 });
 
@@ -138,7 +138,9 @@ test("the header is the song's; Copies are ranked with their facts and 'plays fi
   assert.equal(el.one(".sheet-artist").textContent, "The Police · 4 copies");
   const cs = copies();
   assert.equal(cs.length, 4);
-  assert.deepEqual(cs.map((b) => b.one(".copy-num").textContent), ["Songbook B 00001", "Songbook A 05973", "Songbook A 20856", "MIDI 1406"]);
+  assert.deepEqual(cs.map((b) => b.one(".copy-book").textContent), ["Songbook B", "Songbook A", "Songbook A", "MIDI"],
+    "the songbook, never the song number (Rae, 2026-11-30)");
+  assert.equal(cs.some((b) => b.one(".copy-num")), false);
   assert.deepEqual(cs.map((b) => b.one(".copy-fmt").textContent), ["Audio", "MIDI", "MIDI", "Video"]);
   assert.deepEqual(cs.map((b) => b.one(".copy-len").textContent), ["4:55", "4:50", "", "4:45"]);
   assert.deepEqual(cs.map((b) => (b.one(".copy-artist") || { textContent: null }).textContent), ["Police", "Police", null, null]);
@@ -264,7 +266,7 @@ test("a held Enter never presses a copy or another song", () => {
   later(1000);
   assert.equal(copies()[1].fire("keydown", { key: "Enter", repeat: true }).defaultPrevented, true);
   assert.equal(links("sheet-also")[0].fire("keydown", { key: "Enter", repeat: true }).defaultPrevented, true);
-  assert.equal(copies()[1].one(".copy-num").fire("keydown", { key: "Enter", repeat: true }).defaultPrevented, true,
+  assert.equal(copies()[1].one(".copy-book").fire("keydown", { key: "Enter", repeat: true }).defaultPrevented, true,
     "from inside the button too");
 });
 

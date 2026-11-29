@@ -63,7 +63,7 @@ export function mergeSearchRows(local, ytRecords) {
 export function emptyHint(query) {
   const q = (query || "").trim();
   return q
-    ? { title: `No matches for "${q}"`, hint: "Try fewer words, or a dial number." }
+    ? { title: `No matches for "${q}"`, hint: "Try fewer words." }
     : EMPTY_LIBRARY;
 }
 

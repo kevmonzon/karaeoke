@@ -1,6 +1,6 @@
 /*
  * songbooks.test.js — the songbook table (src/js/songbooks.js) and everything that answers from it:
- * catalog.js load, the phone's compact body, the copy lines (remote-browse copyNumber, ui/song-sheet
+ * catalog.js load, the phone's compact body, the copy lines (remote-browse copyBook, ui/song-sheet
  * copyFacts), the add-songs check's readText and the number search's order.
  * Run with:  node --test    (or  npm test)
  */
@@ -14,7 +14,7 @@ import {
 } from "../src/js/songbooks.js";
 import { Catalog } from "../src/js/catalog.js";
 import { loadCompact } from "../src/js/compact-catalog.js";
-import { copyNumber } from "../src/js/remote-browse.js";
+import { copyBook } from "../src/js/remote-browse.js";
 import { copyFacts } from "../src/js/ui/song-sheet.js";
 import { readText } from "../src/js/library-settings.js";
 import { searchTiers } from "../src/js/library-view.js";
@@ -195,40 +195,38 @@ test("the phone: loadCompact hands over the body's songbooks (an array, or null)
   assert.ok(set < js.indexOf('songbook = "ready"'), "and before the first render");
   // The table the phone sets names the copy lines.
   setSongbooks(withBooks.songbooks);
-  assert.equal(copyNumber({ source: "SBA", code: 5973 }), "Songbook A 05973");
+  assert.equal(copyBook({ source: "SBA", code: 5973 }), "Songbook A");
 });
 
 // --- the lines that name a songbook ------------------------------------------------------------------
-test("copyNumber, copyFacts and readText go through the table", () => {
+test("copyBook, copyFacts and readText go through the table — and never print the number", () => {
   setSongbooks(SAMPLE_SONGBOOKS);
   const copy = { kind: "midi", source: "SBA", code: 5973, filename: "05973 - Police - Roxanne - SBA.kar" };
-  assert.equal(copyNumber(copy), "Songbook A 05973");
-  assert.equal(copyFacts(copy).number, "Songbook A 05973");
-  assert.equal(readText({ code: 5973, artist: "Police", title: "Roxanne", songbook: "SBA" }), "Police – Roxanne · No. 5973 · Songbook A");
+  assert.equal(copyBook(copy), "Songbook A");
+  assert.equal(copyFacts(copy).book, "Songbook A");
+  assert.equal(readText({ code: 5973, artist: "Police", title: "Roxanne", songbook: "SBA" }), "Police – Roxanne · Songbook A");
 
   // Rename the songbook in the table and every line follows.
   setSongbooks(SAMPLE_SONGBOOKS.map((b) => (b.tag === "SBA" ? { ...b, name: "Red book" } : b)));
-  assert.equal(copyNumber(copy), "Red book 05973");
-  assert.equal(copyFacts(copy).number, "Red book 05973");
+  assert.equal(copyBook(copy), "Red book");
+  assert.equal(copyFacts(copy).book, "Red book");
   assert.match(readText({ code: 5973, title: "Roxanne", songbook: "SBA" }), /· Red book$/);
 
-  // The digits come from the table too: none set, none padded.
-  setSongbooks([{ tag: "SBA", name: "Red book" }]);
-  assert.equal(copyNumber({ source: "SBA", code: 5973 }), "Red book 5973");
+  // The table's digits no longer reach the screen: no number is printed, padded or not.
   setSongbooks([{ tag: "SBA", name: "Red book", digits: 7 }]);
-  assert.equal(copyNumber({ source: "SBA", code: 5973 }), "Red book 0005973");
+  assert.equal(copyBook({ source: "SBA", code: 5973 }), "Red book");
 
   // A tag the table lacks shows as itself; no tag shows nothing.
   setSongbooks(SAMPLE_SONGBOOKS);
   const other = { kind: "midi", source: "SBQ", code: 12, filename: "12 - A - T - SBQ.kar" };
-  assert.equal(copyNumber(other), "SBQ 12");
-  assert.equal(copyFacts(other).number, "SBQ 12");
+  assert.equal(copyBook(other), "SBQ");
+  assert.equal(copyFacts(other).book, "SBQ");
   assert.equal(readText({ code: null, title: "T", songbook: "SBQ" }), "T · SBQ");
   const none = { kind: "midi", source: "", code: 12, filename: "12 - A - T.kar" };
-  assert.equal(copyNumber(none), "12");
-  assert.equal(copyFacts(none).number, "12");
-  assert.equal(readText({ code: 12, title: "T", songbook: "" }), "T · No. 12");
-  assert.equal(copyNumber({ source: "", code: "" }), "");
+  assert.equal(copyBook(none), "");
+  assert.equal(copyFacts(none).book, "");
+  assert.equal(readText({ code: 12, title: "T", songbook: "" }), "T");
+  assert.equal(copyBook({ source: "", code: "" }), "");
 });
 
 // --- the number search --------------------------------------------------------------------------------

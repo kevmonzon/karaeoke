@@ -1613,7 +1613,7 @@ function advanceQueue() {
 // action closes the sheet; "Play now" also closes the panel; the others leave the panel open
 // with focus back on the row the sheet came from.
 // ---------------------------------------------------------------------------
-const songTitle = (s) => (s && (s.name || s.code)) || "a song";
+const songTitle = (s) => (s && s.name) || "a song";   // never the song number (Rae, 2026-11-30)
 
 /** `index`: the row the sheet came from — a song-list row, or a queue position. */
 function openSheet(song, rowEl, mode, index) {
@@ -2006,8 +2006,8 @@ async function playNow(song, by = "") {
     console.error("Playback failed:", e);
     if (!stalePlay(gen)) {
       setStatus(e && e.userMessage
-        ? `Could not play "${song.name || song.code || "that song"}": ${e.userMessage}.`
-        : `Could not play "${song.name || song.code || "that song"}" — skipping.`, { error: true });
+        ? `Could not play "${song.name || "that song"}": ${e.userMessage}.`
+        : `Could not play "${song.name || "that song"}" — skipping.`, { error: true });
       onSongFailed();
     }
   } finally {
@@ -2402,7 +2402,7 @@ function onSongFailed() {
 function onMediaError(kind, why) {
   if (!current) return;
   console.warn(`${kind} playback failed:`, why);
-  setStatus(`Could not play "${current.name || current.code || "that song"}" — file missing or unreadable. Skipping.`, { error: true });
+  setStatus(`Could not play "${current.name || "that song"}" — file missing or unreadable. Skipping.`, { error: true });
   onSongFailed();
 }
 
@@ -2606,7 +2606,7 @@ function takeTopHit() {
   if (!song) return false;
   if (enterDecision(settings.get("search.enterAction"), !!(current || loadingSong)) === "reserve") {
     enqueue(song);
-    setStatus(`Reserved: ${song.name || song.code || "a song"}`);
+    setStatus(`Reserved: ${songTitle(song)}`);
   } else {
     playNow(song);
   }

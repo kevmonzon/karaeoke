@@ -19,9 +19,9 @@
  * M7 (copies and versions), library mode, for a record that belongs to a song (`songInfo`):
  *   header      the song's title (+ its version tag) and artist line, "· N copies"
  *   Copies      (2+ copies) one <button data-copy aria-pressed> per copy, ranked (the copy that
- *               plays first here first, marked "plays first"): format, songbook + number
- *               (the songbook's name as the library declares it, songbooks.js; the number as
- *               the filename writes it), length m:ss, and the copy's own artist when it differs.
+ *               plays first here first, marked "plays first"): format, songbook (its name as
+ *               the library declares it, songbooks.js — never its number: Rae, 2026-11-30),
+ *               length m:ss, and the copy's own artist when it differs.
  *               The highlight starts on the copy the sheet was shown with; choosing another moves
  *               it, and the actions then report THAT copy (with ctx.moved: true — the caller
  *               remembers the choice; a sheet acted on without moving the highlight records nothing).
@@ -65,28 +65,23 @@ export function formatLength(seconds) {
 }
 
 /**
- * Pure: what one copy's button says (M7). `format` MIDI / Audio / Video; `number` the songbook
- * and the number as the filename writes it ("Songbook A 05973", "MIDI 1406" — leading zeros and
- * all; the dial code when the filename starts with no digits; just the songbook, or "", without a
- * number). The songbook is named as the library declares it (songbooks.js songbookName: "MY" is
- * "My songs", a tag the table lacks shows as itself); `length` m:ss when length_s is
- * known, else ""; `artist` the copy's own artist as written when it differs from the song's
- * artist line (case aside), else "".
+ * Pure: what one copy's button says (M7). `format` MIDI / Audio / Video; `book` the copy's
+ * songbook as the library declares it (songbooks.js songbookName: "Songbook A", "MY" is
+ * "My songs", a tag the table lacks shows as itself; "" for none) — never the song's number:
+ * Rae took the last numbers off the screen on 2026-11-30 (a typed number still finds the copy);
+ * `length` m:ss when length_s is known, else ""; `artist` the copy's own artist as written when
+ * it differs from the song's artist line (case aside), else "".
  * @param {object} record
  * @param {string} [songArtist]
- * @returns {{format: string, number: string, length: string, artist: string}}
+ * @returns {{format: string, book: string, length: string, artist: string}}
  */
 export function copyFacts(record, songArtist = "") {
   const r = record && typeof record === "object" ? record : {};
   const format = Object.prototype.hasOwnProperty.call(FORMAT, r.kind) ? FORMAT[r.kind] : FORMAT.midi;
-  const lead = typeof r.filename === "string" ? /^\d+/.exec(r.filename) : null;
-  const num = lead ? lead[0] : (r.code === "" || r.code == null ? "" : String(r.code));
-  const source = typeof r.source === "string" ? r.source : "";
-  const book = songbookName(source);
-  const number = [book, num].filter(Boolean).join(" ");
+  const book = songbookName(typeof r.source === "string" ? r.source : "");
   const own = typeof r.artistName === "string" ? r.artistName.trim() : "";
   const artist = own && own.toLowerCase() !== String(songArtist || "").trim().toLowerCase() ? own : "";
-  return { format, number, length: formatLength(r.length_s), artist };
+  return { format, book, length: formatLength(r.length_s), artist };
 }
 
 /**
@@ -240,7 +235,7 @@ export function createSongSheet({ el, onAction, doc = globalThis.document, now, 
     add(head, icon);
 
     // No song number or songbook here: Rae removed the numbers from the screen (2026-11-24).
-    // (A song's Copies list names each copy's songbook and number — the plan's approved mockup.)
+    // (A song's Copies list names each copy's songbook — never its number, since 2026-11-30.)
 
     const meta = add(head, make(d, "div", "sheet-meta"));
     if (group) {
@@ -300,7 +295,7 @@ export function createSongSheet({ el, onAction, doc = globalThis.document, now, 
       add(b, make(d, "span", "copy-fmt", f.format));
       const main = add(b, make(d, "span", "copy-main"));
       const line = add(main, make(d, "span", "copy-line"));
-      add(line, make(d, "span", "copy-num", f.number || f.format));
+      add(line, make(d, "span", "copy-book", f.book || f.format));
       if (n === 0) add(line, make(d, "span", "copy-first", "plays first"));
       if (f.artist) add(main, make(d, "span", "copy-artist", f.artist));
       add(b, make(d, "span", "copy-len", f.length));

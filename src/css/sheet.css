@@ -9,7 +9,7 @@
  *                    order and type; a song's title carries its .ver-tag, its artist line the
  *                    .sheet-count ("· 7 copies") (M7)
  *   .sheet-copies    M7: "Copies", one <button class="copy" aria-pressed> per copy, ranked —
- *                    .copy-fmt · .copy-main (.copy-num + .copy-first, .copy-artist) · .copy-len
+ *                    .copy-fmt · .copy-main (.copy-book + .copy-first, .copy-artist) · .copy-len
  *   .sheet-actions   one full-width <button data-act> per action, one per line
  *   .sheet-versions, .sheet-also   M7: "Other versions", "Also sung by" — a <button class="song-link">
  *                    per song
@@ -112,9 +112,9 @@
 }
 .copy-main { display: flex; flex-direction: column; min-width: 0; }
 .copy-line { display: flex; align-items: baseline; gap: var(--s-2); min-width: 0; }
-.copy-num {
+.copy-book {
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-weight: 600; font-variant-numeric: tabular-nums;
+  font-weight: 600;
 }
 .copy-first {
   flex: none; padding: 0 .5em; border-radius: var(--r-pill);
