@@ -22,6 +22,16 @@ pako  —  pako.min.js
   Redistributed verbatim (unmodified) from the upstream build.
 
 -------------------------------------------------------------------------------
+qrcode-generator  —  qrcode.min.js
+-------------------------------------------------------------------------------
+  Copyright (c) 2009 Kazuhiko Arase
+  Homepage : https://github.com/kazuhikoarase/qrcode-generator  (qrcode.js@1.4.4)
+  License  : MIT  —  stated in the header of qrcode.min.js
+  The word "QR Code" is a registered trademark of DENSO WAVE INCORPORATED.
+
+  Redistributed verbatim (unmodified) from the upstream build.
+
+-------------------------------------------------------------------------------
 Not third-party
 -------------------------------------------------------------------------------
 Everything under src/js/ (including js/worklets/ and js/workers/) is this

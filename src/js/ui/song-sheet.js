@@ -61,9 +61,10 @@ export function formatLength(seconds) {
   return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
 }
 
-// A songbook as a copy's button names it: the tag itself ("SBA", "SBC"), except your own
-// songs (M8). remote-browse.js SONGBOOK_NAME is the phone's copy of this table: keep the two equal.
-export const SONGBOOK_NAME = Object.freeze({ MY: "My songs" });
+// A songbook as a copy's button names it: "Songbook A" … and "My songs" for your own (M8). A tag
+// not listed ("MIDI") shows as itself. remote-browse.js SONGBOOK_NAME is the phone's copy of this
+// table and library-settings.js the check's: keep the three equal.
+export const SONGBOOK_NAME = Object.freeze({ MY: "My songs", SBA: "Songbook A", SBB: "Songbook B", SBC: "Songbook C" });
 
 /**
  * Pure: what one copy's button says (M7). `format` MIDI / Audio / Video; `number` the songbook

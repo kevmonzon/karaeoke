@@ -130,10 +130,11 @@ export const FORMAT_LABEL = Object.freeze({ midi: "MIDI", audio: "Audio", video:
 export const NUMBER_DIGITS = Object.freeze({ SBA: 5, SBB: 5, SBC: 6 });
 
 /**
- * A songbook as a copy line names it: the tag itself, except your own songs (M8) — the TV sheet's
- * table (ui/song-sheet.js SONGBOOK_NAME), so both screens print the same line.
+ * A songbook as a copy line names it ("Songbook A" …, "My songs" for your own; an
+ * unlisted tag as itself) — the TV sheet's table (ui/song-sheet.js SONGBOOK_NAME), so both screens
+ * print the same line.
  */
-export const SONGBOOK_NAME = Object.freeze({ MY: "My songs" });
+export const SONGBOOK_NAME = Object.freeze({ MY: "My songs", SBA: "Songbook A", SBB: "Songbook B", SBC: "Songbook C" });
 
 /** Pure: is this list item a song (a group of buildGroups) rather than a record? */
 export function isGroup(item) {

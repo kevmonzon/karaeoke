@@ -2,7 +2,7 @@
  * remote-songs-sheet.test.js — the phone's song sheet with songs (song packs M7, plan "In the song
  * sheet" and "The phone remote groups songs the same way"), the pure half in src/js/remote-browse.js:
  *   * a song with 2+ copies lists them ranked (the copy that plays first here on top), each with its
- *     format, songbook + number ("SBA 05973") and the artist as written when it is not the song's;
+ *     format, songbook + number ("Songbook A 05973") and the artist as written when it is not the song's;
  *   * the selection starts on the copy that plays first (or on THE copy a number row named), a tap
  *     moves it, and Reserve / Play next / Play now name the selected copy as ref { i, code };
  *   * a moved choice is remembered in the phone's own store and plays first next time;
@@ -81,7 +81,7 @@ function sheetWith(storage = memoryStorage()) {
 
 // ---------------------------------------------------------------------------------------------
 test("your own songs (MY) print as \"My songs\", the same line as the TV's sheet (M8)", () => {
-  assert.deepEqual(SONGBOOK_NAME, { MY: "My songs" });
+  assert.deepEqual(SONGBOOK_NAME, { MY: "My songs", SBA: "Songbook A", SBB: "Songbook B", SBC: "Songbook C" });
   assert.deepEqual(SONGBOOK_NAME, TV_SONGBOOK_NAME, "one table on both screens");
   assert.equal(copyNumber({ source: "MY", code: 7 }), "My songs 7", "MY numbers are not padded");
   assert.equal(copyNumber({ source: "my", code: 7 }), "my 7", "only the exact tag");
@@ -114,18 +114,18 @@ test("a copy line: format, songbook + number as the filename spells it, the arti
   assert.equal(copyFormat({ kind: "video" }), "Video");
   assert.equal(copyFormat({ kind: "youtube" }), "");
   assert.deepEqual(NUMBER_DIGITS, { SBA: 5, SBB: 5, SBC: 6 });
-  assert.equal(copyNumber(records[0]), "SBA 05973");
-  assert.equal(copyNumber(records[2]), "SBB 00001");
+  assert.equal(copyNumber(records[0]), "Songbook A 05973");
+  assert.equal(copyNumber(records[2]), "Songbook B 00001");
   assert.equal(copyNumber(records[6]), "MIDI 1686", "MIDI numbers are not padded");
-  assert.equal(copyNumber({ source: "SBC", code: 400 }), "SBC 000400");
-  assert.equal(copyNumber({ source: "SBA", code: 123456 }), "SBA 123456", "longer than the pad: as is");
+  assert.equal(copyNumber({ source: "SBC", code: 400 }), "Songbook C 000400");
+  assert.equal(copyNumber({ source: "SBA", code: 123456 }), "Songbook A 123456", "longer than the pad: as is");
   assert.equal(copyNumber({ source: "MY", code: "" }), "My songs", "no number: the songbook alone");
   assert.equal(copyNumber({ source: "", code: 42 }), "42");
-  assert.equal(copyNumber({ source: "SBA", code: "A12" }), "SBA A12", "not digits: never padded");
+  assert.equal(copyNumber({ source: "SBA", code: "A12" }), "Songbook A A12", "not digits: never padded");
   assert.equal(copyNumber({ source: "", code: null }), "");
   assert.equal(copyNumber(null), "");
   const police = library.groups[0];
-  assert.deepEqual(copyLineText(records[1], police), { format: "MIDI", number: "SBA 20856", artist: "Police" },
+  assert.deepEqual(copyLineText(records[1], police), { format: "MIDI", number: "Songbook A 20856", artist: "Police" },
     "the artist as written, when it is another spelling");
   assert.equal(copyLineText(records[3], police).artist, "", "only case differs: the same artist");
   assert.equal(copyLineText(records[0], police).artist, "");

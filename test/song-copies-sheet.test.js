@@ -102,8 +102,8 @@ test("formatLength: m:ss, rounded; nothing for a missing length", () => {
 });
 
 test("copyFacts: format, songbook + number as the filename writes it, length, own artist when it differs", () => {
-  assert.deepEqual(copyFacts(ROX.copies[0], "The Police"), { format: "Audio", number: "SBB 00001", length: "4:55", artist: "Police" });
-  assert.deepEqual(copyFacts(ROX.copies[2], "The Police"), { format: "MIDI", number: "SBA 20856", length: "", artist: "" });
+  assert.deepEqual(copyFacts(ROX.copies[0], "The Police"), { format: "Audio", number: "Songbook B 00001", length: "4:55", artist: "Police" });
+  assert.deepEqual(copyFacts(ROX.copies[2], "The Police"), { format: "MIDI", number: "Songbook A 20856", length: "", artist: "" });
   assert.equal(copyFacts(ROX.copies[3], "The Police").artist, "", "case aside, the same artist");
   assert.equal(copyFacts(ROX.copies[3], "The Police").format, "Video");
   assert.equal(copyFacts({ kind: "midi", code: 77, source: "" }).number, "77", "no filename: the dial code");
@@ -113,13 +113,14 @@ test("copyFacts: format, songbook + number as the filename writes it, length, ow
 });
 
 test("copyFacts: your own songs (MY) print their songbook as \"My songs\" (M8)", () => {
-  assert.deepEqual(SONGBOOK_NAME, { MY: "My songs" });
+  assert.deepEqual(SONGBOOK_NAME, { MY: "My songs", SBA: "Songbook A", SBB: "Songbook B", SBC: "Songbook C" });
   assert.equal(copyFacts({ kind: "audio", code: null, source: "MY", filename: "Ben&Ben - Leaves.mp3" }).number, "My songs");
   assert.equal(copyFacts({ kind: "midi", code: 7, source: "MY", filename: "007 - Me - Mine.mid" }).number, "My songs 007",
     "the number as the filename writes it, as every songbook");
   assert.equal(copyFacts({ kind: "midi", code: 7, source: "MY" }).number, "My songs 7", "no filename: the dial code");
-  for (const tag of ["SBA", "SBB", "SBC", "MIDI"]) {
-    assert.equal(copyFacts({ kind: "midi", code: 1, source: tag, filename: "1 - A - T.mid" }).number, `${tag} 1`, `${tag}: the tag itself`);
+  for (const [tag, shown] of [["SBA", "Songbook A"], ["SBB", "Songbook B"], ["SBC", "Songbook C"], ["MIDI", "MIDI"]]) {
+    assert.equal(copyFacts({ kind: "midi", code: 1, source: tag, filename: "1 - A - T.mid" }).number, `${shown} 1`,
+      `${tag}: shown as ${shown} (its name; an unlisted tag as itself)`);
   }
   assert.equal(copyFacts({ kind: "midi", code: 1, source: "my", filename: "1 - A - T.mid" }).number, "my 1", "only the exact tag");
   assert.equal(copyFacts({ kind: "midi", code: 1, source: "toString", filename: "1 - A - T.mid" }).number, "toString 1",
@@ -134,7 +135,7 @@ test("the header is the song's; Copies are ranked with their facts and 'plays fi
   assert.equal(el.one(".sheet-artist").textContent, "The Police · 4 copies");
   const cs = copies();
   assert.equal(cs.length, 4);
-  assert.deepEqual(cs.map((b) => b.one(".copy-num").textContent), ["SBB 00001", "SBA 05973", "SBA 20856", "MIDI 1406"]);
+  assert.deepEqual(cs.map((b) => b.one(".copy-num").textContent), ["Songbook B 00001", "Songbook A 05973", "Songbook A 20856", "MIDI 1406"]);
   assert.deepEqual(cs.map((b) => b.one(".copy-fmt").textContent), ["Audio", "MIDI", "MIDI", "Video"]);
   assert.deepEqual(cs.map((b) => b.one(".copy-len").textContent), ["4:55", "4:50", "", "4:45"]);
   assert.deepEqual(cs.map((b) => (b.one(".copy-artist") || { textContent: null }).textContent), ["Police", "Police", null, null]);

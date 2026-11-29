@@ -185,9 +185,9 @@ export async function requestRebuild({ fetchFn = defaultFetch } = {}) {
 // ---------------------------------------------------------------- Add songs (M8): the pure parts
 
 const KIND_NAME = Object.freeze({ midi: "MIDI", audio: "Audio", video: "Video" });
-// A songbook as the check names it: the tag, except your own songs — the copies' rule
-// (ui/song-sheet.js and remote-browse.js SONGBOOK_NAME).
-const SONGBOOK_NAME = Object.freeze({ MY: "My songs" });
+// A songbook as the check names it, as the copies name it (ui/song-sheet.js and
+// remote-browse.js SONGBOOK_NAME — keep the three tables equal).
+const SONGBOOK_NAME = Object.freeze({ MY: "My songs", SBA: "Songbook A", SBB: "Songbook B", SBC: "Songbook C" });
 const own = (o, k) => !!o && typeof o === "object" && Object.prototype.hasOwnProperty.call(o, k);
 const str = (v) => (typeof v === "string" ? v : v == null ? "" : String(v));
 const strings = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string" && x) : []);

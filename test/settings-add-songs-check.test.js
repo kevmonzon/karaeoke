@@ -83,7 +83,7 @@ test("nameText, readText, listText", () => {
   assert.equal(nameText({ artist: "Ben&Ben", title: "Leaves", version: "Acoustic" }), "Ben&Ben – Leaves (Acoustic)");
   assert.equal(nameText({ artist: "", title: "Leaves" }), "Leaves");
   assert.equal(nameText(null), "");
-  assert.equal(readText({ code: 5973, artist: "Police", title: "Roxanne", version: "", songbook: "SBA" }), "Police – Roxanne · No. 5973 · SBA");
+  assert.equal(readText({ code: 5973, artist: "Police", title: "Roxanne", version: "", songbook: "SBA" }), "Police – Roxanne · No. 5973 · Songbook A");
   assert.equal(readText({ code: null, artist: "Me", title: "Mine", songbook: "MY" }), "Me – Mine · My songs", "MY reads as My songs");
   assert.equal(readText({ code: 0, title: "Zero", songbook: "" }), "Zero · No. 0", "0 is a number");
   assert.equal(readText({ code: null, artist: "Ben&Ben", title: "Leaves (Acoustic)", version: "Acoustic", songbook: "MY" }),
