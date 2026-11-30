@@ -305,9 +305,37 @@ def setup() -> None:
     print()
 
 
+# An app that embeds this server can name the address guests should use (the Android app,
+# android/): on a phone that is itself the Wi-Fi hotspot, the route lookup in _lan_ip() picks the
+# MOBILE DATA interface, which no guest can reach. None = no provider (the route decides).
+_lan_ip_provider = None
+
+
+def set_lan_ip_provider(provider) -> None:
+    """Lets an app that embeds this server supply the LAN address guests should use.
+
+    `provider()` returns an IPv4 string, or a falsy value to let the route lookup decide; an
+    exception counts as no answer. None removes it. The QR code's /api/remote/info and the start
+    banner both ask _lan_ip(), so both follow it. Used by android/app/src/main/python/karaeoke_boot.py
+    (test/test_serve_android_hooks.py, test/test_android_contract.py)."""
+    global _lan_ip_provider
+    if provider is not None and not callable(provider):
+        raise TypeError("set_lan_ip_provider needs a callable or None")
+    _lan_ip_provider = provider
+
+
 def _lan_ip() -> str:
-    """Best-effort primary LAN IPv4 of this host. The UDP 'connect' only selects a
-    route (no packets are sent). Falls back to 127.0.0.1 when offline."""
+    """Best-effort primary LAN IPv4 of this host: the embedding app's answer when it gives one
+    (set_lan_ip_provider), else the route lookup. The UDP 'connect' only selects a route (no
+    packets are sent). Falls back to 127.0.0.1 when offline."""
+    provider = _lan_ip_provider
+    if provider is not None:
+        try:
+            ip = provider()
+        except Exception:  # noqa: BLE001 — an app's lookup failing must never stop the server
+            ip = None
+        if ip:
+            return str(ip)
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         s.connect(("8.8.8.8", 80))
@@ -322,6 +350,13 @@ def _flush_playcounts() -> bool:
     """Write the play counts now if a play changed them (shutdown, the app being hidden).
     The table and its debounce timer live in playcounts.py. False when the write failed."""
     return playcounts._flush_playcounts()
+
+
+def flush_playcounts() -> bool:
+    """Public: write the play counts now if a play changed them. For an app that embeds this
+    server and can be stopped without warning (android/: called when the app is hidden).
+    False when the write failed."""
+    return _flush_playcounts()
 
 
 # ---------------------------------------------------------------------------

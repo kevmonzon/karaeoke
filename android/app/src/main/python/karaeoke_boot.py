@@ -1,11 +1,11 @@
 """Starts Ka-Rae-oke's own server (tools/serve.py) inside the Android app.
 
-The Kotlin side extracts the repo's tools/ and src/ to a real folder on the device (APP_DIR) and
-finds the user's "karaeoke" folder (DATA_DIR). serve.py already honours KARAEOKE_APP_DIR and
-KARAEOKE_DATA_DIR, so it runs unchanged. This module sets those, builds argv, makes one
-phone-specific substitution (the LAN address, below) and calls serve.main().
+The Kotlin side extracts this repo's tools/ and src/ (copied into the APK at build time) to a real
+folder on the device (APP_DIR) and finds the user's "karaeoke" folder (DATA_DIR). serve.py honours
+KARAEOKE_APP_DIR and KARAEOKE_DATA_DIR, so it runs unchanged. This module sets those, builds argv,
+gives serve.py the phone's LAN address (serve.set_lan_ip_provider) and calls serve.main().
 
-Nothing here is copied into the repo: the repo's serve.py stays the single source.
+It uses only serve.py's public names; test/test_android_contract.py checks every one of them.
 """
 import collections
 import io
@@ -46,31 +46,30 @@ def log_tail(lines: int = 25) -> str:
     return "\n".join(list(_tail)[-int(lines):])
 
 
-def _android_lan_ip(fallback):
+def _android_lan_ip_provider():
     """The address other phones should use: Wi-Fi or the phone's own hotspot.
 
     serve.py finds its LAN address by routing a UDP socket towards 8.8.8.8. On a phone that is
     the hotspot, that route is the MOBILE DATA interface, so the QR code would carry an address
-    no guest can reach. Android knows the Wi-Fi / hotspot address; ask it, fall back to serve.py.
+    no guest can reach. Android knows the Wi-Fi / hotspot address. Returning None lets serve.py's
+    own lookup decide (it does the same when this raises).
     """
     last = [None]
 
-    def lan_ip():
-        source, ip = "serve.py", None
+    def provider():
+        source, ip = "serve.py's route lookup", None
         try:
             from java import jclass  # Chaquopy's Java bridge
             found = jclass("com.rae.karaeoke.Net").lanAddress()
             if found:
                 source, ip = "Android", str(found)
-        except Exception as exc:  # noqa: BLE001 — any failure means "use serve.py's own answer"
-            source = f"serve.py ({type(exc).__name__}: {exc})"
-        if ip is None:
-            ip = fallback()
+        except Exception as exc:  # noqa: BLE001 — any failure means "let serve.py decide"
+            source = f"serve.py's route lookup ({type(exc).__name__}: {exc})"
         if (source, ip) != last[0]:  # log each change once, for debugging a guest who can't connect
             last[0] = (source, ip)
-            print(f"karaeoke_boot: LAN address {ip} from {source}", flush=True)
+            print(f"karaeoke_boot: LAN address from {source}" + (f": {ip}" if ip else ""), flush=True)
         return ip
-    return lan_ip
+    return provider
 
 
 def run(app_dir: str, data_dir: str, port: int) -> int:
@@ -95,7 +94,7 @@ def run(app_dir: str, data_dir: str, port: int) -> int:
 
     import serve  # noqa: E402 — after sys.path and the environment are set
     _serve = serve
-    serve._lan_ip = _android_lan_ip(serve._lan_ip)
+    serve.set_lan_ip_provider(_android_lan_ip_provider())
     try:
         code = serve.main()
     except SystemExit as exc:
@@ -109,6 +108,6 @@ def flush() -> bool:
     if _serve is None:
         return False
     try:
-        return bool(_serve._flush_playcounts())
+        return bool(_serve.flush_playcounts())
     except Exception:  # noqa: BLE001
         return False

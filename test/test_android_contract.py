@@ -126,6 +126,13 @@ class WhatTheAppUses(unittest.TestCase):
             with self.subTest(called=name):
                 self.assertTrue(callable(getattr(serve, name, None)), "serve.%s is no longer callable" % name)
 
+    def test_the_app_uses_only_public_serve_names(self):
+        """A private name (serve._x) can move or change in any refactor; the public ones
+        (set_lan_ip_provider, flush_playcounts, main) are the promise, with their own tests."""
+        used, _ = serve_attributes(self.boot)
+        self.assertEqual(sorted(n for n in used if n.startswith("_")), [],
+                         "karaeoke_boot.py reaches into serve.py's private names")
+
     def test_every_endpoint_the_app_requests_is_answered(self):
         paths = sorted(set(re.findall(r'(api/[a-z][a-z/-]*)', self.server_kt)))
         self.assertIn("api/quit", paths)
