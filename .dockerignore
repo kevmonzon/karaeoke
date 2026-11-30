@@ -6,6 +6,8 @@ _memory/
 # Dockerfile (it copies only src/ and tools/), so keep them out of the build context.
 private/
 .claude/
+# The Android app: its own build (npm run android), never part of the server image.
+android/
 docs/
 cache/
 backends/

@@ -59,3 +59,10 @@ __pycache__/
 
 # macOS Finder metadata — noise in every directory it touches.
 .DS_Store
+
+# The Android app (android/): Gradle output, caches and the machine-local SDK path.
+/android/.gradle
+/android/build
+/android/app/build
+/android/local.properties
+/android/.idea
