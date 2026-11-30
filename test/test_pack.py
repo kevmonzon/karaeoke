@@ -43,6 +43,7 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 sys.path.insert(0, os.path.join(ROOT, "test"))
 
 import pack  # noqa: E402
+import pack_build  # noqa: E402
 import sample_library as sl  # noqa: E402
 import song_catalog as sc  # noqa: E402
 import song_files as sf  # noqa: E402
@@ -297,7 +298,7 @@ class TestBuiltPack(PackCase):
 
     def test_manifest_with_every_key(self):
         path = os.path.join(self.out, "x.zip")
-        with mock.patch.object(pack, "MAX_ENTRIES", 2):                 # one song per part
+        with mock.patch.object(pack_build, "MAX_ENTRIES", 2):                 # one song per part
             code, report = build(self.src, path, songbook="SBA", pack_id="sba-pack",
                                  title="SBA Pack")
         self.assertEqual(code, 0, report)
@@ -685,7 +686,7 @@ class TestParts(unittest.TestCase):
         self.assertEqual([r.get("lyrics") for r in rows], ["Shared - Song.lrc"] * 2)
 
     def test_the_entry_limit(self):
-        with mock.patch.object(pack, "MAX_ENTRIES", 4):                 # the manifest + 3 files
+        with mock.patch.object(pack_build, "MAX_ENTRIES", 4):                 # the manifest + 3 files
             code, report = build(self.src, os.path.join(self.out, "e.zip"))
         self.assertEqual(code, 0, report)
         parts = sorted(os.listdir(self.out))
@@ -704,7 +705,7 @@ class TestParts(unittest.TestCase):
         self.assertEqual(os.listdir(self.out), [])
 
     def test_a_song_with_more_files_than_a_part_holds(self):
-        with mock.patch.object(pack, "MAX_ENTRIES", 2):
+        with mock.patch.object(pack_build, "MAX_ENTRIES", 2):
             code, report = build(self.src, os.path.join(self.out, "p.zip"))
         self.assertEqual(code, 1, report)
         self.assertIn(pack.R_TOO_MANY, report)
@@ -743,13 +744,13 @@ class TestWriting(PackCase):
         def spy(zips, by_name, expected):
             seen.append(sorted(os.listdir(self.out)))
             return real(zips, by_name, expected)
-        with mock.patch.object(pack, "_check_zips", side_effect=spy):
+        with mock.patch.object(pack_build, "_check_zips", side_effect=spy):
             self.packed()
         self.assertEqual(seen, [[".2026-11-29-sample.zip.part"]])
         self.assertEqual(os.listdir(self.out), ["2026-11-29-sample.zip"])
 
     def test_gone_after_a_verification_failure(self):
-        with mock.patch.object(pack, "_check_zips",
+        with mock.patch.object(pack_build, "_check_zips",
                                return_value=([("entries whose bytes differ", ["x"])], {})):
             code, report = build(self.src, os.path.join(self.out, "p.zip"))
         self.assertEqual(code, 1, report)
@@ -765,7 +766,7 @@ class TestWriting(PackCase):
             if len(calls) == 3:
                 raise OSError("disk full")
             return real(zf, f)
-        with mock.patch.object(pack, "_copy_into", side_effect=fail_later):
+        with mock.patch.object(pack_build, "_copy_into", side_effect=fail_later):
             code, report = build(self.src, os.path.join(self.out, "p.zip"), split=4000)
         self.assertEqual(code, 1, report)
         self.assertIn("disk full", report)
@@ -779,7 +780,7 @@ class TestWriting(PackCase):
                 with open(f.path, "ab") as fh:
                     fh.write(b"more")
             return real(zf, f)
-        with mock.patch.object(pack, "_copy_into", side_effect=grow):
+        with mock.patch.object(pack_build, "_copy_into", side_effect=grow):
             code, report = build(self.src, os.path.join(self.out, "p.zip"))
         self.assertEqual(code, 1, report)
         self.assertIn("changed size", report)
@@ -794,7 +795,7 @@ class TestWriting(PackCase):
             data[3] ^= 0xFF
             overwrite(path, bytes(data))
             return real(zips, by_name, expected)
-        with mock.patch.object(pack, "_check_zips", side_effect=edit_then_check):
+        with mock.patch.object(pack_build, "_check_zips", side_effect=edit_then_check):
             code, report = build(self.src, os.path.join(self.out, "p.zip"))
         self.assertEqual(code, 1, report)
         self.assertIn(pack.V_BYTES, report)
@@ -1217,7 +1218,7 @@ class TestBuildAnswers(PackCase):
         def other(tmp, manifest, version_time, files, force, done, created, answers=None):
             return real(tmp, manifest, version_time, files, force, done, created,
                         answers=answers.replace(b"RA00009", b"RA00099"))
-        with mock.patch.object(pack, "_write_part", side_effect=other):
+        with mock.patch.object(pack_build, "_write_part", side_effect=other):
             code, report = build(self.src, os.path.join(self.out, "p.zip"), answers=self.csv)
         self.assertEqual(code, 1, report)
         self.assertIn(pack.V_ANSWERS_WRITTEN, report)

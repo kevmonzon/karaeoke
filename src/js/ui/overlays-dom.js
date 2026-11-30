@@ -2,8 +2,8 @@
  * overlays-dom.js — the overlay stack's DOM adapter and its history sync (M3, §4.2 of the plan).
  *
  * overlay-stack.js keeps the state; this module turns each stack change into what the page shows:
- *   - visibility: the `hidden` attribute + `.open` class (or only `.open` for a "class" overlay — a
- *     mode no overlay uses since the control bar went, 2026-11-24; the tests keep it);
+ *   - visibility: the `hidden` attribute + `.open` class (the control bar's class-only mode went
+ *     with it — R32);
  *   - `inert` on #stage and on every overlay below the top modal (aria-hidden + a focusin
  *     redirect where the browser has no `inert`); the stage footer (#status included) is inside
  *     #stage, so it goes inert with it;
@@ -163,7 +163,7 @@ export function createOverlays({
   if (!stack || typeof stack.subscribe !== "function") {
     throw new TypeError("createOverlays: the stack must expose subscribe(fn)");
   }
-  const regs = new Map();       // id → { el, visibility, initialFocus, onOpen, onClose }
+  const regs = new Map();       // id → { el, initialFocus, onOpen, onClose }
   const meta = new Map();       // open id → { opener, activated }
   const pending = new Map();    // id → { opener, activated }, set by open() around stack.open()
   const hideTimers = new Map(); // el → timer handle (exit motion before `hidden`)
@@ -206,12 +206,12 @@ export function createOverlays({
     } catch { return 0; }
   }
 
-  function setShown(el, on, visibility, instant = false) {
+  function setShown(el, on, instant = false) {
     if (!el) return;
     const t = hideTimers.get(el);
     if (t !== undefined) { if (typeof win.clearTimeout === "function") win.clearTimeout(t); hideTimers.delete(el); }
     if (on) {
-      if (visibility !== "class" && el.hidden) {
+      if (el.hidden) {
         el.hidden = false;
         void el.offsetWidth;          // style the shown state once so the .open transition runs
       }
@@ -219,7 +219,7 @@ export function createOverlays({
       return;
     }
     el.classList.remove("open");
-    if (visibility === "class" || el.hidden) return;
+    if (el.hidden) return;
     const ms = instant ? 0 : exitMs(el);
     if (ms > 0 && typeof win.setTimeout === "function") {
       hideTimers.set(el, win.setTimeout(() => { hideTimers.delete(el); el.hidden = true; }, ms));
@@ -255,7 +255,7 @@ export function createOverlays({
         const at = open.indexOf(id);
         if (at > topAt) continue;                       // open above the top modal
         if (defOf(id)?.kind === "toast") continue;      // a status read-out stays announced
-        if (at >= 0 || r.visibility === "class") want.add(r.el);
+        if (at >= 0) want.add(r.el);
       }
       const status = byId("status");
       if (status) want.delete(status);                  // never inert (R23)
@@ -264,7 +264,7 @@ export function createOverlays({
     for (const el of want) setInert(el, true);
 
     const scrim = byId("scrim");
-    if (scrim) setShown(scrim, !!top, "hidden");
+    if (scrim) setShown(scrim, !!top);
     const body = doc.body;
     if (body) {
       body.dataset.ov = top || "";
@@ -327,12 +327,11 @@ export function createOverlays({
     const openedModal = opened.filter(isModal);
     const closedModal = closed.filter(isModal);
 
-    // A panel-to-panel change (or a stack.swap) is ONE change: the new overlay takes the old
-    // one's history entry and its opener.
+    // A panel-to-panel change is ONE change: the new panel takes the old one's history entry and
+    // its opener.
     let swapFrom = null;
-    if (openedModal.length && closedModal.length) {
-      if (isPanel(openedModal[0]) && closedModal.some(isPanel)) swapFrom = closedModal.find(isPanel);
-      else if (reason === "swap") swapFrom = closedModal[0];
+    if (openedModal.length && closedModal.length && isPanel(openedModal[0]) && closedModal.some(isPanel)) {
+      swapFrom = closedModal.find(isPanel);
     }
 
     const closedMeta = new Map();
@@ -348,8 +347,8 @@ export function createOverlays({
       meta.set(id, m);
     }
 
-    for (const id of closed) { const r = regs.get(id); if (r) setShown(r.el, false, r.visibility); }
-    for (const id of opened) { const r = regs.get(id); if (r) setShown(r.el, true, r.visibility); }
+    for (const id of closed) { const r = regs.get(id); if (r) setShown(r.el, false); }
+    for (const id of opened) { const r = regs.get(id); if (r) setShown(r.el, true); }
     refreshLayers();
 
     for (const id of closed) hook(regs.get(id)?.onClose);
@@ -393,10 +392,10 @@ export function createOverlays({
   }
 
   const api = {
-    register(id, { el = null, visibility = "hidden", initialFocus = null, onOpen = null, onClose = null } = {}) {
-      const r = { el, visibility: visibility === "class" ? "class" : "hidden", initialFocus, onOpen, onClose };
+    register(id, { el = null, initialFocus = null, onOpen = null, onClose = null } = {}) {
+      const r = { el, initialFocus, onOpen, onClose };
       regs.set(id, r);
-      if (el) setShown(el, stack.isOpen(id), r.visibility, true);
+      if (el) setShown(el, stack.isOpen(id), true);
       refreshLayers();
     },
 

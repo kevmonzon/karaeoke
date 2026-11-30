@@ -5,7 +5,7 @@ test_serve_song.py — GET/HEAD /song/<filename> in serve.py (step M3 of song pa
 Run with:  python3 -m unittest discover -s test -p 'test_*.py' -t test   (or `npm test`)
 
 A real serve.ThreadingServer on an ephemeral 127.0.0.1 port (loopback only, like
-test_serve_kiosk.py), with serve.SONG_INDEX pointed at sample_library.build_data_dir() in a
+test_serve_kiosk.py), with library_api.SONG_INDEX pointed at sample_library.build_data_dir() in a
 temporary DATA_DIR (serve.DATA_DIR is pointed there too, so the data routes are live and the
 404s below prove something):
 
@@ -43,6 +43,7 @@ sys.path.insert(0, os.path.join(ROOT, "test"))
 
 import sample_library as sl  # noqa: E402
 import serve  # noqa: E402
+import library_api  # noqa: E402
 import song_index as si  # noqa: E402
 from test_song_index import member, raw_zip  # noqa: E402
 
@@ -68,7 +69,7 @@ class SongServer:
         test.addCleanup(self._static.cleanup)
         with open(os.path.join(self._static.name, "app.js"), "wb") as fh:
             fh.write(APP_JS)
-        patcher_index = mock.patch.object(serve, "SONG_INDEX", index)
+        patcher_index = mock.patch.object(library_api, "SONG_INDEX", index)
         patcher_data = mock.patch.object(serve, "DATA_DIR", data_dir)
         patcher_index.start()
         patcher_data.start()
@@ -505,7 +506,7 @@ class TestExistingRoutes(SongServerTest):
 
     def test_extensions_map_unchanged_for_song_types(self):
         # /song/ has its own text types; the static map keeps exactly what the stdlib gives it
-        for ext in serve.SONG_TYPES:
+        for ext in library_api.SONG_TYPES:
             if ext == ".ogg":
                 continue                    # the static map's own video/ogg (for /bgv/ clips) stays
             self.assertEqual(serve.Handler.extensions_map.get(ext),
@@ -542,21 +543,21 @@ class TestSongIndexOnFirstUse(unittest.TestCase):
             return real_scan(self_)
 
         got = []
-        with mock.patch.object(serve, "SONG_INDEX", None), mock.patch.object(serve, "DATA_DIR", tmp.name), \
+        with mock.patch.object(library_api, "SONG_INDEX", None), mock.patch.object(serve, "DATA_DIR", tmp.name), \
                 mock.patch.object(si.SongIndex, "scan", counting_scan):
-            threads = [threading.Thread(target=lambda: got.append(serve._song_index())) for _ in range(8)]
+            threads = [threading.Thread(target=lambda: got.append(library_api._song_index())) for _ in range(8)]
             for t in threads:
                 t.start()
             for t in threads:
                 t.join(timeout=30)
-            self.assertIs(serve.SONG_INDEX, got[0])
+            self.assertIs(library_api.SONG_INDEX, got[0])
         self.assertEqual(len(scans), 1)
         self.assertEqual(len(got), 8)
         self.assertTrue(all(g is got[0] for g in got))
         self.assertEqual([s["path"] for s in got[0].sources], [s["path"] for s in expected["sources"]])
 
     def test_song_range_parsing(self):
-        r = serve._song_range
+        r = library_api._song_range
         self.assertEqual(r(None, 100), None)
         self.assertEqual(r("bytes=0-9", 100), (0, 9))
         self.assertEqual(r(" bytes=90- ", 100), (90, 99))

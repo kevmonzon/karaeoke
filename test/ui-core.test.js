@@ -91,8 +91,7 @@ test("stack: back ignores non-modal overlays", () => {
   changes.length = 0;
   assert.equal(stack.back(), null);
   assert.deepEqual(stack.list(), ["controls", "adjust"]);
-  assert.equal(stack.top(), null);
-  assert.equal(stack.modalOpen(), false);
+  assert.equal(stack.top(), null);                  // no modal open (modalOpen() went: R32)
   assert.equal(changes.length, 0);
 });
 
@@ -153,25 +152,6 @@ test("stack: opener and data round-trip", () => {
   assert.equal(stack.data("search"), null);
 });
 
-test("stack: swap closes one panel and opens another in one change", () => {
-  const { stack, changes } = makeStack();
-  stack.open("controls");
-  stack.open("queue");
-  changes.length = 0;
-  assert.equal(stack.swap("queue", "settings", { opener: "q", data: 1 }), true);
-  assert.equal(changes.length, 1);
-  assert.deepEqual(changes[0], { opened: ["settings"], closed: ["queue"], top: "settings", reason: "swap" });
-  assert.deepEqual(stack.list(), ["controls", "settings"]);
-  assert.equal(stack.opener("settings"), "q");
-  assert.equal(stack.data("settings"), 1);
-  // refused, with nothing changed: from not open, to already open, same id, unknown id
-  assert.equal(stack.swap("queue", "mixer"), false);
-  assert.equal(stack.swap("controls", "settings"), false);
-  assert.equal(stack.swap("settings", "settings"), false);
-  assert.equal(stack.swap("settings", "nope"), false);
-  assert.equal(changes.length, 1);
-});
-
 test("stack: the seven overlay ids match the spec (no queue panel since 2026-11-24)", () => {
   const P = (kind, modal, group, z, autoHideMs = 0) => ({ kind, modal, group, z, autoHideMs });
   assert.deepEqual(OVERLAY_DEFS, {
@@ -196,18 +176,6 @@ test("stack: toggle returns the new open state", () => {
   assert.equal(stack.toggle("queue"), false);
   assert.equal(stack.isOpen("queue"), false);
   assert.deepEqual(changes.map((c) => c.reason), ["open", "toggle"]);
-});
-
-test("stack: closeAll closes everything in one change, top first", () => {
-  const { stack, changes } = makeStack();
-  stack.open("controls");
-  stack.open("settings");
-  stack.open("confirm");
-  changes.length = 0;
-  assert.deepEqual(stack.closeAll("reset"), ["confirm", "settings", "controls"]);
-  assert.deepEqual(changes, [{ opened: [], closed: ["confirm", "settings", "controls"], top: null, reason: "reset" }]);
-  assert.deepEqual(stack.closeAll(), []);
-  assert.equal(changes.length, 1);                  // nothing to close: no event
 });
 
 test("stack: an auto-hide period survives close and 0 disables it", () => {

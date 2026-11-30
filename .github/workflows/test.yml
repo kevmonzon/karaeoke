@@ -4,6 +4,10 @@
 # just "run both test suites". There is nothing to install: node --test is built in, and the
 # Python side is stdlib unittest, matching the rule the tooling already follows.
 #
+# The Python half runs twice: on 3.12 (what the Docker image ships) and on 3.8, the oldest
+# version the README promises. 3.8 is not on the ubuntu-24.04 runners, so it gets
+# ubuntu-22.04. The JavaScript suite and the syntax check run once, on the 3.12 leg.
+#
 # What this cannot cover: anything needing a browser (the synth, the engines, the lyric
 # rendering, the relay's HTTP paths). Those are verified by hand — see CLAUDE.md §13.
 
@@ -17,7 +21,16 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    name: test (Python ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python-version: "3.12"
+            os: ubuntu-latest
+          - python-version: "3.8"
+            os: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
 
@@ -27,9 +40,10 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
 
       - name: Unit tests (JavaScript — pure logic)
+        if: matrix.python-version == '3.12'
         run: npm run test:js
 
       - name: Unit tests (Python — song files, packs, catalog, server)
@@ -38,6 +52,7 @@ jobs:
       # Cheap guard against a syntax error reaching the branch: nothing compiles this code
       # before a browser does, so a typo in a module would otherwise only surface at runtime.
       - name: Syntax-check every module
+        if: matrix.python-version == '3.12'
         run: |
           for f in $(git ls-files 'src/**/*.js' 'src/*.js' 'tools/*.py'); do
             case "$f" in

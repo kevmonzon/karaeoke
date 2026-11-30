@@ -4,8 +4,9 @@
 #   open http://localhost:52723/
 #
 # The ./data directory on the host is mounted at /data in the container, so your
-# song library (kar_raw/), videos/, soundfont, bgv/, and catalogs are supplied
-# by the volume — the image itself stays small and immutable.
+# song library (packs in song_packs/*.zip, your own files in songs/), soundfont, bgv/
+# and the song catalog are supplied by the volume — the image itself stays small and
+# immutable.
 services:
   karaeoke:
     build: .
@@ -17,3 +18,10 @@ services:
     environment:
       - KARAEOKE_DATA_DIR=/data
     restart: unless-stopped
+    healthcheck:
+      # The image has Python, not curl: any HTTP error or timeout makes this exit non-zero.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:52723/api/library/status', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s

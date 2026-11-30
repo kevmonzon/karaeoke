@@ -465,8 +465,8 @@ test("shortcuts UI: digits and nameless keys are refused; capture goes on", () =
   assert.match(s.prompt().one(".sc-msg").textContent, /no key name/);
   assert.deepEqual(s.doc.routerSaw, []);
   assert.equal(s.prompt().hidden, false);
-  s.doc.key("j");
-  assert.deepEqual(s.overrides, { next: ["j", "MediaTrackNext", "GamepadRB"] });
+  s.doc.key("w");   // a key no action holds (j is seekBack's since I13)
+  assert.deepEqual(s.overrides, { next: ["w", "MediaTrackNext", "GamepadRB"] });
 });
 
 test("shortcuts UI: arrows, Enter and Tab pass through; chords too, with a reason; modifiers silently", () => {
@@ -516,8 +516,8 @@ test("shortcuts UI: another key while asking replaces the question", () => {
   s.chip("next", "n").click();
   s.doc.key("s");
   assert.equal(s.prompt().hidden, false);
-  s.doc.key("j");
-  assert.deepEqual(s.overrides, { next: ["j", "MediaTrackNext", "GamepadRB"] });
+  s.doc.key("w");   // a key no action holds (j is seekBack's since I13)
+  assert.deepEqual(s.overrides, { next: ["w", "MediaTrackNext", "GamepadRB"] });
   assert.equal(s.prompt().hidden, true);
 });
 

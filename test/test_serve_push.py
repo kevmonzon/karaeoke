@@ -39,10 +39,10 @@ import urllib.parse
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
 
 import serve  # noqa: E402
+import relay  # noqa: E402
 
 ROOM = "ABC123"
-NEW_COMMAND_TYPES = ("playnow", "priority", "digit", "digit_delete", "digit_clear",
-                     "digit_commit", "restart", "bg")
+NEW_COMMAND_TYPES = ("playnow", "priority", "restart", "bg")
 
 
 class FakeClock:
@@ -112,14 +112,15 @@ def now_playing(**kw):
 class PushTestCase(unittest.TestCase):
     """Clean relay tables, a controllable clock, and every patched module name restored."""
 
-    PATCHED = ("SSE_HEARTBEAT", "SSE_MAX_AGE", "SSE_MAX_PER_ROOM", "SSE_MAX_TOTAL", "SSE_PEER_CHECK",
-               "_room_poll", "_lan_ip", "DATA_DIR")
+    PATCHED = ((relay, "SSE_HEARTBEAT"), (relay, "SSE_MAX_AGE"), (relay, "SSE_MAX_PER_ROOM"),
+               (relay, "SSE_MAX_TOTAL"), (relay, "SSE_PEER_CHECK"), (relay, "_room_poll"),
+               (serve, "_lan_ip"), (serve, "DATA_DIR"))
 
     def setUp(self):
-        self._saved = {n: getattr(serve, n) for n in self.PATCHED}
-        serve._rooms.clear()
-        serve._sse_slots.clear()
-        serve._compact_cache = None
+        self._saved = {(m, n): getattr(m, n) for m, n in self.PATCHED}
+        relay._rooms.clear()
+        relay._sse_slots.clear()
+        relay._compact_cache = None
         self._threads = []
         self.clock = FakeClock()
         self._real_time = serve.time.time
@@ -127,36 +128,36 @@ class PushTestCase(unittest.TestCase):
 
     def tearDown(self):
         # Stop any stream still running before the clock and the patches go back.
-        with serve._remote_cond:
-            for slot in list(serve._sse_slots.values()):
+        with relay._remote_cond:
+            for slot in list(relay._sse_slots.values()):
                 slot.closed = True
-            serve._remote_cond.notify_all()
+            relay._remote_cond.notify_all()
         for t in self._threads:
             t.join(2.0)
-        for n, v in self._saved.items():
-            setattr(serve, n, v)
+        for (m, n), v in self._saved.items():
+            setattr(m, n, v)
         serve.time.time = self._real_time
-        serve._rooms.clear()
-        serve._sse_slots.clear()
-        serve._compact_cache = None
+        relay._rooms.clear()
+        relay._sse_slots.clear()
+        relay._compact_cache = None
 
     # -- helpers -------------------------------------------------------------------------
     def host_push(self, room=ROOM, ack=0, **kw):
         snap = {"room": room, "ackSeq": ack, "now": None, "queue": [], "settings": {}}
         snap.update(kw)
-        return serve._room_host_sync(snap)
+        return relay._room_host_sync(snap)
 
     def poll(self, cursor=None, role="guest", room=ROOM):
-        with serve._remote_lock:
-            return serve._room_poll(room, role, cursor or {"rev": -1, "heavy": "", "seq": 0})
+        with relay._remote_lock:
+            return relay._room_poll(room, role, cursor or {"rev": -1, "heavy": "", "seq": 0})
 
     def start_stream(self, role="guest", cid="cid-test-0001", room=ROOM, on_write=None,
                      peer_closed=None):
-        slot = serve._sse_slot_acquire(room, role, cid)
+        slot = relay._sse_slot_acquire(room, role, cid)
         self.assertIsNotNone(slot)
         sink = Sink(on_write)
         args = (slot, room, role, sink) + ((peer_closed,) if peer_closed else ())
-        t = threading.Thread(target=serve._sse_serve, args=args, daemon=True)
+        t = threading.Thread(target=relay._sse_serve, args=args, daemon=True)
         t.start()
         self._threads.append(t)
         return slot, sink, t
@@ -258,13 +259,13 @@ class TestRoomPoll(PushTestCase):
     def test_host_poll_yields_commands_in_seq_order_once(self):
         self.host_push()
         for t in ("play", "next", "enqueue"):
-            serve._room_add_command(ROOM, {"type": t})
+            relay._room_add_command(ROOM, {"type": t})
         events, cursor = self.poll(role="host")
         self.assertEqual([name for name, _ in events], ["command"] * 3)
         self.assertEqual([d["seq"] for _, d in events], [1, 2, 3])
         self.assertEqual([d["type"] for _, d in events], ["play", "next", "enqueue"])
         self.assertEqual(self.poll(cursor, role="host")[0], [])
-        serve._room_add_command(ROOM, {"type": "pause"})
+        relay._room_add_command(ROOM, {"type": "pause"})
         events, cursor = self.poll(cursor, role="host")
         self.assertEqual([d["seq"] for _, d in events], [4])
         # A host push (rev bump) alone produces nothing on the host's stream.
@@ -273,7 +274,7 @@ class TestRoomPoll(PushTestCase):
 
     def test_host_poll_does_not_replace_the_post_drain(self):
         self.host_push()
-        serve._room_add_command(ROOM, {"type": "next"})
+        relay._room_add_command(ROOM, {"type": "next"})
         events, cursor = self.poll(role="host")
         self.assertEqual([d["seq"] for _, d in events], [1])
         # Seen on the stream, still re-delivered by the POST drain until acked.
@@ -287,7 +288,7 @@ class TestRoomPoll(PushTestCase):
         self.assertIsNone(self.poll(room="bad code"))
         self.host_push()
         self.assertIsNotNone(self.poll())
-        self.clock.advance(serve.ROOM_TTL + 1)
+        self.clock.advance(relay.ROOM_TTL + 1)
         self.assertIsNone(self.poll())
         self.assertIsNone(self.poll(role="host"))
 
@@ -296,15 +297,15 @@ class TestRoomPoll(PushTestCase):
         # holding the old cursor must not mistake the new room's events for ones it has seen.
         for _ in range(3):
             self.host_push(now=now_playing())
-        serve._room_add_command(ROOM, {"type": "play"})
-        serve._room_add_command(ROOM, {"type": "play"})
+        relay._room_add_command(ROOM, {"type": "play"})
+        relay._room_add_command(ROOM, {"type": "play"})
         _, guest_cursor = self.poll()
         _, host_cursor = self.poll(role="host")
-        self.clock.advance(serve.ROOM_TTL + 1)
+        self.clock.advance(relay.ROOM_TTL + 1)
         for _ in range(3):
             self.host_push(now=now_playing())       # the first one GCs and re-creates the room
-        self.assertEqual(serve._rooms[ROOM]["rev"], guest_cursor["rev"])
-        serve._room_add_command(ROOM, {"type": "next"})
+        self.assertEqual(relay._rooms[ROOM]["rev"], guest_cursor["rev"])
+        relay._room_add_command(ROOM, {"type": "next"})
         events, _ = self.poll(guest_cursor)
         self.assertEqual([name for name, _ in events], ["state"])
         events, _ = self.poll(host_cursor, role="host")
@@ -313,37 +314,42 @@ class TestRoomPoll(PushTestCase):
     def test_heavy_key_ignores_only_the_clock(self):
         a = {"now": now_playing(position=1.0, duration=2.0, score=3), "queue": [], "settings": {}}
         b = {"now": now_playing(position=9.0, duration=8.0, score=7), "queue": [], "settings": {}}
-        self.assertEqual(serve._heavy_key(a), serve._heavy_key(b))
+        self.assertEqual(relay._heavy_key(a), relay._heavy_key(b))
         # Key order inside the snapshot must not matter (the key is a comparison token).
         c = {"settings": {}, "queue": [], "now": dict(reversed(list(a["now"].items())))}
-        self.assertEqual(serve._heavy_key(a), serve._heavy_key(c))
-        self.assertNotEqual(serve._heavy_key(a), serve._heavy_key({**a, "now": None}))
+        self.assertEqual(relay._heavy_key(a), relay._heavy_key(c))
+        self.assertNotEqual(relay._heavy_key(a), relay._heavy_key({**a, "now": None}))
 
 
 class TestSnapshotAdditions(PushTestCase):
     def test_state_carries_songrev_and_notice(self):
         self.host_push()
-        s = serve._room_state(ROOM, None)
+        s = relay._room_state(ROOM, None)
         self.assertEqual((s["songRev"], s["notice"]), (0, ""))     # defaults for an old host
         self.host_push(songRev=4, notice="x" * 300)
-        s = serve._room_state(ROOM, None)
+        s = relay._room_state(ROOM, None)
         self.assertEqual(s["songRev"], 4)
         self.assertEqual(s["notice"], "x" * 200)                    # truncated to 200
         for junk_rev, junk_notice in (("abc", 5), (None, None), (-3, ["no"]), ({}, {})):
             self.host_push(songRev=junk_rev, notice=junk_notice)
-            s = serve._room_state(ROOM, None)
+            s = relay._room_state(ROOM, None)
             self.assertEqual((s["songRev"], s["notice"]), (0, ""), (junk_rev, junk_notice))
         # The unchanged short-circuit is untouched.
-        self.assertEqual(serve._room_state(ROOM, s["rev"]), {"ok": True, "rev": s["rev"],
+        self.assertEqual(relay._room_state(ROOM, s["rev"]), {"ok": True, "rev": s["rev"],
                                                             "unchanged": True})
 
     def test_new_command_types_are_accepted(self):
         self.host_push()
         for i, t in enumerate(NEW_COMMAND_TYPES, start=1):
-            self.assertEqual(serve._room_add_command(ROOM, {"type": t}), i, t)
+            self.assertEqual(relay._room_add_command(ROOM, {"type": t}), i, t)
         self.assertEqual([c["type"] for c in self.host_push()["commands"]], list(NEW_COMMAND_TYPES))
         events, _ = self.poll(role="host")
         self.assertEqual([d["type"] for _, d in events], list(NEW_COMMAND_TYPES))
+
+    def test_retired_digit_commands_are_refused(self):
+        self.host_push()
+        for t in ("digit", "digit_delete", "digit_clear", "digit_commit"):
+            self.assertEqual(relay._room_add_command(ROOM, {"type": t}), 0, t)
 
     def test_room_writes_wake_a_waiter(self):
         self.host_push()
@@ -352,9 +358,9 @@ class TestSnapshotAdditions(PushTestCase):
             ready, result = threading.Event(), []
 
             def waiter():
-                with serve._remote_cond:
+                with relay._remote_cond:
                     ready.set()                       # the action cannot take the lock
-                    result.append(serve._remote_cond.wait(timeout=2))   # until we park here
+                    result.append(relay._remote_cond.wait(timeout=2))   # until we park here
 
             t = threading.Thread(target=waiter, daemon=True)
             t.start()
@@ -364,42 +370,42 @@ class TestSnapshotAdditions(PushTestCase):
             return result == [True]
 
         self.assertTrue(woken_by(lambda: self.host_push()), "host sync")
-        self.assertTrue(woken_by(lambda: serve._room_add_command(ROOM, {"type": "play"})),
+        self.assertTrue(woken_by(lambda: relay._room_add_command(ROOM, {"type": "play"})),
                         "command add")
-        self.assertTrue(woken_by(lambda: serve._room_put_song(ROOM, 1, "midi:1", {})), "song put")
+        self.assertTrue(woken_by(lambda: relay._room_put_song(ROOM, 1, "midi:1", {})), "song put")
 
 
 class TestSongDocument(PushTestCase):
     def test_song_doc_round_trip_and_rev(self):
         self.host_push()
-        self.assertEqual(serve._room_get_song(ROOM),
+        self.assertEqual(relay._room_get_song(ROOM),
                          {"ok": True, "songRev": 0, "id": "", "doc": None})
         doc = {"lines": [{"start": 1.0, "syllables": [{"time": 1.0, "text": "La"}]}]}
-        self.assertEqual(serve._room_put_song(ROOM, 1, "midi:5", doc), {"ok": True, "songRev": 1})
-        self.assertEqual(serve._room_get_song(ROOM.lower()),
+        self.assertEqual(relay._room_put_song(ROOM, 1, "midi:5", doc), {"ok": True, "songRev": 1})
+        self.assertEqual(relay._room_get_song(ROOM.lower()),
                          {"ok": True, "songRev": 1, "id": "midi:5", "doc": doc})
-        self.assertEqual(serve._room_put_song(ROOM, 2, "video:9", None), {"ok": True, "songRev": 2})
-        got = serve._room_get_song(ROOM)
+        self.assertEqual(relay._room_put_song(ROOM, 2, "video:9", None), {"ok": True, "songRev": 2})
+        got = relay._room_get_song(ROOM)
         self.assertEqual((got["songRev"], got["id"], got["doc"]), (2, "video:9", None))
         for bad_rev in ("x", None, -1, True):
-            self.assertEqual(serve._room_put_song(ROOM, bad_rev, "midi:5", doc)["error"],
+            self.assertEqual(relay._room_put_song(ROOM, bad_rev, "midi:5", doc)["error"],
                              "songRev", repr(bad_rev))
-        self.assertEqual(serve._room_put_song(ROOM, 3, "midi:5", ["not", "a", "doc"])["error"], "doc")
-        self.assertEqual(serve._room_get_song(ROOM)["songRev"], 2)   # refusals stored nothing
+        self.assertEqual(relay._room_put_song(ROOM, 3, "midi:5", ["not", "a", "doc"])["error"], "doc")
+        self.assertEqual(relay._room_get_song(ROOM)["songRev"], 2)   # refusals stored nothing
 
     def test_song_doc_for_a_dead_room_is_refused(self):
-        self.assertEqual(serve._room_put_song("ZZZZZZ", 1, "midi:1", {}),
+        self.assertEqual(relay._room_put_song("ZZZZZZ", 1, "midi:1", {}),
                          {"ok": False, "error": "no-room"})
-        self.assertEqual(serve._room_get_song("ZZZZZZ"), {"ok": False, "error": "no-room"})
-        self.assertEqual(serve._room_get_song("no good"), {"ok": False, "error": "no-room"})
+        self.assertEqual(relay._room_get_song("ZZZZZZ"), {"ok": False, "error": "no-room"})
+        self.assertEqual(relay._room_get_song("no good"), {"ok": False, "error": "no-room"})
         self.host_push()
-        serve._room_put_song(ROOM, 1, "midi:1", {"lines": []})
-        self.clock.advance(serve.ROOM_TTL + 1)
-        self.assertEqual(serve._room_put_song(ROOM, 2, "midi:1", {})["error"], "no-room")
-        self.assertEqual(serve._room_get_song(ROOM)["error"], "no-room")
+        relay._room_put_song(ROOM, 1, "midi:1", {"lines": []})
+        self.clock.advance(relay.ROOM_TTL + 1)
+        self.assertEqual(relay._room_put_song(ROOM, 2, "midi:1", {})["error"], "no-room")
+        self.assertEqual(relay._room_get_song(ROOM)["error"], "no-room")
         # The document dies with the room: a host coming back starts empty.
         self.host_push()
-        self.assertEqual(serve._room_get_song(ROOM)["songRev"], 0)
+        self.assertEqual(relay._room_get_song(ROOM)["songRev"], 0)
 
 
 # ---------------------------------------------------------------------------------------
@@ -410,17 +416,17 @@ class TestCompactCatalogCache(PushTestCase):
         # Since song packs M5 the route reads DATA_DIR/song-catalog.json: the same four songs.
         path = os.path.join(self.use_data_dir(), "song-catalog.json")
         write_song_catalog(path, MIDI + VIDEO + AUDIO)
-        real_rows, builds = serve._compact_song_rows, []
+        real_rows, builds = relay._compact_song_rows, []
 
         def counting_rows(*a):
             builds.append(1)
             time.sleep(0.1)          # long enough for the other callers to pile up
             return real_rows(*a)
 
-        serve._compact_song_rows = counting_rows
+        relay._compact_song_rows = counting_rows
         self.addCleanup(setattr, serve, "_compact_song_rows", real_rows)
         results = []
-        threads = [threading.Thread(target=lambda: results.append(serve._compact_catalog()))
+        threads = [threading.Thread(target=lambda: results.append(relay._compact_catalog()))
                    for _ in range(3)]
         for t in threads:
             t.start()
@@ -434,16 +440,16 @@ class TestCompactCatalogCache(PushTestCase):
         self.assertEqual(etag, f'"{body["rev"]}"')
         self.assertEqual(list(body)[:2], ["v", "rev"])
         self.assertEqual(len(body["rows"]), 4)
-        self.assertIs(serve._compact_catalog()[0], identity)          # served from the cache
+        self.assertIs(relay._compact_catalog()[0], identity)          # served from the cache
         write_song_catalog(path, MIDI + VIDEO + AUDIO + AUDIO)
-        identity2, _, etag2 = serve._compact_catalog()
+        identity2, _, etag2 = relay._compact_catalog()
         self.assertEqual(len(builds), 2)
         self.assertNotEqual(etag2, etag)
         self.assertEqual(len(json.loads(identity2)["rows"]), 5)
 
     def test_missing_catalogues_build_an_empty_body(self):
         self.use_data_dir()
-        identity, _, _ = serve._compact_catalog()
+        identity, _, _ = relay._compact_catalog()
         self.assertEqual(json.loads(identity)["rows"], [])
 
 
@@ -453,11 +459,11 @@ class TestCompactCatalogCache(PushTestCase):
 class TestStreamLoop(PushTestCase):
     def test_notify_during_write_is_not_lost(self):
         # The heartbeat is 3 s, so any event that waits for it misses the 0.5 s budget.
-        serve.SSE_HEARTBEAT = 3.0
-        serve.SSE_PEER_CHECK = 3.0     # the 1 s peer check would otherwise bound a lost wake
-        serve.SSE_MAX_AGE = 30
+        relay.SSE_HEARTBEAT = 3.0
+        relay.SSE_PEER_CHECK = 3.0     # the 1 s peer check would otherwise bound a lost wake
+        relay.SSE_MAX_AGE = 30
         self.host_push(now=now_playing(), queue=[])
-        real_poll = serve._room_poll
+        real_poll = relay._room_poll
         window, polled_empty, problems = threading.Event(), threading.Event(), []
 
         def slow_poll(code, role, cursor):
@@ -467,7 +473,7 @@ class TestStreamLoop(PushTestCase):
                 time.sleep(0.15)        # inside the gap between this poll and the wait
             return res
 
-        serve._room_poll = slow_poll
+        relay._room_poll = slow_poll
 
         def inject():
             if polled_empty.wait(2):
@@ -480,7 +486,7 @@ class TestStreamLoop(PushTestCase):
             if n == 1:
                 # (a) a change and its notify_all() from INSIDE the first write. The stream
                 # must not hold the relay lock while writing (that would deadlock here).
-                if serve._remote_lock.locked():
+                if relay._remote_lock.locked():
                     problems.append("the stream wrote while holding _remote_lock")
                     return
                 self.host_push(now=now_playing(), queue=[{"id": "midi:2"}])
@@ -500,39 +506,39 @@ class TestStreamLoop(PushTestCase):
         self.assertEqual(queues, [[], [{"id": "midi:2"}], [{"id": "midi:3"}]])
 
     def test_stream_ends_after_max_age(self):
-        serve.SSE_HEARTBEAT = 5.0      # far longer than the age: the deadline must still win
-        serve.SSE_MAX_AGE = 0.2
+        relay.SSE_HEARTBEAT = 5.0      # far longer than the age: the deadline must still win
+        relay.SSE_MAX_AGE = 0.2
         self.host_push(now=now_playing())
         started = time.monotonic()
         _, sink, t = self.start_stream()
         t.join(1.5)
         self.assertFalse(t.is_alive(), "the stream outlived SSE_MAX_AGE")
         self.assertLess(time.monotonic() - started, 1.5)
-        self.assertEqual(serve._sse_counts()[0], 0)
+        self.assertEqual(relay._sse_counts()[0], 0)
         self.assertTrue(sink.text().startswith("retry: 2000\n\n"))
         self.assertEqual([name for _, name, _ in sink.events()], ["state"])
 
     def test_same_cid_replaces_old_slot(self):
-        serve.SSE_HEARTBEAT = 5.0
+        relay.SSE_HEARTBEAT = 5.0
         self.host_push(now=now_playing())
         first, sink, t = self.start_stream(cid="same-tab-0001")
         self.assertTrue(sink.wait_until(lambda s: s.count("state") >= 1))
-        second = serve._sse_slot_acquire(ROOM, "guest", "same-tab-0001")
+        second = relay._sse_slot_acquire(ROOM, "guest", "same-tab-0001")
         self.assertTrue(first.closed)
         self.assertFalse(second.closed)
-        self.assertEqual(serve._sse_counts()[0], 1)
+        self.assertEqual(relay._sse_counts()[0], 1)
         t.join(1.0)                     # the old loop was parked in wait(); it must wake
         self.assertFalse(t.is_alive())
-        self.assertEqual(serve._sse_counts()[0], 1, "the old loop freed its successor's slot")
-        other = serve._sse_slot_acquire(ROOM, "host", "same-tab-0001")   # another role: new
-        self.assertEqual(serve._sse_counts()[0], 2)
-        serve._sse_slot_release(second)
-        serve._sse_slot_release(other)
-        serve._sse_slot_release(second)  # idempotent
-        self.assertEqual(serve._sse_counts()[0], 0)
+        self.assertEqual(relay._sse_counts()[0], 1, "the old loop freed its successor's slot")
+        other = relay._sse_slot_acquire(ROOM, "host", "same-tab-0001")   # another role: new
+        self.assertEqual(relay._sse_counts()[0], 2)
+        relay._sse_slot_release(second)
+        relay._sse_slot_release(other)
+        relay._sse_slot_release(second)  # idempotent
+        self.assertEqual(relay._sse_counts()[0], 0)
 
     def test_heartbeat_is_a_named_event(self):
-        serve.SSE_HEARTBEAT = 0.05
+        relay.SSE_HEARTBEAT = 0.05
         self.host_push(now=now_playing())
         _, sink, _ = self.start_stream()
         self.assertTrue(sink.wait_until(lambda s: s.count("hb") >= 2))
@@ -543,14 +549,14 @@ class TestStreamLoop(PushTestCase):
         self.assertEqual(sink.events()[0][1], "state")
 
     def test_host_stream_carries_commands(self):
-        serve.SSE_HEARTBEAT = 5.0
+        relay.SSE_HEARTBEAT = 5.0
         self.host_push()
         _, sink, _ = self.start_stream(role="host", cid="host-tab-0001")
-        serve._room_add_command(ROOM, {"type": "enqueue", "id": "midi:4", "by": "Ana"})
-        serve._room_add_command(ROOM, {"type": "playnow", "id": "midi:5"})
+        relay._room_add_command(ROOM, {"type": "enqueue", "id": "midi:4", "by": "Ana"})
+        relay._room_add_command(ROOM, {"type": "playnow", "id": "midi:5"})
         self.assertTrue(sink.wait_until(lambda s: s.count("command") >= 2))
         self.host_push(ack=2, now=now_playing())        # a push is not a host event
-        serve._room_add_command(ROOM, {"type": "next"})
+        relay._room_add_command(ROOM, {"type": "next"})
         self.assertTrue(sink.wait_until(lambda s: s.count("command") >= 3))
         cmds = [d for _, name, d in sink.events() if name == "command"]
         self.assertEqual([(c["seq"], c["type"]) for c in cmds],
@@ -559,19 +565,19 @@ class TestStreamLoop(PushTestCase):
         self.assertEqual({name for _, name, _ in sink.events()}, {"command"})
 
     def test_a_dead_room_ends_the_stream_with_gone(self):
-        serve.SSE_HEARTBEAT = 0.05
+        relay.SSE_HEARTBEAT = 0.05
         self.host_push(now=now_playing())
         _, sink, t = self.start_stream()
         self.assertTrue(sink.wait_until(lambda s: s.count("state") >= 1))
-        self.clock.advance(serve.ROOM_TTL + 1)
+        self.clock.advance(relay.ROOM_TTL + 1)
         t.join(1.5)
         self.assertFalse(t.is_alive())
         self.assertTrue(sink.text().endswith('event: gone\ndata: {"error":"no-room"}\n\n'))
-        self.assertEqual(serve._sse_counts()[0], 0)
+        self.assertEqual(relay._sse_counts()[0], 0)
 
     def test_a_closed_peer_frees_its_slot_without_waiting_for_a_heartbeat(self):
-        serve.SSE_HEARTBEAT = 30        # production-like: a heartbeat never comes in this test
-        self.assertEqual(serve.SSE_PEER_CHECK, 1.0)
+        relay.SSE_HEARTBEAT = 30        # production-like: a heartbeat never comes in this test
+        self.assertEqual(relay.SSE_PEER_CHECK, 1.0)
         self.host_push(now=now_playing())
         gone = threading.Event()
         flipped_at = []
@@ -587,13 +593,13 @@ class TestStreamLoop(PushTestCase):
         t.join(1.5)
         self.assertFalse(t.is_alive(), "a closed client kept its slot past 1.5 s")
         self.assertLess(time.monotonic() - started, 1.5)
-        self.assertEqual(serve._sse_counts()[0], 0)
+        self.assertEqual(relay._sse_counts()[0], 0)
         self.assertEqual(len(sink.writes), flipped_at[0], "wrote to a client that had left")
 
     def test_a_closed_peer_is_noticed_while_ticks_are_flowing(self):
         # A playing host pushes every second, so a guest stream writes a tick on every pass.
         # The peer check must not wait for a quiet pass, or the slot lives until SSE_MAX_AGE.
-        serve.SSE_HEARTBEAT = 30
+        relay.SSE_HEARTBEAT = 30
         self.host_push(now=now_playing(position=0.0))
         stop, gone, flipped_at = threading.Event(), threading.Event(), []
 
@@ -618,11 +624,11 @@ class TestStreamLoop(PushTestCase):
         t.join(1.5)
         stop.set()
         self.assertFalse(t.is_alive(), "ticks kept a closed client's stream alive")
-        self.assertEqual(serve._sse_counts()[0], 0)
+        self.assertEqual(relay._sse_counts()[0], 0)
         self.assertEqual(len(sink.writes), flipped_at[0], "wrote to a client that had left")
 
     def test_a_broken_pipe_ends_the_stream_and_frees_the_slot(self):
-        serve.SSE_HEARTBEAT = 0.05
+        relay.SSE_HEARTBEAT = 0.05
         self.host_push(now=now_playing())
 
         def broken(text, sink):
@@ -632,19 +638,19 @@ class TestStreamLoop(PushTestCase):
         _, sink, t = self.start_stream(on_write=broken)
         t.join(1.5)
         self.assertFalse(t.is_alive())
-        self.assertEqual(serve._sse_counts()[0], 0)
+        self.assertEqual(relay._sse_counts()[0], 0)
 
 
 class TestSlots(PushTestCase):
     def test_sse_slots_are_capped_and_released(self):
-        per, total = serve.SSE_MAX_PER_ROOM, serve.SSE_MAX_TOTAL
+        per, total = relay.SSE_MAX_PER_ROOM, relay.SSE_MAX_TOTAL
         self.assertEqual((per, total), (40, 200))
-        held = [serve._sse_slot_acquire("ROOM00", "guest", f"cid-{i:08d}") for i in range(per)]
+        held = [relay._sse_slot_acquire("ROOM00", "guest", f"cid-{i:08d}") for i in range(per)]
         self.assertNotIn(None, held)
-        self.assertIsNone(serve._sse_slot_acquire("ROOM00", "guest", "cid-overflow"))
-        self.assertIsNone(serve._sse_slot_acquire("ROOM00", "host", "cid-overflow"))  # both roles
+        self.assertIsNone(relay._sse_slot_acquire("ROOM00", "guest", "cid-overflow"))
+        self.assertIsNone(relay._sse_slot_acquire("ROOM00", "host", "cid-overflow"))  # both roles
         # A tab reconnecting with its own cid is never locked out by its stale slot.
-        again = serve._sse_slot_acquire("ROOM00", "guest", "cid-00000000")
+        again = relay._sse_slot_acquire("ROOM00", "guest", "cid-00000000")
         self.assertIsNotNone(again)
         self.assertTrue(held[0].closed)
         held[0] = again
@@ -652,17 +658,17 @@ class TestSlots(PushTestCase):
         while len(held) < total:
             for i in range(per):
                 if len(held) < total:
-                    held.append(serve._sse_slot_acquire(f"ROOM{room:02d}", "guest", f"cid-{i:08d}"))
+                    held.append(relay._sse_slot_acquire(f"ROOM{room:02d}", "guest", f"cid-{i:08d}"))
             room += 1
         self.assertNotIn(None, held)
-        self.assertEqual(serve._sse_counts()[0], total)
-        self.assertIsNone(serve._sse_slot_acquire("ROOMZZ", "guest", "cid-total-x"))
-        serve._sse_slot_release(held.pop())
-        extra = serve._sse_slot_acquire("ROOMZZ", "guest", "cid-total-x")
+        self.assertEqual(relay._sse_counts()[0], total)
+        self.assertIsNone(relay._sse_slot_acquire("ROOMZZ", "guest", "cid-total-x"))
+        relay._sse_slot_release(held.pop())
+        extra = relay._sse_slot_acquire("ROOMZZ", "guest", "cid-total-x")
         self.assertIsNotNone(extra)
         for s in held + [extra]:
-            serve._sse_slot_release(s)
-        self.assertEqual(serve._sse_counts()[0], 0)
+            relay._sse_slot_release(s)
+        self.assertEqual(relay._sse_counts()[0], 0)
 
 
 # ---------------------------------------------------------------------------------------
@@ -716,7 +722,7 @@ class TestEventStreamHttp(LoopbackTestCase):
             self.assertEqual(status, 400, repr(cid))
             self.assertEqual(json.loads(body), {"ok": False, "error": "cid"})
             self.assertEqual(headers["content-type"], "application/json")
-        self.assertEqual(serve._sse_counts()[0], 0)
+        self.assertEqual(relay._sse_counts()[0], 0)
 
     def test_dead_room_role_and_busy_are_refused_before_streaming(self):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
@@ -729,7 +735,7 @@ class TestEventStreamHttp(LoopbackTestCase):
             self.host_push()
             status, _, body = self.call("GET", self.events_path(role="dj"), conn=conn)
             self.assertEqual((status, json.loads(body)), (400, {"ok": False, "error": "role"}))
-            serve.SSE_MAX_PER_ROOM = 0
+            relay.SSE_MAX_PER_ROOM = 0
             status, _, body = self.call("GET", self.events_path(), conn=conn)
             self.assertEqual((status, json.loads(body)), (503, {"ok": False, "error": "busy"}))
             status, _, _ = self.call("GET", "/api/remote/state?room=" + ROOM, conn=conn)
@@ -744,20 +750,20 @@ class TestEventStreamHttp(LoopbackTestCase):
         self.host_push(room="AAAA11")
         self.host_push(room="BBBB22")
         for cid in ("cid-info-0001", "cid-info-0002", "cid-info-0003"):
-            serve._sse_slot_acquire("AAAA11", "guest", cid)
+            relay._sse_slot_acquire("AAAA11", "guest", cid)
         status, _, body = self.call("GET", "/api/remote/info")
         info = json.loads(body)
         self.assertEqual(status, 200)
         self.assertEqual((info["streams"], info["rooms"]), (3, 2))
         self.assertEqual(info["port"], self.port)
         self.assertEqual(info["lanUrl"], f"http://127.0.0.1:{self.port}")
-        self.clock.advance(serve.ROOM_TTL + 1)
+        self.clock.advance(relay.ROOM_TTL + 1)
         self.assertEqual(json.loads(self.call("GET", "/api/remote/info")[2])["rooms"], 0)
 
     def test_event_stream_end_to_end_on_loopback(self):
         # Production constants on purpose: a closed tab must free its slot within 2 s even
         # though the next heartbeat (the next write that could fail) is 15 s away.
-        self.assertEqual((serve.SSE_HEARTBEAT, serve.SSE_MAX_AGE, serve.SSE_PEER_CHECK),
+        self.assertEqual((relay.SSE_HEARTBEAT, relay.SSE_MAX_AGE, relay.SSE_PEER_CHECK),
                          (15, 300, 1.0))
         snap = {"room": ROOM, "ackSeq": 0, "now": now_playing(), "queue": [], "settings": {}}
         self.assertEqual(self.call("POST", "/api/remote/host", snap)[0], 200)
@@ -807,13 +813,13 @@ class TestEventStreamHttp(LoopbackTestCase):
             snap3 = {**snap2, "now": now_playing(position=11.5)}
             self.assertEqual(self.call("POST", "/api/remote/host", snap3)[0], 200)
             self.assertEqual(next_event("tick")["position"], 11.5)
-            self.assertEqual(serve._sse_counts()[0], 1)
+            self.assertEqual(relay._sse_counts()[0], 1)
         finally:
             sock.close()
         deadline = time.monotonic() + 2
-        while serve._sse_counts()[0] and time.monotonic() < deadline:
+        while relay._sse_counts()[0] and time.monotonic() < deadline:
             time.sleep(0.02)
-        self.assertEqual(serve._sse_counts()[0], 0, "the slot outlived its socket")
+        self.assertEqual(relay._sse_counts()[0], 0, "the slot outlived its socket")
 
 
 class TestPeerCheck(unittest.TestCase):
@@ -847,7 +853,7 @@ class TestSongHttp(LoopbackTestCase):
         self.assertEqual((status, json.loads(body)), (200, {"ok": True, "songRev": 1}))
         status, _, body = self.call("GET", "/api/remote/song?room=" + ROOM, conn=conn)
         self.assertEqual(json.loads(body), {"ok": True, "songRev": 1, "id": "midi:5", "doc": doc})
-        big = {"room": ROOM, "songRev": 2, "id": "midi:6", "doc": {"x": "a" * serve.SONG_DOC_MAX}}
+        big = {"room": ROOM, "songRev": 2, "id": "midi:6", "doc": {"x": "a" * relay.SONG_DOC_MAX}}
         status, _, _ = self.call("POST", "/api/remote/song", big, conn=conn)
         self.assertEqual(status, 413)
         # The oversize body was drained, so the same keep-alive socket still works.
@@ -862,7 +868,7 @@ class TestSongHttp(LoopbackTestCase):
         self.assertEqual((status, json.loads(body)["error"]), (403, "no-room"))
         status, _, _ = self.call("POST", "/api/remote/song", {"room": ROOM, "songRev": "x"})
         self.assertEqual(status, 400)
-        self.assertEqual(serve._room_get_song(ROOM)["songRev"], 1)
+        self.assertEqual(relay._room_get_song(ROOM)["songRev"], 1)
 
 
 class TestCompactHttp(LoopbackTestCase):

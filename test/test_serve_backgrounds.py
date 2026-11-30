@@ -33,10 +33,11 @@ TOOLS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, TOOLS)
 
 import serve  # noqa: E402
+import library_api  # noqa: E402
 import song_files  # noqa: E402
 
 EMPTY = {"videos": [], "photos": [], "categories": {"videos": [], "photos": []}}
-PATCHED = ("DATA_DIR", "BG_MAX_ITEMS", "IGNORE_NAMES")
+PATCHED = ((serve, "DATA_DIR"), (library_api, "BG_MAX_ITEMS"), (library_api, "IGNORE_NAMES"))
 
 
 def item(url, category=""):
@@ -54,8 +55,8 @@ class BackgroundsCase(unittest.TestCase):
         self.app = os.path.join(self.root, "app")
         os.makedirs(self.data)
         os.makedirs(self.app)
-        saved = {n: getattr(serve, n) for n in PATCHED}
-        self.addCleanup(lambda: [setattr(serve, n, v) for n, v in saved.items()])
+        saved = {(m, n): getattr(m, n) for m, n in PATCHED}
+        self.addCleanup(lambda: [setattr(m, n, v) for (m, n), v in saved.items()])
         serve.DATA_DIR = self.data
 
     def put(self, rel, data=b""):
@@ -72,7 +73,7 @@ class BackgroundsCase(unittest.TestCase):
         return path
 
     def listing(self):
-        return serve._list_backgrounds(self.data)
+        return library_api._list_backgrounds(self.data)
 
     def handler(self):
         """A Handler with no socket: translate_path and guess_type need only `directory`."""
@@ -100,7 +101,7 @@ def inside(path, root):
 class TestListBackgrounds(BackgroundsCase):
     def test_missing_folders_give_empty_lists(self):
         self.assertEqual(self.listing(), EMPTY)
-        self.assertEqual(serve._list_backgrounds(os.path.join(self.root, "no-such-dir")), EMPTY)
+        self.assertEqual(library_api._list_backgrounds(os.path.join(self.root, "no-such-dir")), EMPTY)
         # A FILE named bgv and an empty bgphoto/ are no media either.
         with open(os.path.join(self.data, "bgv"), "wb"):
             pass
@@ -131,12 +132,12 @@ class TestListBackgrounds(BackgroundsCase):
                                          item("/bgv/c.m4v"), item("/bgv/folder.mp4/x.mp4", "folder.mp4")])
         self.assertEqual([i["url"] for i in got["photos"]],
                          ["/bgphoto/w.WebP", "/bgphoto/x.JPG", "/bgphoto/y.jpeg", "/bgphoto/z.PNG"])
-        self.assertEqual(serve.BG_VIDEO_EXTS, (".mp4", ".webm", ".m4v", ".mov"))
-        self.assertEqual(serve.BG_PHOTO_EXTS, (".jpg", ".jpeg", ".png", ".webp"))
+        self.assertEqual(library_api.BG_VIDEO_EXTS, (".mp4", ".webm", ".m4v", ".mov"))
+        self.assertEqual(library_api.BG_PHOTO_EXTS, (".jpg", ".jpeg", ".png", ".webp"))
 
     def test_skips_hidden_and_ignored_names(self):
         # serve uses the song rules' own set (song_files), not a copy that could drift from it.
-        self.assertIs(serve.IGNORE_NAMES, song_files.IGNORE_NAMES)
+        self.assertIs(library_api.IGNORE_NAMES, song_files.IGNORE_NAMES)
         for rel in ("bgv/.hidden.mp4", "bgv/._appledouble.mp4", "bgv/.DS_Store", "bgv/Thumbs.db",
                     "bgv/desktop.ini", "bgv/.cache/inside.mp4", "bgv/keep.mp4", "bgv/SKIP-ME.MP4",
                     "bgv/party/.hidden.mp4", "bgv/party/ok.mp4",
@@ -144,7 +145,7 @@ class TestListBackgrounds(BackgroundsCase):
             self.put(rel)
         # The shipped names carry no media extension, so prove the set is consulted (and
         # case-insensitively) with one that does; folders named like OS litter are skipped too.
-        serve.IGNORE_NAMES = set(song_files.IGNORE_NAMES) | {"skip-me.mp4"}
+        library_api.IGNORE_NAMES = set(song_files.IGNORE_NAMES) | {"skip-me.mp4"}
         self.assertEqual(self.listing(), {
             "videos": [item("/bgv/keep.mp4"), item("/bgv/party/ok.mp4", "party")],
             "photos": [],
@@ -183,12 +184,12 @@ class TestListBackgrounds(BackgroundsCase):
         self.assertEqual(self.listing(), got)                    # deterministic
 
     def test_cap_is_applied(self):
-        self.assertEqual(serve.BG_MAX_ITEMS, 2000)
+        self.assertEqual(library_api.BG_MAX_ITEMS, 2000)
         for rel in ("bgv/a.mp4", "bgv/b.mp4", "bgv/x/c.mp4", "bgv/x/d.mp4", "bgv/y/e.mp4"):
             self.put(rel)
         for n in range(5):
             self.put(f"bgphoto/p{n}.jpg")
-        serve.BG_MAX_ITEMS = 3
+        library_api.BG_MAX_ITEMS = 3
         got = self.listing()
         # The first three in listing order, across the top-level/sub-folder boundary; the
         # categories follow the capped list; each kind is capped on its own.
@@ -197,7 +198,7 @@ class TestListBackgrounds(BackgroundsCase):
         self.assertEqual([i["url"] for i in got["photos"]],
                          ["/bgphoto/p0.jpg", "/bgphoto/p1.jpg", "/bgphoto/p2.jpg"])
         # And the real cap, on a real folder past it.
-        serve.BG_MAX_ITEMS = 2000
+        library_api.BG_MAX_ITEMS = 2000
         many = self.mkdir("bgphoto/many")
         for n in range(2003):
             with open(os.path.join(many, f"{n:05d}.png"), "wb"):

@@ -41,6 +41,7 @@ sys.path.insert(0, os.path.join(ROOT, "test"))
 
 import sample_library as sl  # noqa: E402
 import serve  # noqa: E402
+import relay  # noqa: E402
 import song_catalog as sc  # noqa: E402
 from test_serve_library import LibraryServer  # noqa: E402
 from test_song_catalog import fake_group  # noqa: E402
@@ -146,7 +147,7 @@ class CompactTest(unittest.TestCase):
         p = mock.patch.object(sc.song_groups, "group", side_effect=fake_group)
         p.start()
         self.addCleanup(p.stop)
-        p = mock.patch.object(serve, "_compact_cache", None)
+        p = mock.patch.object(relay, "_compact_cache", None)
         p.start()
         self.addCleanup(p.stop)
         self.server = LibraryServer(self, self.data_dir)
@@ -252,7 +253,7 @@ class TestRows(CompactTest):
         self.assertEqual([decode_row(body, r) for r in body["rows"]], [js_record_fields(f) for f in files])
 
     def test_compact_song_rows_reads_fields_as_catalog_js_does(self):
-        body = serve._compact_song_rows({"files": [
+        body = relay._compact_song_rows({"files": [
             {"kind": "audio", "filename": "a.mp3", "code": None, "name": None, "artistName": 7,
              "source": 5, "langName": None},
             {"kind": "midi", "filename": "0 - b.kar", "code": 0, "name": "B", "artistName": "",
@@ -263,7 +264,7 @@ class TestRows(CompactTest):
         self.assertEqual(body["sources"][body["rows"][1][3]], "NEWTAG")
         self.assertEqual(body["langs"][body["rows"][1][5]], "OPM")
         for junk in (None, [], "x", {"files": None}, {"files": {}}, {"nofiles": []}):
-            self.assertEqual(serve._compact_song_rows(junk)["rows"], [], repr(junk))
+            self.assertEqual(relay._compact_song_rows(junk)["rows"], [], repr(junk))
 
     def test_compact_songs_map_copies_to_rows(self):
         f = lambda name, **kw: {"kind": "midi", "filename": name + ".kar", "name": name, **kw}
@@ -280,7 +281,7 @@ class TestRows(CompactTest):
             {"title": "Odd lists", "artists": "0", "featured": None, "keywords": "Frozen", "copies": [1]},
         ]
         artists = [{"key": "ann", "name": "Ann", "spellings": ["Ann"]}, "junk", {"key": 5}]
-        body = serve._compact_song_rows({"files": files, "songs": songs, "artists": artists})
+        body = relay._compact_song_rows({"files": files, "songs": songs, "artists": artists})
         self.assertEqual([r[1] for r in body["rows"]], ["a", "b", "c"])
         self.assertEqual(body["songs"], [
             ["C or A", "", "", "", "", [], [], [], [2, 0]],
@@ -294,16 +295,16 @@ class TestRows(CompactTest):
 
     def test_compact_songs_bad_shapes_never_crash(self):
         files = [{"kind": "midi", "filename": "a.kar", "name": "a"}]
-        plain = serve._compact_song_rows({"files": files})
+        plain = relay._compact_song_rows({"files": files})
         for songs in (None, {}, "x", 5, {"copies": [0]}):
-            body = serve._compact_song_rows({"files": files, "songs": songs, "artists": []})
+            body = relay._compact_song_rows({"files": files, "songs": songs, "artists": []})
             self.assertEqual(body, plain, "no songs list: exactly the body of before, %r" % (songs,))
-        body = serve._compact_song_rows({"files": files, "songs": [], "artists": None})
+        body = relay._compact_song_rows({"files": files, "songs": [], "artists": None})
         self.assertEqual((body["songs"], body["artists"]), ([], []), "a list, even empty: the songs keys")
-        body = serve._compact_song_rows({"files": files, "songs": [{"copies": [0], "artists": [0]}], "artists": {"0": 1}})
+        body = relay._compact_song_rows({"files": files, "songs": [{"copies": [0], "artists": [0]}], "artists": {"0": 1}})
         self.assertEqual(body["artists"], [])
         self.assertEqual(body["songs"][0][5], [], "no artists list: no artist index is in range")
-        body = serve._compact_song_rows({"files": "nope", "songs": [{"copies": [0]}], "artists": []})
+        body = relay._compact_song_rows({"files": "nope", "songs": [{"copies": [0]}], "artists": []})
         self.assertEqual((body["rows"], body["songs"]), ([], []), "no rows: no song has a copy")
 
     @unittest.skipUnless(shutil.which("node"), "node is not installed")
@@ -388,7 +389,7 @@ class TestHttp(CompactTest):
 
     def test_one_build_per_version_of_the_file(self):
         self.build()
-        with mock.patch.object(serve, "_compact_song_rows", wraps=serve._compact_song_rows) as rows:
+        with mock.patch.object(relay, "_compact_song_rows", wraps=relay._compact_song_rows) as rows:
             _s, h1, body1 = self.compact()
             self.compact(**{"Accept-Encoding": "gzip"})
             self.assertEqual(rows.call_count, 1, "cached by size + mtime_ns")

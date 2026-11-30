@@ -33,9 +33,10 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
 
 import serve  # noqa: E402
+import playcounts  # noqa: E402
 
-PATCHED = ("DATA_DIR", "PLAYCOUNTS_PATH", "PLAYCOUNTS_MAX_IDS", "PLAYCOUNTS_FLUSH_SEC",
-           "ALLOWED_ORIGINS")
+PATCHED = ((serve, "DATA_DIR"), (serve, "PLAYCOUNTS_PATH"), (playcounts, "PLAYCOUNTS_MAX_IDS"),
+           (playcounts, "PLAYCOUNTS_FLUSH_SEC"), (serve, "ALLOWED_ORIGINS"))
 FIXED_NOW = 1795003200.0            # 2026-11-18T12:00:00Z
 FIXED_ISO = "2026-11-18T12:00:00Z"
 
@@ -47,7 +48,7 @@ VALID_IDS = (
     "youtube:dQw4w9WgXcQ",
     "midi:1 - 아이유 - 좋은 날 - KPOP - MIDI.mid",           # a real library is not all ASCII
     "midi:a:b",                                             # a ':' inside the rest is fine
-    "midi:" + "x" * (serve.PLAYCOUNTS_ID_MAX - len("midi:")),   # exactly the length cap
+    "midi:" + "x" * (playcounts.PLAYCOUNTS_ID_MAX - len("midi:")),   # exactly the length cap
     # Saved before song packs (a file path after the kind): playcounts.json may still hold them,
     # and the server keeps counting whatever it is sent, so the old shape stays valid.
     "midi:kar_raw/00099 - Bosom Buddies - SBA.mid",
@@ -57,7 +58,7 @@ INVALID_IDS = (
     None, 123, 1.5, True, ["midi:1"], {"id": "midi:1"},
     "", "midi", "midi:", ":123", "123", "MIDI:1", "1midi:2", "mi di:1", "midi 1",
     "k" * 25 + ":1",                                        # a kind longer than 24 characters
-    "midi:" + "x" * (serve.PLAYCOUNTS_ID_MAX - len("midi:") + 1),   # one past the cap
+    "midi:" + "x" * (playcounts.PLAYCOUNTS_ID_MAX - len("midi:") + 1),   # one past the cap
     "midi:a\nb", "midi:a\rb", "midi:\x00", "midi:a\tb", "midi:\x7f", "midi:\x85",
     "midi:\ud800",                                          # a lone surrogate (see serve.py)
 )
@@ -65,14 +66,14 @@ INVALID_IDS = (
 
 def reset_playcounts():
     """What a server restart does to play counts: the in-memory table is gone, the file stays."""
-    with serve._pc_lock:
-        if serve._pc_timer is not None:
-            serve._pc_timer.cancel()
-        serve._pc_timer = None
-        serve._pc_songs = {}
-        serve._pc_loaded = False
-        serve._pc_dirty = False
-        serve._pc_set_aside = False
+    with playcounts._pc_lock:
+        if playcounts._pc_timer is not None:
+            playcounts._pc_timer.cancel()
+        playcounts._pc_timer = None
+        playcounts._pc_songs = {}
+        playcounts._pc_loaded = False
+        playcounts._pc_dirty = False
+        playcounts._pc_set_aside = False
 
 
 class PlayCountsCase(unittest.TestCase):
@@ -81,14 +82,14 @@ class PlayCountsCase(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)                      # cleanups run LIFO: this one last
-        saved = {n: getattr(serve, n) for n in PATCHED}
-        self.addCleanup(lambda: [setattr(serve, n, v) for n, v in saved.items()])
+        saved = {(m, n): getattr(m, n) for m, n in PATCHED}
+        self.addCleanup(lambda: [setattr(m, n, v) for (m, n), v in saved.items()])
         self.addCleanup(reset_playcounts)                 # …and this one first
         self.data = os.path.join(tmp.name, "data")
         self.path = os.path.join(self.data, "playcounts.json")
         serve.DATA_DIR = self.data
         serve.PLAYCOUNTS_PATH = self.path
-        serve.PLAYCOUNTS_FLUSH_SEC = 3600.0               # flushed explicitly, never by the timer
+        playcounts.PLAYCOUNTS_FLUSH_SEC = 3600.0               # flushed explicitly, never by the timer
         reset_playcounts()
         self.quiet_stderr()                               # the corrupt-file / 4xx lines are expected
 
@@ -113,7 +114,7 @@ class PlayCountsCase(unittest.TestCase):
             return json.load(fh)
 
     def songs(self):
-        return serve._playcounts_doc()["songs"]
+        return playcounts._playcounts_doc()["songs"]
 
 
 # ---------------------------------------------------------------------------------------
@@ -122,11 +123,11 @@ class PlayCountsCase(unittest.TestCase):
 class TestSongIds(unittest.TestCase):
     def test_accepts_every_kind_of_song_id(self):
         for sid in VALID_IDS:
-            self.assertTrue(serve._valid_song_id(sid), sid)
+            self.assertTrue(playcounts._valid_song_id(sid), sid)
 
     def test_refuses_anything_else(self):
         for sid in INVALID_IDS:
-            self.assertFalse(serve._valid_song_id(sid), repr(sid))
+            self.assertFalse(playcounts._valid_song_id(sid), repr(sid))
 
 
 # ---------------------------------------------------------------------------------------
@@ -135,39 +136,39 @@ class TestSongIds(unittest.TestCase):
 class TestCounting(PlayCountsCase):
     def test_counts_up_per_id_and_stamps_the_last_play(self):
         self.fixed_clock()
-        self.assertEqual(serve._record_play("midi:5"), 1)
-        self.assertEqual(serve._record_play("midi:5"), 2)
-        self.assertEqual(serve._record_play("youtube:dQw4w9WgXcQ"), 1)
-        self.assertEqual(serve._playcounts_doc(), {"v": 1, "songs": {
+        self.assertEqual(playcounts._record_play("midi:5"), 1)
+        self.assertEqual(playcounts._record_play("midi:5"), 2)
+        self.assertEqual(playcounts._record_play("youtube:dQw4w9WgXcQ"), 1)
+        self.assertEqual(playcounts._playcounts_doc(), {"v": 1, "songs": {
             "midi:5": {"n": 2, "last": FIXED_ISO},
             "youtube:dQw4w9WgXcQ": {"n": 1, "last": FIXED_ISO},
         }})
 
     def test_last_is_the_latest_play(self):
         self.fixed_clock(FIXED_NOW)
-        serve._record_play("midi:5")
+        playcounts._record_play("midi:5")
         self.fixed_clock(FIXED_NOW + 90)
-        serve._record_play("midi:5")
+        playcounts._record_play("midi:5")
         self.assertEqual(self.songs()["midi:5"], {"n": 2, "last": "2026-11-18T12:01:30Z"})
 
     def test_a_read_returns_a_snapshot_not_the_live_table(self):
-        serve._record_play("midi:5")
-        doc = serve._playcounts_doc()
-        serve._record_play("midi:5")
-        serve._record_play("midi:6")
+        playcounts._record_play("midi:5")
+        doc = playcounts._playcounts_doc()
+        playcounts._record_play("midi:5")
+        playcounts._record_play("midi:6")
         self.assertEqual(doc["songs"]["midi:5"]["n"], 1)
         self.assertNotIn("midi:6", doc["songs"])
 
     def test_the_file_is_read_lazily_on_first_use(self):
         self.write_file(json.dumps({"v": 1, "songs": {"midi:7": {"n": 4, "last": FIXED_ISO}}}).encode())
-        self.assertFalse(serve._pc_loaded, "importing or starting the server reads nothing")
-        self.assertEqual(serve._record_play("midi:7"), 5)
-        self.assertTrue(serve._pc_loaded)
+        self.assertFalse(playcounts._pc_loaded, "importing or starting the server reads nothing")
+        self.assertEqual(playcounts._record_play("midi:7"), 5)
+        self.assertTrue(playcounts._pc_loaded)
 
     def test_counts_survive_a_restart(self):
         self.fixed_clock()
         for sid in ("midi:5", "midi:5", "video:clip.mp4", VALID_IDS[5]):
-            serve._record_play(sid)
+            playcounts._record_play(sid)
         self.assertFalse(os.path.exists(self.path), "debounced: nothing written yet")
         self.assertTrue(serve._flush_playcounts())
         expected = {"v": 1, "songs": {
@@ -180,52 +181,52 @@ class TestCounting(PlayCountsCase):
             self.assertIn("아이유".encode("utf-8"), fh.read(), "UTF-8 on disk, not \\u escapes")
         self.assertEqual(os.listdir(self.data), ["playcounts.json"], "no temp file left behind")
         reset_playcounts()                                # the server restarts
-        self.assertEqual(serve._playcounts_doc(), expected)
-        self.assertEqual(serve._record_play("midi:5"), 3, "counting carries on from the file")
+        self.assertEqual(playcounts._playcounts_doc(), expected)
+        self.assertEqual(playcounts._record_play("midi:5"), 3, "counting carries on from the file")
 
     def test_one_debounced_write_for_a_burst(self):
-        serve.PLAYCOUNTS_FLUSH_SEC = 0.5              # roomy: the burst below takes ~1 ms
-        serve._record_play("midi:1")
-        timer = serve._pc_timer
+        playcounts.PLAYCOUNTS_FLUSH_SEC = 0.5              # roomy: the burst below takes ~1 ms
+        playcounts._record_play("midi:1")
+        timer = playcounts._pc_timer
         self.assertIsNotNone(timer)
         for _ in range(50):
-            serve._record_play("midi:1")
-        self.assertIs(serve._pc_timer, timer, "a burst shares one pending write")
+            playcounts._record_play("midi:1")
+        self.assertIs(playcounts._pc_timer, timer, "a burst shares one pending write")
         timer.join(2.0)
         self.assertFalse(timer.is_alive())
         self.assertEqual(self.read_file()["songs"]["midi:1"]["n"], 51)
-        self.assertIsNone(serve._pc_timer)
-        self.assertFalse(serve._pc_dirty)
+        self.assertIsNone(playcounts._pc_timer)
+        self.assertFalse(playcounts._pc_dirty)
 
     def test_a_flush_with_nothing_new_writes_nothing(self):
-        serve._playcounts_doc()
+        playcounts._playcounts_doc()
         self.assertTrue(serve._flush_playcounts())
         self.assertFalse(os.path.exists(self.data), "a read alone never creates the file")
 
     def test_a_direct_flush_supersedes_the_pending_timer(self):
-        serve._record_play("midi:1")
-        timer = serve._pc_timer
+        playcounts._record_play("midi:1")
+        timer = playcounts._pc_timer
         self.assertTrue(serve._flush_playcounts())
-        self.assertIsNone(serve._pc_timer)
+        self.assertIsNone(playcounts._pc_timer)
         timer.join(1.0)
         self.assertFalse(timer.is_alive(), "the parked timer was cancelled")
 
 
 class TestCap(PlayCountsCase):
     def test_new_ids_are_refused_when_full_but_known_ids_still_count(self):
-        serve.PLAYCOUNTS_MAX_IDS = 3
+        playcounts.PLAYCOUNTS_MAX_IDS = 3
         for sid in ("midi:1", "midi:2", "midi:3"):
-            self.assertEqual(serve._record_play(sid), 1)
-        self.assertIsNone(serve._record_play("midi:4"))
-        self.assertEqual(serve._record_play("midi:1"), 2)
+            self.assertEqual(playcounts._record_play(sid), 1)
+        self.assertIsNone(playcounts._record_play("midi:4"))
+        self.assertEqual(playcounts._record_play("midi:1"), 2)
         self.assertEqual(sorted(self.songs()), ["midi:1", "midi:2", "midi:3"])
 
     def test_a_file_over_a_lowered_cap_keeps_every_id(self):
         self.write_file(json.dumps({"v": 1, "songs": {
             f"midi:{i}": {"n": 1, "last": FIXED_ISO} for i in range(5)}}).encode())
-        serve.PLAYCOUNTS_MAX_IDS = 2
-        self.assertIsNone(serve._record_play("midi:99"))
-        self.assertEqual(serve._record_play("midi:4"), 2)
+        playcounts.PLAYCOUNTS_MAX_IDS = 2
+        self.assertIsNone(playcounts._record_play("midi:99"))
+        self.assertEqual(playcounts._record_play("midi:4"), 2)
         self.assertEqual(len(self.songs()), 5, "a cap refuses growth; it never deletes history")
 
 
@@ -247,7 +248,7 @@ class TestCorruptFile(PlayCountsCase):
             with self.subTest(data=data[:40]):
                 reset_playcounts()
                 self.write_file(data)
-                self.assertEqual(serve._playcounts_doc(), {"v": 1, "songs": {}})
+                self.assertEqual(playcounts._playcounts_doc(), {"v": 1, "songs": {}})
                 self.assertTrue(serve._flush_playcounts())   # nothing played: no write at all
                 with open(self.path, "rb") as fh:
                     self.assertEqual(fh.read(), data, "a read never overwrites the file")
@@ -255,14 +256,14 @@ class TestCorruptFile(PlayCountsCase):
 
     def test_the_first_play_sets_the_corrupt_file_aside_then_writes(self):
         self.write_file(b"{not json")
-        self.assertEqual(serve._record_play("midi:1"), 1, "counting starts from zero")
+        self.assertEqual(playcounts._record_play("midi:1"), 1, "counting starts from zero")
         self.assertTrue(serve._flush_playcounts())
         with open(self.path + ".corrupt", "rb") as fh:
             self.assertEqual(fh.read(), b"{not json", "the unreadable file is kept, not destroyed")
-        self.assertEqual(self.read_file()["songs"], {"midi:1": serve._pc_songs["midi:1"]})
-        self.assertFalse(serve._pc_set_aside)
+        self.assertEqual(self.read_file()["songs"], {"midi:1": playcounts._pc_songs["midi:1"]})
+        self.assertFalse(playcounts._pc_set_aside)
         # Only the FIRST write after a corrupt load moves the file aside.
-        serve._record_play("midi:1")
+        playcounts._record_play("midi:1")
         self.assertTrue(serve._flush_playcounts())
         with open(self.path + ".corrupt", "rb") as fh:
             self.assertEqual(fh.read(), b"{not json")
@@ -284,17 +285,17 @@ class TestCorruptFile(PlayCountsCase):
         }}).encode())
         self.assertEqual(self.songs(), {"midi:1": good, "midi:8": {"n": 2, "last": ""},
                                         "midi:9": {"n": 1, "last": ""}})
-        self.assertFalse(serve._pc_set_aside, "a readable file is not corrupt")
+        self.assertFalse(playcounts._pc_set_aside, "a readable file is not corrupt")
 
 
 class TestWriteFailure(PlayCountsCase):
     def test_a_failed_write_keeps_the_counts_for_the_next_try(self):
-        serve._record_play("midi:1")                      # loaded: no file yet, an empty table
+        playcounts._record_play("midi:1")                      # loaded: no file yet, an empty table
         with open(self.data, "wb"):                       # now a FILE where DATA_DIR should be
             pass
         self.assertFalse(serve._flush_playcounts())
-        self.assertTrue(serve._pc_dirty, "still owed to the disk")
-        self.assertEqual(serve._record_play("midi:1"), 2, "counting goes on in memory")
+        self.assertTrue(playcounts._pc_dirty, "still owed to the disk")
+        self.assertEqual(playcounts._record_play("midi:1"), 2, "counting goes on in memory")
         os.remove(self.data)
         self.assertTrue(serve._flush_playcounts())
         self.assertEqual(self.read_file()["songs"]["midi:1"]["n"], 2)
@@ -390,7 +391,7 @@ class TestPlayedHttp(LoopbackCase):
         self.assertEqual((status, json.loads(raw)["count"]), (200, 1), "the socket still works")
 
     def test_a_full_table_refuses_new_ids_with_507(self):
-        serve.PLAYCOUNTS_MAX_IDS = 2
+        playcounts.PLAYCOUNTS_MAX_IDS = 2
         c = self.conn()
         for sid in ("midi:1", "midi:2"):
             self.assertEqual(self.call("POST", "/api/played", {"id": sid}, conn=c)[0], 200)

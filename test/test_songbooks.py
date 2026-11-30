@@ -33,6 +33,8 @@ sys.path.insert(0, HERE)
 import pack  # noqa: E402
 import sample_library as sl  # noqa: E402
 import serve  # noqa: E402
+import library_api  # noqa: E402
+import relay  # noqa: E402
 import song_catalog as sc  # noqa: E402
 import song_files as sf  # noqa: E402
 import song_groups as sg  # noqa: E402
@@ -441,46 +443,46 @@ class TestCompactBody(unittest.TestCase):
               "artistName": "", "langName": ""}]
 
     def test_the_dictionary_starts_with_the_empty_tag_and_meets_the_rest(self):
-        self.assertEqual(serve._COMPACT_SOURCES, ("",))
-        body = serve._compact_song_rows({"files": self.FILES})
+        self.assertEqual(relay._COMPACT_SOURCES, ("",))
+        body = relay._compact_song_rows({"files": self.FILES})
         self.assertEqual(body["sources"], ["", "SBA", "MY"])
         self.assertEqual([r[3] for r in body["rows"]], [1, 2, 0])
 
     def test_the_body_carries_the_librarys_books(self):
         entry = songbooks.catalog_entry(SB)
-        body = serve._compact_song_rows({"files": self.FILES, "songbooks": entry})
+        body = relay._compact_song_rows({"files": self.FILES, "songbooks": entry})
         self.assertEqual(body["songbooks"], entry["books"])
-        self.assertIn("songbooks", serve._compact_song_rows({"files": self.FILES, "songs": [], "songbooks": entry}))
+        self.assertIn("songbooks", relay._compact_song_rows({"files": self.FILES, "songs": [], "songbooks": entry}))
 
     def test_without_a_usable_entry_the_key_is_absent(self):
         for entry in (None, [], "x", {}, {"books": None}, {"books": "x"}, {"books": {"SBA": 1}}, 5):
             with self.subTest(entry=entry):
-                body = serve._compact_song_rows({"files": self.FILES, "songbooks": entry})
+                body = relay._compact_song_rows({"files": self.FILES, "songbooks": entry})
                 self.assertNotIn("songbooks", body)
-        self.assertNotIn("songbooks", serve._compact_song_rows({"files": self.FILES}))
-        self.assertNotIn("songbooks", serve._compact_song_rows(None))
-        self.assertEqual(serve._compact_song_rows({"files": self.FILES, "songbooks": {"books": []}})["songbooks"], [])
+        self.assertNotIn("songbooks", relay._compact_song_rows({"files": self.FILES}))
+        self.assertNotIn("songbooks", relay._compact_song_rows(None))
+        self.assertEqual(relay._compact_song_rows({"files": self.FILES, "songbooks": {"books": []}})["songbooks"], [])
 
 
 class TestLibraryChangedInTheServer(unittest.TestCase):
-    """serve._library_changed also notices an edited songbooks.json."""
+    """library_api._library_changed also notices an edited songbooks.json."""
 
     def setUp(self):
         patch_group(self)
         self.root = temp_dir(self)
         sl.build_data_dir(self.root)
         self.built = sc.build(self.root)
-        for name, value in (("DATA_DIR", self.root), ("_library_changed_cache", None)):
-            p = mock.patch.object(serve, name, value)
+        for target, name, value in ((serve, "DATA_DIR", self.root), (library_api, "_library_changed_cache", None)):
+            p = mock.patch.object(target, name, value)
             p.start()
             self.addCleanup(p.stop)
-        p = mock.patch.object(serve, "LIBRARY_CHANGED_TTL", 0.0)
+        p = mock.patch.object(library_api, "LIBRARY_CHANGED_TTL", 0.0)
         p.start()
         self.addCleanup(p.stop)
 
     def changed(self):
-        serve._library_changed_cache = None
-        return serve._library_changed(("key",), self.built["sources"], self.built["songbooks"])
+        library_api._library_changed_cache = None
+        return library_api._library_changed(("key",), self.built["sources"], self.built["songbooks"])
 
     def test_an_edited_songbooks_file_is_noticed(self):
         self.assertFalse(self.changed())
@@ -492,9 +494,9 @@ class TestLibraryChangedInTheServer(unittest.TestCase):
         self.assertFalse(self.changed())
 
     def test_the_catalog_info_keeps_the_entry_beside_the_sources(self):
-        with mock.patch.object(serve, "_catalog_info_cache", None), \
-                mock.patch.object(serve, "_song_catalog_path", return_value=os.path.join(self.root, sc.CATALOG_NAME)):
-            _key, summary, _notices, sources, books = serve._catalog_info()
+        with mock.patch.object(library_api, "_catalog_info_cache", None), \
+                mock.patch.object(library_api, "_song_catalog_path", return_value=os.path.join(self.root, sc.CATALOG_NAME)):
+            _key, summary, _notices, sources, books = library_api._catalog_info()
         self.assertEqual(sources, self.built["sources"])
         self.assertEqual(books, songbooks.catalog_entry(SB))
         self.assertEqual(summary["sources"], len(sources))

@@ -15,18 +15,23 @@
  *   - library-ui.js  : song list (songs and artists), search results, queue rendering
  *   - settings-ui.js : the ⚙ panel (control ↔ Settings wiring)
  *   - backgrounds.js : the videos / photos / camera behind the lyrics (M11; app.js says when)
+ *   - playback.js    : the playback state machine — a pick, the end-of-song hand-off, a failure and
+ *                      its next copy, skip, stop, the phone's ▶ (the play* paths stay here)
+ *   - stage-footer.js   : the status line, its − + steps and ⏭, the seek bar (a slider)
+ *   - library-wiring.js : the list's rows and the song sheet's actions (Play now / Reserve / Play
+ *                         next arrive here as actions: they need the playback state)
  * Everything else (audio, lyrics, melody/key, mic, settings store) lives in
  * its own module; this file wires them together.
  */
 
 import { Catalog, digitsOnly, waitForSongList } from "./catalog.js";
 import { AudioEngine } from "./audio.js";
-import { EQ_BANDS, eqGainsFor, melodyLevel, melodyLevelSettings, nextMelodyLevel, melodyLevelLabel } from "./music-fx.js";
+import { EQ_BANDS, eqGainsFor } from "./music-fx.js";
 import { createLoudnessMeter, createLoudnessStore, gainForDb, followGainDb } from "./loudness.js";
 import { VideoEngine } from "./video.js";
 import { YouTubeEngine } from "./youtube.js";
 import { AudioFileEngine } from "./audiofile.js";
-import { songHasEnded as endDecision } from "./song-end.js";
+import { createPlayback, songTitle } from "./playback.js";
 import { parseMidi, LyricsEngine, makeTickToSeconds } from "./lyrics.js";
 import { StageLyricsEngine, LyricsSwitch } from "./lyrics-stage.js";
 import { linesFromLyricFile, distributeLineTimes } from "./lyrics-formats.js";
@@ -36,17 +41,16 @@ import { MicEngine } from "./mic.js";
 import { extractMelody, PitchGuide, snapNote, detectKey, keyName } from "./melody.js";
 import { createTitleCard, titleCardYields } from "./ui/title-card.js";
 import { createPlayCounter } from "./play-counts.js";
-// A copy that will not play gives way to the song's next copy; a file at fault is written down (§5.60).
-import { nextCopy } from "./song-groups.js";
+// A file at fault is written down (§5.60); which copy plays next is playback.js's.
 import { reportUnplayable, readFailureIsFile, mediaFailureIsFile } from "./unplayable.js";
 import { Scorer } from "./scoring.js";
 import { createVerdictFeed } from "./verdicts.js";
-import { createLibraryUI, BACK_ROW } from "./library-ui.js";
+import { createLibraryWiring } from "./library-wiring.js";
 import { createSettingsUI } from "./settings-ui.js";
 import { createMidiMixer } from "./midi-mixer.js";
 import { createReactions } from "./reactions.js";
 import { createDurationHints } from "./duration-hints.js";
-import { createScorePresentation, SCORE_CARD_MS } from "./score-presentation.js";
+import { createScorePresentation } from "./score-presentation.js";
 import { createQueue } from "./queue.js";
 import { createSession } from "./session.js";
 import { createLibraryView, enterDecision, watchForGroupedList, reresolveInPlace } from "./library-view.js";
@@ -60,7 +64,6 @@ import { collectAppData, restoreAppData, clearAppData } from "./store.js";
 import { createOverlayStack, OVERLAY_DEFS } from "./ui/overlay-stack.js";
 import { createOverlays } from "./ui/overlays-dom.js";
 import { createShell } from "./ui/shell.js";
-import { createSongSheet } from "./ui/song-sheet.js";
 import { createBrowseUI } from "./ui/browse-ui.js";
 import { createCalibrateUI } from "./ui/calibrate-ui.js";
 import { keyToAction, resolveBindings, isFunctionKey } from "./ui/keymap.js";
@@ -73,6 +76,10 @@ import { createBackgrounds, resolveMode, shouldShow } from "./backgrounds.js";
 import { setupKioskQuit } from "./kiosk.js";
 import { initLibrarySettings } from "./library-settings.js";
 import { installEasterEgg } from "./easter-egg.js";
+import {
+  createStageFooter, showsOnStatusLine, volumeOf, melodyOf, fmtClock,
+  SEEK_STEP_SEC, VOLUME_STEP, VOLUME_MAX, TEMPO_STEP, OFFSET_STEP_MS,
+} from "./stage-footer.js";
 
 const $ = (id) => document.getElementById(id);
 // Source-kind icon shown in the now-playing header (in place of the dial number).
@@ -113,16 +120,22 @@ const reactions = createReactions({ settings, audio });
 const durations = createDurationHints();
 const score = createScorePresentation({ settings });
 const rankings = createRankings();   // the leaderboard (karaeoke.rankings.v1), one row per scored song
+// Play counts (play-counts.js; countPlayTick feeds it). Up here because the playback machine is
+// handed it when it is built, below.
+const playCounter = createPlayCounter();
 // M10 (plan §5.20): each song's learned music loudness (karaeoke.loudness.v1) and the meter that
 // learns it while the song plays. Driven by the loudness controller below (loudnessBegin / tick).
 const loudStore = createLoudnessStore();
 const loudMeter = createLoudnessMeter();
 let lyrics, mic, pitchGuide, video, youtube, chordEngine, audioFile; // created at boot (need the DOM)
 let lib, settingsUI, midiMixer, songSheet, titleCard, shortcutsUI;  // UI modules (created at boot)
+let libWiring;                   // the list's rows and the song sheet (library-wiring.js; lib / songSheet are its)
 let browseUI;                    // the Songs panel's tabs and the rankings view (created at boot)
 let stack, overlays, shell; // the stage-first shell (created at boot — see buildShell)
 let inputMode, nav, actions;     // keys and D-pad (created at boot — see buildKeys)
 let gamepad = null;              // a game controller pressing the same keys (ui/gamepad.js, 2026-11-30)
+let footer = null;               // the stage footer: status line, − + steps, ⏭ (stage-footer.js; buildShell)
+let seekBar = null;              // …and its seek bar on the bottom edge, a slider (footer.seekBar)
 // id → the element registered for that overlay, kept beside the overlays.register calls: the
 // D-pad's scope is the top modal's element (nav.getOverlayEl).
 const overlayEls = new Map();
@@ -146,12 +159,10 @@ const queue = createQueue({
 let current = null;
 let currentBy = "";              // who queued the NOW-PLAYING song via the remote ("" if host-added)
 let media = audio;    // the engine driving the current song (audio=MIDI, video=VIDEO, youtube=YOUTUBE, audioFile=AUDIO)
-let armed = false;    // true once the user has started playback (gates queue auto-advance)
 let userPaused = false;   // true only when the user paused (the auto-advance exception)
 let autoAdvancing = false; // guard so the idle auto-advance fires once
 let playDelayTimer = null; // delays music start until ~1s before the title card fades
 let midiLoadNo = 0;        // the synth load of the MIDI song on stage (audio.loadSong) — its refusal fails THAT song (§5.60)
-let copyTries = null;      // { group, tried: Set<id> } — the copies of one song tried since it was picked (§5.60)
 let lastParsed = null;
 let currentKey = null;
 let pendingUnsyncedLines = null; // AUDIO song: unsynced .txt lines awaiting duration-based timing
@@ -165,6 +176,40 @@ let songDocDur = -1;             // the duration the last published document car
 let currentMelodyChannel = -1;
 let scorer = null;               // scoring.js Scorer for the current MIDI song (null = nothing to score)
 let verdictFeed = null;          // verdicts.js feed judging `scorer`'s notes (null whenever scorer is)
+
+// The playback state machine (playback.js): a pick, the end-of-song hand-off, a failure and its next
+// copy, a skip, a stop, the phone's ▶. It owns the state only it writes (`loadingSong`, `endGuard`,
+// the play ticket — read here as playback.loadingSong / .endGuard / .isStale). The player state
+// above is written by the play* paths and the transport too, so it stays here and goes in as live
+// accessors, read at call time (§5.29 rule 3).
+const playback = createPlayback({
+  state: {
+    get current() { return current; }, set current(v) { current = v; },
+    get currentBy() { return currentBy; }, set currentBy(v) { currentBy = v; },
+    get media() { return media; },
+    get userPaused() { return userPaused; }, set userPaused(v) { userPaused = v; },
+    get autoAdvancing() { return autoAdvancing; }, set autoAdvancing(v) { autoAdvancing = v; },
+  },
+  synth: audio,
+  players: { youtube: playYoutube, video: playVideo, audio: playAudio, midi: playMidi },
+  ensureEngine,
+  queue,
+  songInfo: (s) => libraryView.songInfo(s),   // the song sheet's order of copies (§5.60)
+  reportUnplayable,
+  counter: playCounter,
+  durations,
+  score,
+  finishSong: finishScoring,
+  settings,
+  onPick: () => { pendingUnsyncedLines = null; },   // an AUDIO song's unsynced lines wait for their own song
+  ui: {
+    // The shell is made in boot: read at call time. Idle hides the seek bar — focus on it goes first.
+    setIdle: (on) => { if (on && seekBar) seekBar.leave(); shell.setIdle(on); },
+    setStageKind, clearStage, setPlayIcon, setStatus, showAdjust,
+    push: () => { if (remoteHost) remoteHost.push(); },
+  },
+});
+const { playNow, advanceQueue, endOfSong, skipCurrent, onSongFailed, songHasEnded, stopSong, remotePlay } = playback;
 
 // ---------------------------------------------------------------------------
 // Boot
@@ -195,7 +240,7 @@ async function boot() {
   // the YouTube engine until the next play* takes over (a cold-start MIDI song waits seconds for the
   // soundfont), and ending it then ran the hand-off over the song the user had just picked — the
   // queue head replaced it, or the home layer covered it. The same `loadingSong` rule songHasEnded keeps.
-  youtube.onEnded = () => { if (media === youtube && !loadingSong) endOfSong(); };
+  youtube.onEnded = () => { if (media === youtube && !playback.loadingSong) endOfSong(); };
   youtube.onError = (code) => onYoutubeError(code);                  // embed-blocked/unavailable → skip + remember
   video.onError = (why, code) => onMediaError("video", why, code);   // missing/corrupt file → next copy / skip, don't hang
   audioFile.onError = (why, code) => onMediaError("audio", why, code);
@@ -221,19 +266,25 @@ async function boot() {
     console.error("Backgrounds unavailable:", e);
   }
 
-  lib = createLibraryUI({
-    // The pre-M5 row path (double-click / Enter plays). With onActivate below no row calls it;
-    // it stays so the list keeps a meaning for "play" if onActivate is ever dropped.
-    onPlay: (s) => { playNow(s); closeOverlay("search"); },
-    onQueue: enqueue, onRemoveFromQueue: removeFromQueue,
-    onToggleFavorite: (s) => libraryView.toggleFavorite(s), isFavorite: (s) => libraryView.isFavorite(s),
-    // P23 (M5): a click, a tap or Enter on a row body opens the song sheet. ★ / ＋ on a song row
-    // and ✕ on a queue row keep their direct actions; Space still selects, "+" still queues.
-    onActivate: (song, rowEl) => openSheet(song, rowEl, "library", +rowEl.dataset.index),
-    onQueueActivate: (index, song, rowEl) => openSheet(song, rowEl, "queue", index),
-    // M6: an artist row (or "← Artists") opens that artist's songs (or the artist list again).
-    onArtist: (key) => openArtist(key),
+  // The song list and the song sheet (library-wiring.js, I10): a row opens the sheet, the sheet's
+  // choice acts on the queue and the list. What needs the playback state is ours, as `actions`.
+  libWiring = createLibraryWiring({
+    libraryView, queue,
+    ui: {
+      openOverlay: (id, o) => overlays.open(id, o),   // the overlays are made in buildShell: read at call time
+      closeOverlay: (id) => closeOverlay(id),
+      isOpen: (id) => !!overlays && overlays.isOpen(id),
+      queueTabShown: () => queueTabShown(),
+      setStatus: (m) => setStatus(m),
+    },
+    actions: {
+      playNow: (song, by) => playNow(song, by),
+      enqueue: (song) => enqueue(song),
+      playNext: (song, by) => playNextSong(song, by),
+    },
   });
+  lib = libWiring.lib;
+  songSheet = libWiring.songSheet;
   // M6: the Songs panel's tabs (and the Queue tab's count) and the rankings table. It draws the
   // controls only; the list is still library-ui's, and what it shows is library-view's.
   browseUI = createBrowseUI({
@@ -246,15 +297,8 @@ async function boot() {
     onTab: onBrowseTab,
     onClearRankings: () => { clearRankingsAsk(); },
   });
-  // The one "what do you want to do with this song?" sheet. It only renders and reports the
-  // choice; onSheetAction carries it out (the queue, the player and the overlays are ours).
-  // M7: a copy of a song shows the song's copies, versions and other singers (library-view).
-  songSheet = createSongSheet({
-    el: $("ov-song"), onAction: onSheetAction,
-    songInfo: (s) => libraryView.songInfo(s),
-    pick: (g) => libraryView.pick(g),
-    isFavorite: (s) => libraryView.isFavorite(s),
-  });
+  // Until the catalogue is in, the list says so (R36: the field and the panel work meanwhile).
+  lib.renderList([], { title: "Loading the song list…", hint: "Type to search — the results appear once it is in." });
   titleCard = createTitleCard({ el: $("title-card") });   // the videoke-style intro card (Rae, 2026-11-24)
   settingsUI = createSettingsUI({
     settings, mic, onToggleMic: toggleMic, onCalibrate: openCalibration, onEraseAll: eraseAllData,
@@ -300,34 +344,10 @@ async function boot() {
   audio.setTransposeDrums(!!settings.get("audio.transposeDrums"));
   applyMusicFx();
 
-  try {
-    await loadSongList();
-    setSongCount(libraryView.songCount());   // M7: songs, not files, once the catalogue has them
-    durations.load(); // learned song lengths → queue ETA on the phones
-    // "Tonight's recap" was removed (Rae, 2026-11-24): forget its stored log once.
-    try { localStorage.removeItem("karaeoke.recap.v1"); } catch { /* storage blocked */ }
-    libraryView.loadYoutubeCache(); // re-register persisted YouTube songs so favorites/recent/queue resolve them
-    libraryView.loadBlocked();      // hide videos that previously failed to embed
-    libraryView.seedServerBlocklist();
-    libraryView.loadFavorites();    // restore starred songs (resolved by id) before the first render
-    renderBrowse();                 // the tabs (shown once a catalogue is in)
-    libraryView.renderAll();
-    loadSession(); // restore queue + recently-played (no auto-play)
-    // Its own task, not awaited: the hand-off copies every title + artist, and should not
-    // lengthen the task that paints the list. Close matches start once the index is ready.
-    setTimeout(buildSearchIndex, 0);
-    // M7 (A7): a list from the build's first phase (files only) — the songs follow in place.
-    if (catalog.phase === 1) watchForSongs();
-  } catch (e) {
-    setStatus("Could not load the song list. Rebuild it in Settings → Library.", { error: true });
-    console.error(e);
-    songCountText = "No catalogue";   // the status line said "Loading…" for good (review R11)
-    updateStatusLine();
-    libraryView.renderCatalogError();
-  } finally {
-    document.body.classList.remove("booting");
-  }
-  startBackgrounds();    // M11: the background list, after the catalogue (never awaited)
+  // Wired BEFORE the catalogue loads (R36: the search field and ⚙ used to do nothing until it
+  // arrived — seconds on a TV box, a minute on a first build). Nothing here awaits, so no input
+  // can land between buildShell's keys and these. What needs the catalogue waits for it
+  // (catalogReady): typed text and ⟲ / ★ are drawn once it is in.
   wireUI();
   // The shortcut list goes in BEFORE settings-ui wires its search: that index is built once.
   shortcutsUI = createShortcutsUI({
@@ -340,6 +360,39 @@ async function boot() {
   settings.onChange(onSettingChanged);
   // The phone's Host tab (§5.59): any change, from the panel, a phone or a reset, re-describes it.
   settings.onChange(() => remoteGlue.adminChanged());
+
+  try {
+    await loadSongList();
+    setSongCount(libraryView.songCount());   // M7: songs, not files, once the catalogue has them
+    durations.load(); // learned song lengths → queue ETA on the phones
+    // "Tonight's recap" was removed (Rae, 2026-11-24): forget its stored log once.
+    try { localStorage.removeItem("karaeoke.recap.v1"); } catch { /* storage blocked */ }
+    libraryView.loadYoutubeCache(); // re-register persisted YouTube songs so favorites/recent/queue resolve them
+    libraryView.loadBlocked();      // hide videos that previously failed to embed
+    libraryView.seedServerBlocklist();
+    libraryView.loadFavorites();    // restore starred songs (resolved by id) before the first render
+    renderBrowse();                 // the tabs (shown once a catalogue is in)
+    catalogReady = true;
+    // What was typed (or ⟲ / ★ pressed) while the list loaded is drawn now; else the whole library.
+    const typed = $("search").value;
+    if (typed.trim() || libraryView.recentMode || libraryView.favoritesMode) libraryView.showAll(typed);
+    else libraryView.renderAll();
+    loadSession(); // restore queue + recently-played (no auto-play)
+    // Its own task, not awaited: the hand-off copies every title + artist, and should not
+    // lengthen the task that paints the list. Close matches start once the index is ready.
+    setTimeout(buildSearchIndex, 0);
+    // M7 (A7): a list from the build's first phase (files only) — the songs follow in place.
+    if (catalog.phase === 1) watchForSongs();
+  } catch (e) {
+    setStatus("Could not load the song list. Rebuild it in Settings → Library.", { error: true });
+    console.error(e);
+    footer.setSongText("No catalogue");   // the status line said "Loading…" for good (review R11)
+    updateStatusLine();
+    libraryView.renderCatalogError();
+  } finally {
+    document.body.classList.remove("booting");
+  }
+  startBackgrounds();    // M11: the background list, after the catalogue (never awaited)
   requestAnimationFrame(tick);
 }
 
@@ -404,7 +457,7 @@ function buildShell() {
     onOpen: settingsUI.onOpen,
   });
   // A sheet opens above a panel without closing it; Back closes it; focus starts on its first
-  // action (openSheet renders the buttons before it opens the overlay).
+  // action (library-wiring's openSheet renders the buttons before it opens the overlay).
   reg("song", { el: $("ov-song"), initialFocus: () => songSheet.firstButton() });
   reg("adjust", { el: $("ov-adjust") });
   // The calibration dialog (M9) is built on first use (openCalibration), hence the closures:
@@ -419,7 +472,15 @@ function buildShell() {
 
   shell = createShell({ overlays, stack, settings, actions: { fullscreen: toggleFullscreen, queue: (el) => toggleQueueTab(el) } });
   shell.wire();
-  wireFooter();   // the status line's − + steps and the seek bar (Rae, 2026-11-24)
+  // The stage footer (stage-footer.js, I10): the status line's − + steps, ⏭ and the seek bar (Rae,
+  // 2026-11-24). It changes settings and asks for the rest: ⏭ and every seek are app.js's.
+  footer = createStageFooter({
+    settings,
+    actions: { showAdjust, next: () => nextKey(), canSeek, seekBy, seekFraction },
+  });
+  footer.wire();
+  seekBar = footer.seekBar;
+  updateStatusLine();
   // Kiosk host (serve-lan.sh on a Steam Deck, Rae 2026-11-25): the footer's Exit button, shown only
   // when the server runs with --kiosk and this is its own screen. The launcher closes the browser.
   setupKioskQuit({
@@ -483,6 +544,9 @@ const queueTabShown = () => overlays.isOpen("search") && browseTab() === "queue"
 
 // The tab the next opening of the Songs panel lands on (openQueueTab sets it; onOpen reads it).
 let songsOpenTab = null;
+// The catalogue has loaded and the list has been drawn from it (boot). Until then the search field,
+// a digit and ⟲ / ★ only record what was asked; boot draws it (R36).
+let catalogReady = false;
 /**
  * Show the queue — Q, the Green key, the "Open queue" shortcut and the queue count (Rae,
  * 2026-11-24: the queue is a tab of Songs, after Rankings). Closed → open on the Queue tab;
@@ -560,21 +624,6 @@ function rankingsFocusTarget() {
   return first || (tabs && tabs.querySelector('[role="tab"][aria-selected="true"]')) || null;
 }
 
-/** An artist row → that artist's songs; the "← Artists" row → the artist list, on the artist we
- *  came from (when the list had focus: a key or a click on a row). */
-function openArtist(key) {
-  const list = $("song-list");
-  const hadFocus = !!list && list.contains(document.activeElement);
-  if (key === BACK_ROW) {
-    const from = libraryView.artistShown;
-    const items = libraryView.showArtists($("search").value);
-    const i = from == null ? -1 : items.findIndex((a) => a.key === from);
-    if (i > 0 && hadFocus) lib.focusRow(i);   // row 0 already has it (the render restores focus there)
-    return;
-  }
-  libraryView.showArtistSongs(key);           // focus, if the list had it, lands on "← Artists"
-}
-
 // "Clear" in the rankings view — behind the confirm dialog (Cancel first; Back = Cancel).
 async function clearRankingsAsk() {
   const n = rankings.all().length;
@@ -646,16 +695,16 @@ function buildKeys() {
   nav = createNav({
     stack,
     getOverlayEl: (id) => overlayEls.get(id) || null,
-    // The idle home has nothing to focus since its tiles went (2026-11-24); the footer is always on
-    // screen, so it is the bare stage's one scope and the D-pad enters it on Songs.
-    getHomeRoot: () => null,
+    // The footer is always on screen (the idle home has nothing to focus since its tiles went,
+    // 2026-11-24): it is the bare stage's scope, and the D-pad enters it on Songs.
     getBarRoot: () => $("stage-foot"),
     // M11: while the background layer shows its "Tap to start camera" button (data-tap), a D-pad reaches it.
-    getExtraRoots: () => { const l = $("bg-layer"); return l && l.hasAttribute("data-tap") ? [l] : []; },
+    // I13: the seek bar, the footer's sibling, is a slider: ↓ from the footer reaches it (nav-dom A12).
+    getExtraRoots: () => {
+      const l = $("bg-layer"), seek = $("seek-track");
+      return [...(l && l.hasAttribute("data-tap") ? [l] : []), ...(seek ? [seek] : [])];
+    },
     getBarEntry: () => $("toggle-lib"),
-    isIdle: () => document.body.dataset.idle === "true",
-    isBarVisible: () => true,
-    showBar: () => {},
   });
   // A handler returns false for "not handled" (the key goes through); anything else = handled.
   // `bgNext` (M11) is handled only while a clip or a photo is on the stage, so otherwise the
@@ -667,17 +716,19 @@ function buildKeys() {
     next: () => nextKey(),
     restart: () => { if (!restartSong()) return false; showAdjust("Restart"); return true; },
     stop: () => stopSong(),
-    keyUp: () => adjustKey(1),
-    keyDown: () => adjustKey(-1),
-    tempoUp: () => adjustTempo(0.05),
-    tempoDown: () => adjustTempo(-0.05),
-    offsetUp: () => { nudgeOffset(10); return true; },     // 10 ms a press (Rae, 2026-11-24)
-    offsetDown: () => { nudgeOffset(-10); return true; },
-    melodyToggle: () => { stepMelody(); return true; },   // F2 / M / Blue: the next of the five levels
-    melodyUp: () => { stepMelodyBy(1); return true; },
-    melodyDown: () => { stepMelodyBy(-1); return true; },
-    volumeUp: () => adjustVolume(VOLUME_STEP),
-    volumeDown: () => adjustVolume(-VOLUME_STEP),
+    keyUp: () => footer.adjustKey(1),
+    keyDown: () => footer.adjustKey(-1),
+    tempoUp: () => footer.adjustTempo(TEMPO_STEP),
+    tempoDown: () => footer.adjustTempo(-TEMPO_STEP),
+    seekBack: () => seekByKey(-SEEK_STEP_SEC),       // I13: j, Rewind, the pad's right stick ←
+    seekForward: () => seekByKey(SEEK_STEP_SEC),
+    offsetUp: () => footer.nudgeOffset(OFFSET_STEP_MS),
+    offsetDown: () => footer.nudgeOffset(-OFFSET_STEP_MS),
+    melodyToggle: () => footer.stepMelody(),          // F2 / M / Blue: the next of the five levels
+    melodyUp: () => footer.stepMelodyBy(1),
+    melodyDown: () => footer.stepMelodyBy(-1),
+    volumeUp: () => footer.adjustVolume(VOLUME_STEP),
+    volumeDown: () => footer.adjustVolume(-VOLUME_STEP),
     // F1: Songs open / closed. Under the song sheet or a dialog it does nothing (not beneath them).
     searchToggle: () => {
       if (sheetOrDialogOnTop()) return false;
@@ -801,9 +852,9 @@ function playPauseKey(arg) {
   // The end-of-song hand-off: `current` is still the song that just ended (endOfSong keeps it for
   // the card, the ranking and the loudness learner; advanceQueue moves on). Toggling it would
   // restart a finished song under the card — the key is taken and does nothing (review R12).
-  if (endGuard) return true;
+  if (playback.endGuard) return true;
   if (!current) {
-    if (loadingSong) return true;               // a song is on its way: nothing to toggle yet
+    if (playback.loadingSong) return true;      // a song is on its way: nothing to toggle yet
     if (want === "pause") return false;
     const sel = lib.getSelectedSong();
     if (!sel) return false;
@@ -833,40 +884,8 @@ function nextKey() {
   return true;
 }
 
-// MediaStop: stop and clear the stage; the queue is kept (§4.3).
-function stopSong() {
-  if (!current && !loadingSong) return false;
-  playGen++;               // a play* still awaiting its file or engine bails at its next checkpoint
-  loadingSong = false;     // …and its `finally` no longer owns the flag, so release it here
-  clearTimeout(endTimer); endTimer = null; endGuard = false;   // no hand-off to the next song
-  score.hideCard();
-  playCounter.stop();
-  media.stop();
-  current = null;
-  armed = false;           // the idle auto-advance must not start the kept queue again
-  autoAdvancing = false;
-  userPaused = false;
-  clearStage();
-  setPlayIcon();
-  // The THIRD deliberate setIdle(true) caller, beside advanceQueue's empty branch and
-  // onSongFailed with an empty queue: a stopped stage is the home layer, whatever is queued.
-  shell.setIdle(true);
-  setStageKind("");
-  if (remoteHost) remoteHost.push();
-  showAdjust("Stopped");
-  return true;
-}
-
-function adjustKey(delta) {
-  setKey((Number(settings.get("audio.key")) || 0) + delta);
-  showAdjust(`Key ${fmtKey(Number(settings.get("audio.key")) || 0)}`);
-  return true;
-}
-function adjustTempo(delta) {
-  setTempoRate((Number(settings.get("audio.tempo")) || 1) + delta);
-  showAdjust(`Tempo ${(Number(settings.get("audio.tempo")) || 1).toFixed(2)}×`);
-  return true;
-}
+// MediaStop (stopSong) is playback.js's: stop and clear the stage; the queue is kept (§4.3).
+// The key / tempo / volume / melody / offset steps are the footer's (stage-footer.js).
 
 // The browse tabs are on screen (browse-ui unhides them once the catalogue loads).
 const browseControlsShown = () => { const el = $("browse-tabs"); return !!el && !el.hidden; };
@@ -918,9 +937,17 @@ const keypadOn = () => !!settings.get("keypad.enabled");
 const digitChar = (d) => (/^[0-9]$/.test(String(d)) ? String(d) : null);
 const isRow = (el) => !!(el && el.closest && el.closest(".song"));
 
-/** Put `text` in the search field and run the search now. */
+/** Put `text` in the search field and run the search now (once the catalogue is in: until then
+ *  the text waits in the field, and boot draws it — never "No matches" for a list not loaded yet). */
 function typeIntoSearch(text) {
   cancelSearchDebounce();   // a keystroke's pending render must not draw the older text over this
+  if (!catalogReady) {
+    const f = $("search"), c = $("search-clear");
+    if (f) f.value = String(text ?? "");
+    if (c) c.classList.toggle("show", !!text);
+    libraryView.leaveSpecialViews();
+    return;
+  }
   libraryView.typeDigits(text);
 }
 
@@ -1032,11 +1059,43 @@ function announceMedia(song) {
   } catch { /* metadata unsupported */ }
 }
 
+// Seeking: the seek bar (a press, a drag, its keys) and the seekBack / seekForward shortcuts. Not in
+// the end-of-song hand-off (A10: the ended song is still `current`), nor while a song loads (its
+// play* has not taken the stage: `media` may still be the song it replaces), nor before the engine
+// knows the song's length.
+function canSeek() {
+  return !!(current && media && !playback.endGuard && !playback.loadingSong && media.duration > 0);
+}
+// A seek never lands ON the end: the MIDI engine told to go to exactly its duration stops where it
+// was and never reports the end, so the song froze on the stage (End on the seek bar did it every
+// time). Half a second short, the song plays out and ends as usual — for every engine.
+const SEEK_END_MARGIN_S = 0.5;
+const clampSeek = (t, d) => Math.max(0, Math.min(Math.max(0, d - SEEK_END_MARGIN_S), Number(t) || 0));
+/** Seek the song on the stage to `t` seconds (clamped): the time sought to, or null when it cannot. */
+function seekTo(t) {
+  if (!canSeek()) return null;
+  const d = media.duration;
+  const to = clampSeek(t, d);
+  media.seek(to);
+  if (seekBar) seekBar.show(to, d, { force: true });   // the slider says where it went at once
+  return to;
+}
+const seekBy = (delta) => (canSeek() ? seekTo(media.currentTime + delta) : null);
+const seekFraction = (f) => (canSeek() ? seekTo(f * media.duration) : null);
+// The shortcuts say what they did, as every key-driven change does; the slider's own keys move the
+// bar they are on. Nothing to seek: the key goes through.
+function seekByKey(delta) {
+  const to = seekBy(delta);
+  if (to === null) return false;
+  showAdjust(`${delta < 0 ? "Back" : "Forward"} ${Math.abs(delta)} s · ${fmtClock(to)}`);
+  return true;
+}
+
 function restartSong() {
   // Restart only means something with a song on the stage (and not mid-load). Not in the
   // end-of-song hand-off either (A10): `current` is still the song that ended, and restarting it
   // replayed it under the score card until the hold moved the queue on — as R12 found for ▶/❚❚.
-  if (!current || !media || loadingSong || endGuard) return false;
+  if (!current || !media || playback.loadingSong || playback.endGuard) return false;
   media.restart();
   userPaused = false;
   setPlayIcon();
@@ -1344,7 +1403,8 @@ function loudnessEnd(song) {
 
 // The list is showing a search (the All tab, not Recent / Favorites): a setting that changes what
 // a search returns re-runs it then, and only then.
-const showingSearch = () => libraryView.view === "songs" && !libraryView.recentMode && !libraryView.favoritesMode;
+// Not before the catalogue is in: boot draws the search then (R36).
+const showingSearch = () => catalogReady && libraryView.view === "songs" && !libraryView.recentMode && !libraryView.favoritesMode;
 
 function onSettingChanged(path) {
   if (path === "*" || path.startsWith("lyrics.")) applyVisualSettings();
@@ -1359,7 +1419,9 @@ function onSettingChanged(path) {
     if ((path === "*" || path === "guide.channel") && lastParsed) loadMelody(lastParsed);
     if (path === "*" || path.startsWith("guide.vocal")) { applyGuideVocal(); updateMelodyToggle(); }
   }
-  if (path === "*" || path === "lyrics.offsetMs" || path.startsWith("guide.vocal")) updateStatusLine();
+  // I15: the status line is redrawn on a change to what it shows, not every frame — whoever made it
+  // (a − + step, a key, ⚙, a phone, a reset).
+  if (showsOnStatusLine(path)) updateStatusLine();
   if (path === "*" || path.startsWith("key.") || path === "audio.key") {
     if (path === "key.autoDetect" && lastParsed) currentKey = settings.get("key.autoDetect") ? detectKey(lastParsed) : null;
     updateKeyDisplay();
@@ -1584,9 +1646,16 @@ function enqueue(song, by = "") {
   // ＋ click read "nothing is playing" and shifted ANOTHER song off the queue to play. Queue
   // three songs quickly and the middle one vanished: never played, no longer queued.
   // This guard has to stay HERE — only app.js can see the playback state it reads.
-  if (!current && !loadingSong) advanceQueue();
+  if (!current && !playback.loadingSong) advanceQueue();
 }
 function removeFromQueue(i) { queue.removeAt(i); }
+// Play next: to the head of the queue — an explicit jump, so fair play does not apply — and at once
+// when nothing is on the stage (enqueue's auto-start guard, §5.29 rule 4). The song sheet's Play
+// next and a guest's (remote-glue gates that one first).
+function playNextSong(song, by = "") {
+  queue.addFront(song, by);
+  if (!current && !playback.loadingSong) advanceQueue();
+}
 // Move a queued song from one position to another (used by the phone remote's reorder).
 function reorderQueue(from, to) { queue.move(from, to); }
 
@@ -1595,6 +1664,7 @@ function reorderQueue(from, to) { queue.move(from, to); }
 // because a restore is silent).
 function renderQueueView() {
   lib.renderQueue(queue.list, queue.listBy);
+  updateStageBanner();   // the queue bar's count and what plays next
   if (browseUI) browseUI.setCount("queue", queue.length);
   const clr = $("queue-clear");
   if (!clr) return;
@@ -1620,125 +1690,8 @@ async function clearQueueAsk() {
   if (ok && queue.clear() > 0) setStatus("Queue cleared");
 }
 
-function advanceQueue() {
-  const taken = queue.shift();
-  if (taken) playNow(taken.song, taken.by);
-  else {
-    media.stop();            // nothing more queued → halt the active engine
-    current = null; autoAdvancing = false;
-    clearStage();            // blank the lyrics + reset the seek bar/time once playback ends
-    setPlayIcon();
-    // Nothing loaded, nothing queued → the home layer. One of EXACTLY three places the stage goes
-    // idle (the others: onSongFailed with an empty queue, and stopSong — MediaStop). Never
-    // clearStage(), which also runs between queued songs, where the home layer must not flash.
-    // playNow() ends idle.
-    shell.setIdle(true);
-    setStageKind("");
-  }
-}
-
-// ---------------------------------------------------------------------------
-// The song sheet (M5, plan §5.4, P23). A tap, a click or Enter on a song row or a queue row
-// opens ONE sheet above the panel (song-sheet.js renders it and reports the choice). Every
-// action closes the sheet; "Play now" also closes the panel; the others leave the panel open
-// with focus back on the row the sheet came from.
-// ---------------------------------------------------------------------------
-const songTitle = (s) => (s && s.name) || "a song";   // never the song number (Rae, 2026-11-30)
-
-/** `index`: the row the sheet came from — a song-list row, or a queue position. */
-function openSheet(song, rowEl, mode, index) {
-  if (!song || !songSheet) return;
-  // show() FIRST: the overlay's initial focus is the sheet's first button, so it must exist.
-  songSheet.show(song, {
-    mode, index,
-    length: mode === "queue" ? queue.length : 0,
-    isFavorite: libraryView.isFavorite(song),
-  });
-  overlays.open("song", { opener: rowEl });
-}
-
-/**
- * Where a queued song is NOW, or -1 when it is gone. The queue can change under an open sheet
- * (a phone adds or removes a song, a song ends and the queue moves on), so the index the sheet
- * was opened with may name a different song by the time a button is pressed — and a stale
- * index must never act on the wrong song (§5.22). The same position if it still holds this
- * song, else this song's nearest position (it can be queued twice).
- */
-function resolveQueueIndex(index, id) {
-  if (queue.matches(index, id)) return index;
-  let best = -1;
-  queue.list.forEach((s, j) => {
-    if (s.id === id && (best < 0 || Math.abs(j - index) < Math.abs(best - index))) best = j;
-  });
-  return best;
-}
-
-// The actions that remember a copy chosen in the sheet (M7) — never Cancel.
-const CHOOSING_ACTIONS = new Set(["reserve", "next", "now", "favorite"]);
-
-function onSheetAction(id, song, { mode, index, moved = false } = {}) {
-  // Close first: overlays-dom hands focus back to the row (the opener) before the action
-  // re-renders anything, so the list's own focus restore follows the song from there.
-  closeOverlay("song");
-  if (!song) return;
-  if (mode === "queue") { queueSheetAction(id, song, index); return; }
-  // M7: the highlight was moved to this copy and then acted on: it plays first from now on, and a
-  // song row on screen shows it (in place). A sheet acted on as it opened records nothing.
-  if (moved && CHOOSING_ACTIONS.has(id)) libraryView.chooseCopy(song);
-  // Reserve and Play next write their toast BEFORE acting: with nothing playing they start the
-  // song at once, and anything the play path says (an error) should then win.
-  switch (id) {
-    case "reserve":
-      setStatus(`Reserved: ${songTitle(song)}`);
-      enqueue(song);                       // fair play, the auto-start guard: as for ＋
-      break;
-    case "next":
-      setStatus(`Up next: ${songTitle(song)}`);
-      queue.addFront(song, "");            // an explicit jump: fair play does not apply
-      if (!current && !loadingSong) advanceQueue();   // enqueue's auto-start guard (§5.29 rule 4)
-      break;
-    case "now":
-      playNow(song);
-      closeOverlay("search");              // a song was taken from the panel: it has done its job
-      return;
-    case "favorite":
-      libraryView.toggleFavorite(song);
-      break;
-    default: break;                        // cancel
-  }
-  // Back on the row, if it still holds this song (a re-render — a late YouTube append,
-  // un-starring in Favorites — can move it). Else overlays-dom's restore stands.
-  if (overlays.isOpen("search") && lib.getList()[index]?.id === song.id) lib.focusRow(index);
-}
-
-function queueSheetAction(id, song, index) {
-  const i = resolveQueueIndex(index, song.id);
-  if (i < 0) {
-    if (id !== "cancel") setStatus("That song is no longer in the queue");
-    return;
-  }
-  let focusAt = i;
-  switch (id) {
-    case "now": {
-      const by = queue.listBy[i] || "";
-      queue.removeAt(i);
-      playNow(song, by);
-      closeOverlay("search");
-      return;
-    }
-    case "top": if (queue.moveToFront(i)) focusAt = 0; break;
-    case "up": if (queue.move(i, i - 1)) focusAt = i - 1; break;
-    case "down": if (queue.move(i, i + 1)) focusAt = i + 1; break;
-    case "remove":
-      queue.removeAt(i);
-      focusAt = Math.min(i, queue.length - 1);   // the row that took its place; -1 = emptied
-      break;
-    default: break;                              // cancel
-  }
-  // Focus stays on the moved song (after Remove, on the row that took its place). An emptied
-  // queue leaves focus where the re-render put it: the Queue tab.
-  if (focusAt >= 0 && queueTabShown()) lib.focusQueueRow(focusAt);
-}
+// (advanceQueue — the next queued song, or the home layer — is playback.js's. The song sheet's
+// actions are library-wiring.js's.)
 
 // ---------------------------------------------------------------------------
 // Remote control (phones) — host side. The host stays the authoritative player;
@@ -1790,23 +1743,20 @@ const remoteGlue = createRemoteGlue({
     next: () => skipCurrent(),
     seek: (position) => {
       // Clamped HERE: only app.js knows which engine is driving and how long the song is.
-      // Never in the end-of-song hand-off (A10): the song that ended is still `current` there.
-      if (endGuard) return;
-      if (current && media.duration > 0) media.seek(Math.max(0, Math.min(media.duration, position)));
+      // The TV's seeks ask the same canSeek: never in the end-of-song hand-off (A10: the song that
+      // ended is still `current` there), nor while a song loads (`media` may be the one it replaces).
+      if (!canSeek()) return;
+      media.seek(clampSeek(position, media.duration));
     },
     setVolume: (v) => setRemoteVolume(v),
     applySetting: (path, v) => {
-      settings.set(path, v);           // → onSettingChanged fans it out
+      settings.set(path, v);           // → onSettingChanged fans it out (the status line too)
       settingsUI.syncSettingsUI();     // refresh the ⚙ panel controls
-      updateStatusLine();              // …and the status line's values
     },
     // M7. remote-glue gates these first (remote.guestPlayNow / remote.guestPriority, fair play,
     // the per-guest cap); what is left here is the playback state only app.js may write.
     playNow: (song, by) => playNow(song, by),
-    playNext: (song, by) => {
-      queue.addFront(song, by);                       // an explicit jump, as the host sheet's Play next
-      if (!current && !loadingSong) advanceQueue();   // enqueue's auto-start guard (§5.29 rule 4)
-    },
+    playNext: (song, by) => playNextSong(song, by),   // an explicit jump, as the host sheet's Play next
     restart: () => restartSong(),
     bgNext: () => { bgNext(); },                      // M11: the next clip / photo (a no-op otherwise)
   },
@@ -1885,26 +1835,14 @@ function songLoaded(song) {
   publishCurrentSong();
 }
 
-async function remotePlay() {
-  // The end-of-song hand-off: the ended song is still `current`, but there is nothing to play
-  // or pause until the next one takes the stage (review R12).
-  if (endGuard) return;
-  // Nothing on the stage yet: start the queue — unless a song is already on its way (the first
-  // MIDI song waits for the soundfont with `current` still null), which ▶ must not replace (R3).
-  if (!current) { if (!loadingSong && queue.length) advanceQueue(); return; }
-  if (media === audio && !(await ensureEngine())) return;
-  if (media.paused) media.play();
-  userPaused = false;
-  setPlayIcon();
-}
+// The phone's ▶ (remotePlay) is playback.js's; its ❚❚ stays here.
 function remotePause() {
-  if (endGuard) return;   // the end-of-song hand-off (R12)
+  if (playback.endGuard) return;   // the end-of-song hand-off (R12)
   if (current && !media.paused) { media.pause(); userPaused = true; setPlayIcon(); }
 }
 function setRemoteVolume(v) {
   v = Math.max(0, Math.min(VOLUME_MAX, v));   // 0–100 % (Rae, 2026-11-24: no boost past 100)
-  settings.set("audio.volume", v);         // → applyAudioSettings
-  updateStatusLine();
+  settings.set("audio.volume", v);         // → applyAudioSettings and the status line
 }
 // Keep the status line in step when a phone changes key/tempo/volume.
 
@@ -2002,62 +1940,11 @@ async function ensureEngine() {
 }
 let engineError = "";
 
-// Every play* function awaits a fetch (and, on the first song, the ~32 MB soundfont) BEFORE
-// it writes the shared player state. Without a generation token the chain that resolves LAST
-// wins even if it was requested first — so a double-click, or picking a second song during a
-// cold start, can leave the title, lyrics and audio describing different songs. Each call
-// takes a ticket; anything stale bails out at its next checkpoint instead of writing.
-let playGen = 0;
-const stalePlay = (gen) => gen !== playGen;
-// True while a play* is between its first await and actually owning the stage. `armed` flips
-// the instant a user picks a song, but on a COLD START `current` stays null for the seconds the
-// ~32 MB soundfont takes — and the rAF idle branch reads exactly that gap as "nothing playing,
-// something queued" and auto-advances. The user's double-clicked song then loses to whatever was
-// in the queue. Found in a browser, not by a test: it needs a real soundfont load to reproduce.
-let loadingSong = false;
-
-// Dispatch on the song's kind: VIDEO songs take the (synth-free) video path; MIDI
-// songs take the existing SpessaSynth path.
-async function playNow(song, by = "", { fallback = false } = {}) {
-  if (!fallback) copyTries = null;   // a new pick: every copy of it may be tried again (§5.60)
-  shell.setIdle(false);   // a song is coming: the home layer gives way (the only setIdle(false))
-  // A song picked during the previous song's end-of-song hand-off (the score card's 4.5 s, else
-  // 0.7 s) REPLACES that hand-off: its timer would otherwise advance the queue over this song —
-  // stop it on an empty queue, or swap in the next one (review R1, 2026-11-24). advanceQueue →
-  // playNow from that timer arrives with endTimer already null.
-  clearTimeout(endTimer); endTimer = null; endGuard = false;
-  const gen = ++playGen;
-  playCounter.start(song);   // a new play (Restart is not a new play and does not come through here)
-  loadingSong = true;   // suppress the idle auto-advance until this song owns the stage
-  durations.arm();      // re-arm the song-length learner for the incoming song
-  score.hideCard();     // a new song takes the stage back from the previous song's verdict
-  armed = true; // the user has started playback → the idle queue auto-advance is allowed
-  currentBy = by || ""; // who queued this song from the remote ("" for host-picked songs)
-  pendingUnsyncedLines = null; // drop any pending audio-lyric distribution from a prior song
-  try {
-    if (song.kind === "youtube") return await playYoutube(song, gen);
-    if (song.kind === "video") return await playVideo(song, gen);
-    if (song.kind === "audio") return await playAudio(song, gen);
-    return await playMidi(song, gen);
-  } catch (e) {
-    // A play* that throws (corrupt file, engine refusal) must not strand the stage.
-    console.error("Playback failed:", e);
-    if (!stalePlay(gen)) {
-      // e.userMessage: the page cannot run the synth at all (insecure) — another copy may still play
-      // (audio, video), but this file is not at fault.
-      onSongFailed({ song, fault: !(e && e.userMessage), reason: String((e && (e.userMessage || e.message)) || e),
-        message: e && e.userMessage
-          ? `Could not play "${song.name || "that song"}": ${e.userMessage}.`
-          : `Could not play "${song.name || "that song"}" — skipping.` });
-    }
-  } finally {
-    if (gen === playGen) loadingSong = false;   // a newer play owns the flag now
-    // A song change is the one transition phones can't extrapolate through (their local
-    // lyric clock has to re-base and their Lyrics tab refetches), so push the moment the
-    // new song is loaded instead of waiting for the next ~1 s host tick.
-    if (remoteHost) remoteHost.push();
-  }
-}
+// Every play* function awaits a fetch (and, on the first song, the ~32 MB soundfont) BEFORE it
+// writes the shared player state, so each takes a ticket from playNow (playback.js) and bails at
+// its next checkpoint once a newer play, a skip or a stop has outlived it (§5.23).
+const stalePlay = (gen) => playback.isStale(gen);
+// playNow — the pick that dispatches on the song's kind to the play* paths below — is playback.js's.
 
 // Clear the MIDI-only stage surfaces (lyrics / guide / key / title card) without
 // touching the now-playing header. Used when a VIDEO song takes over.
@@ -2079,7 +1966,7 @@ function hideMidiSurfaces() {
 
 // VIDEO song: no synth/soundfont, no lyric parsing. The picture fills the stage; the
 // offset feature moves the audio (handled inside VideoEngine).
-async function playVideo(song, gen = playGen) {
+async function playVideo(song, gen = playback.playGen) {
   audio.pause();            // silence the synth if a MIDI song was playing
   youtube.unload();         // stop any YouTube video that was playing
   audioFile.unload();       // …and any audio song
@@ -2135,7 +2022,7 @@ function hideNoteSurfaces() {
 // exceed 100%. KEEPS the scrolling lyric surface (loaded from the sidecar); hides the
 // note-derived surfaces (guide/chords/mixer) which need MIDI data. Offset moves the
 // LYRIC time (handled in the rAF loop), not the audio.
-async function playAudio(song, gen = playGen) {
+async function playAudio(song, gen = playback.playGen) {
   audio.pause();            // silence the synth if a MIDI song was playing
   video.unload();           // …and any video
   youtube.unload();         // …and any YouTube video
@@ -2177,7 +2064,7 @@ async function playAudio(song, gen = playGen) {
 // and a lyrics-only .kar/.mid (reuse the SMF parser). A missing/failed sidecar is non-fatal.
 // `gen`: §5.23 — a newer song picked while the sidecar downloads owns the lyric surface, so a
 // stale load writes nothing (it used to load its lines over the newer song's).
-async function loadAudioLyrics(song, gen = playGen) {
+async function loadAudioLyrics(song, gen = playback.playGen) {
   const badge = $("lyric-badge");
   const url = Catalog.lyricsUrl(song);
   if (!url) { lyrics.clear(); badge.textContent = "no lyrics"; return; }
@@ -2215,7 +2102,7 @@ async function loadAudioLyrics(song, gen = playGen) {
 // YOUTUBE song (BYOC): no synth/soundfont, no lyric parsing — the official YouTube IFrame
 // player fills the stage. Mirrors playVideo. Offset/key/guide/auto-tune don't apply (the
 // lyrics are baked into the video), so the MIDI-only surfaces stay hidden.
-async function playYoutube(song, gen = playGen) {
+async function playYoutube(song, gen = playback.playGen) {
   audio.pause();            // silence the synth if a MIDI song was playing
   video.unload();           // …and any video
   audioFile.unload();       // …and any audio song
@@ -2247,7 +2134,7 @@ async function playYoutube(song, gen = playGen) {
 }
 
 // MIDI song: the original SpessaSynth path.
-async function playMidi(song, gen = playGen) {
+async function playMidi(song, gen = playback.playGen) {
   // A synth that cannot start (an insecure page has no AudioWorklet — M13) fails the song like any other refusal,
   // so playNow skips it with the reason instead of leaving a spinner and a stalled queue.
   if (!(await ensureEngine())) { const e = new Error(engineError); e.userMessage = engineError; throw e; }
@@ -2363,17 +2250,14 @@ async function playMidi(song, gen = playGen) {
 // ---------------------------------------------------------------------------
 // rAF loop — lyric sync, pitch guide + scoring, auto-tune, seek bar, end-of-song
 // ---------------------------------------------------------------------------
-let endGuard = false, endTimer = null;
-// End the current song: clear the stage (which also unloads the video / YouTube player, so
-// YouTube never gets to paint its suggested-videos end screen) then advance the queue. Guarded
-// so the rAF end-detection and YouTube's ENDED event can't both fire it.
-function endOfSong() {
-  if (endGuard) return;
-  endGuard = true;
-  playCounter.ended();   // a natural end counts the play (if it ever sounded)
-  // Close out scoring BEFORE clearStage(), which drops the singer (currentBy) the card needs.
-  // `current` stays the ended song through the hand-off below (the keys and the phone's ▶ ignore
-  // it while endGuard is set); advanceQueue replaces or clears it.
+// The end of a song (endOfSong: the hand-off, then the queue), a skip, a failure and its next copy,
+// and the end-of-song predicate both clocks ask (songHasEnded) are playback.js's. What stays here is
+// the scoring they close out, and the media errors that report a failure.
+
+// Close out the scoring of the song that just ended (endOfSong, playback.js), BEFORE clearStage()
+// drops the singer (currentBy) the card needs: the card's result, or null. `current` is still the
+// ended song here.
+function finishScoring() {
   // First judge the notes still inside their grace window (M9), silently: the card is about
   // to cover the stage, so a last chip would only flash underneath it.
   if (scorer && verdictFeed) {
@@ -2388,75 +2272,7 @@ function endOfSong() {
   logRanking(res);                                          // one leaderboard row (M6) — needs current too
   loudnessEnd(current);                                     // M10: learn its loudness — needs current too
   score.resetLineBonus();
-  clearStage();
-  if (res) {
-    score.showCard(res);
-    // The card is role=status, but a modal panel makes the stage (the footer's status line
-    // included) inert, which hides it from assistive tech; the toast is outside the stage, so it
-    // says the same thing.
-    if (settings.get("score.card")) {
-      const title = (res.song && res.song.name) || "(untitled)";
-      setStatus(`${title}: ${res.score}, ${res.band.label}`);
-    }
-  }
-  // Hold the stage while the score is up — the verdict is half the point of a videoke night,
-  // and the next song's title card would otherwise land on top of it.
-  const hold = res && settings.get("score.card") ? SCORE_CARD_MS : 700;
-  endTimer = setTimeout(() => { endGuard = false; endTimer = null; advanceQueue(); }, hold);
-}
-
-// The ONE path for "move on to the next song now" — the ⏭ button, the phone's Next, and any
-// failure. endGuard only ever protected endOfSong from itself, so a Next click inside the
-// 700 ms hand-off window used to land a SECOND advanceQueue() and skip an extra song.
-function skipCurrent() {
-  playCounter.stop();      // skipped before 30 s: not a play
-  // A song still loading is skipped too (review R37): its play* bails at its next checkpoint and
-  // its `finally` no longer owns the flag — as stopSong does. Without this, Next with an empty
-  // queue showed the home layer and the loading song then took the stage anyway.
-  if (loadingSong) { playGen++; loadingSong = false; }
-  clearTimeout(endTimer);
-  endTimer = null;
-  endGuard = false;
-  score.hideCard();
-  advanceQueue();
-}
-
-// A song that cannot play must not strand the stage. Its next copy plays instead, sung by the same
-// singer, when the song has one not yet tried (Rae, 2026-11-30 — §5.60; song-groups.js nextCopy);
-// else the queue moves on as before. A file at fault (`fault`: refused, undecodable, missing) is
-// reported to the server's list (unplayable.js) for Rae to remove later.
-// o.song: the song that failed (`current` when absent) · o.message: the toast when no copy is left.
-function onSongFailed({ song = current, fault = false, reason = "", message = "" } = {}) {
-  const by = currentBy;
-  playCounter.stop();
-  // Silence whatever still sounds, in BOTH branches below (A3). A MIDI song that fails had written
-  // `current`/`media` without pausing the MIDI song it was replacing, and clearStage() unloads the
-  // video / YouTube / audio-file engines but never the synth: the old song played on under the home
-  // layer (empty queue) with every control dead — they all need `current` — or under the next song's
-  // title while its file downloaded (queued). advanceQueue's empty branch and stopSong stop it too.
-  media.stop();
-  current = null;
-  clearStage();
-  setPlayIcon();
-  if (song && fault) reportUnplayable(song, reason);
-  const next = song ? nextCopyOf(song) : null;
-  if (next) {
-    setStatus(`Couldn't play this copy of "${songTitle(song)}" — trying the next one.`, { error: true });
-    playNow(next, by, { fallback: true });
-    return;
-  }
-  if (message) setStatus(message, { error: true });
-  if (queue.length) skipCurrent();
-  else { shell.setIdle(true); setStageKind(""); }   // nothing to fall back to → the home layer
-}
-
-/** The copy of `song`'s song to try after `song` failed, or null (none left, or no song group). */
-function nextCopyOf(song) {
-  const info = libraryView.songInfo(song);
-  if (!info) return null;
-  if (!copyTries || copyTries.group !== info.group) copyTries = { group: info.group, tried: new Set() };
-  copyTries.tried.add(song.id);
-  return nextCopy(info.copies, song, copyTries.tried);
+  return res;
 }
 
 // A missing or unreadable local file used to hang the night: the media element reports an
@@ -2469,28 +2285,22 @@ function onMediaError(kind, why, code = 0) {
     message: `Could not play "${current.name || "that song"}" — file missing or unreadable. Skipping.` });
 }
 
-// True when the active engine has reached the end of the current song. MIDI reports via
-// `ended` (song-scoped, §5.14) with the clock on its duration — the Sequencer pauses itself at its
-// natural end, so `paused` alone proves nothing; video/audio report through their own song-scoped
-// `ended` too (A2), else a sample in their last 0.15 s while still playing; YouTube fires its own
-// onEnded. The decision itself is pure (song-end.js, where the measurements behind each branch are
-// written down); the state stays here and goes in as call-time values (§5.29 rules 1–2).
-function songHasEnded() {
-  if (!current || !media) return false;
-  return endDecision({
-    loading: loadingSong,
-    midi: media === audio,
-    ended: !!media.ended,          // YouTube has none: it ends through onEnded
-    paused: media.paused,
-    t: media.currentTime,
-    d: media.duration,
-  });
-}
 let _shellPlaying = null;   // what the shell was last told (change-guarded: tick runs every frame)
+// The play state the status line and the queue bar last drew (I15): they redraw when it changes, not
+// every frame. The explicit calls (setPlayIcon after a play / pause / stop) draw at once; this catches
+// a change nobody announced — the engine ending a song, a load starting or settling, a pause from
+// the OS media keys.
+const _drawn = { current: undefined, by: undefined, loading: undefined, playing: undefined };
+function playStateChanged() {
+  const playing = !!(current && media && isPlaying());
+  const loading = playback.loadingSong;
+  if (current === _drawn.current && currentBy === _drawn.by && loading === _drawn.loading && playing === _drawn.playing) return false;
+  _drawn.current = current; _drawn.by = currentBy; _drawn.loading = loading; _drawn.playing = playing;
+  return true;
+}
 function tick() {
   countPlayTick();
-  setPlayIcon(); // keep the status line's ▶ / ❚❚ mirroring the real play/pause state every frame
-  updateStageBanner(); // singer + what plays next — change-guarded, cheap
+  if (playStateChanged()) setPlayIcon();   // ▶ / ❚❚, the title, the singer — only on a change
   // Playing vs paused: the OS media surface follows it.
   const playing = !!(current && media && !media.paused);
   if (playing !== _shellPlaying) {
@@ -2587,10 +2397,8 @@ function tick() {
       }
     }
 
-    if (d > 0) {
-      $("seekbar").style.width = `${Math.min(100, (t / d) * 100)}%`;
-      durations.note(current, d);   // learn this song's length for the phones' queue ETA
-    }
+    if (seekBar) seekBar.show(t, d);   // the width when it changed; the slider's aria about once a second
+    if (d > 0) durations.note(current, d);   // learn this song's length for the phones' queue ETA
     loudnessTick();   // M10: the loudness meter + first-play follower (at most every 100 ms)
     // End-of-song detection lives in songHasEnded() so the hidden-tab watchdog below can
     // run the SAME predicate. Deliberately outside the `d > 0` block: a MIDI song reports
@@ -2598,13 +2406,9 @@ function tick() {
     if (songHasEnded()) endOfSong();
   } else {
     if (mic.autotuneActive) mic.clearAutotune(); // release correction when nothing is playing
-    // Nothing is playing and it wasn't a deliberate pause → play the next queued song.
-    // (`armed` gates this to after the user has started playback, so a restored queue
-    //  on a fresh load is NOT auto-played — there's no user gesture yet.)
-    if (armed && !current && !loadingSong && !autoAdvancing && !userPaused && queue.length) {
-      autoAdvancing = true;
-      advanceQueue();
-    }
+    // Nothing is playing and it wasn't a deliberate pause → the next queued song, once the user
+    // has started playback (a restored queue on a fresh load is NOT auto-played).
+    playback.idleAdvance();
   }
   requestAnimationFrame(tick);
 }
@@ -2639,7 +2443,8 @@ function clearSearch({ focus = true } = {}) {
   $("search-clear").classList.remove("show");
   cancelSearchDebounce();              // a keystroke's pending render must not redraw the old text
   libraryView.cancelYoutubeSearch();
-  const tab = browseTab();
+  // Before the catalogue is in only the field clears: boot draws the whole library (R36).
+  const tab = catalogReady ? browseTab() : null;
   if (tab === "artists") libraryView.showArtists("");
   else if (tab === "all") {
     libraryView.leaveSpecialViews();
@@ -2662,12 +2467,12 @@ function takeTopHit() {
   if (browseTab() === "artists" && libraryView.view === "artists") {
     const a = libraryView.topArtist();
     if (!a) return false;
-    openArtist(a.key);
+    libWiring.openArtist(a.key);
     return true;
   }
   const song = libraryView.topHit();
   if (!song) return false;
-  if (enterDecision(settings.get("search.enterAction"), !!(current || loadingSong)) === "reserve") {
+  if (enterDecision(settings.get("search.enterAction"), !!(current || playback.loadingSong)) === "reserve") {
     enqueue(song);
     setStatus(`Reserved: ${songTitle(song)}`);
   } else {
@@ -2684,6 +2489,7 @@ function wireUI() {
   const toggleClear = () => clearBtn.classList.toggle("show", !!search.value);
   search.oninput = () => {
     toggleClear();
+    if (!catalogReady) return;         // R36: the text waits; boot draws it once the catalogue is in
     const q = search.value;
     const tab = browseTab();
     if (tab === "artists") {
@@ -2706,12 +2512,14 @@ function wireUI() {
   // onBrowseTab("all") draws them (showAll).
   $("btn-recent").onclick = () => {
     libraryView.setRecentMode(!libraryView.recentMode);
+    if (!catalogReady) return;         // the view is drawn once the catalogue is in (boot)
     if (browseTab() !== "all") { showBrowseTab("all"); return; }
     if (libraryView.recentMode) libraryView.showRecent();
     else libraryView.runSearch(search.value); // back to the (search) list
   };
   $("btn-favorites").onclick = () => {
     libraryView.setFavoritesMode(!libraryView.favoritesMode);
+    if (!catalogReady) return;
     if (browseTab() !== "all") { showBrowseTab("all"); return; }
     if (libraryView.favoritesMode) libraryView.showFavorites();
     else libraryView.runSearch(search.value); // back to the (search) list
@@ -2832,27 +2640,6 @@ function onCalibrated() {
   setStatus(msg);
 }
 
-function setKey(semi) {
-  semi = Math.max(-12, Math.min(12, semi));
-  settings.set("audio.key", semi);
-  updateKeyDisplay();   // the queue bar's key and the status line
-}
-
-function setTempoRate(rate) {
-  rate = Math.round(Math.max(0.5, Math.min(1.5, rate)) * 100) / 100; // clamp 0.5–1.5, avoid fp drift
-  settings.set("audio.tempo", rate);
-  updateStatusLine();
-}
-
-function nudgeOffset(delta) {
-  const v = Math.max(-2000, Math.min(2000, (settings.get("lyrics.offsetMs") || 0) + delta));
-  settings.set("lyrics.offsetMs", v);
-  $("set-offset").value = v;
-  $("set-offset-val").textContent = `${v} ms`;
-  showAdjust(`Lyrics offset ${v > 0 ? "+" : ""}${v} ms`);
-  updateStatusLine();
-}
-
 // The "adjust" toast: the new value after a key-driven change ("Key +2", "Tempo 0.95×",
 // "Melody off", "Lyrics offset +50 ms", "Volume 95%"). A non-modal overlay that the stack
 // closes after its 2500 ms period (the shell's 250 ms tick drives that). Opened without user
@@ -2888,8 +2675,8 @@ function showTitleCard(song) {
 }
 
 // The queue bar's singer badge (only when the playing song was queued from a phone), its queue
-// count and what plays next.
-// Change-guarded so it's cheap to call every frame from the rAF loop.
+// count and what plays next. Drawn on a change (I15): of the queue (renderQueueView) or of the play
+// state (setPlayIcon); each write is still change-guarded.
 let _bannerNow = null, _bannerUp = null, _queueCount = null;
 function updateStageBanner() {
   const nowEl = $("now-singer");
@@ -2941,7 +2728,7 @@ function clearStage() {
   if (chordEngine) chordEngine.clear();
   if (pitchGuide) pitchGuide.load({ hasMelody: false, notes: [], range: { min: 60, max: 72 } });
   if (midiMixer) midiMixer.clear();
-  $("seekbar").style.width = "0%";
+  if (seekBar) seekBar.clear();
   if (titleCard) titleCard.hide();
   // A MIDI song held behind the title card starts from a timer. If the stage is cleared before
   // that timer fires (queue drained, a skip, a failure), the timer still fires and calls
@@ -2959,26 +2746,12 @@ function clearStage() {
   if (lib) lib.setNowPlaying(null);
 }
 
-// Mic toggle button in the transport row (mirrors the settings mic button).
-// The melody guide's level (Rae, 2026-11-24): Off · 25 · 50 · 75 · 100 % (music-fx.js).
-const melodyNow = () => melodyLevel(settings.get("guide.vocal.volume"), settings.get("guide.vocal.mute"));
-/** The 🎵 button and its key: the next level, applied through the settings (→ applyGuideVocal). */
-function stepMelody() {
-  const k = nextMelodyLevel(melodyNow());
-  for (const [key, v] of Object.entries(melodyLevelSettings(k))) settings.set(`guide.vocal.${key}`, v);
-  showAdjust(`Melody ${melodyLevelLabel(k)}`);
-}
-/** − / + on the status line's melody, and the melodyUp / melodyDown keys: one level (25 %). */
-function stepMelodyBy(d) {
-  const k = Math.max(0, Math.min(4, melodyNow() + d));
-  for (const [key, v] of Object.entries(melodyLevelSettings(k))) settings.set(`guide.vocal.${key}`, v);
-  showAdjust(`Melody ${melodyLevelLabel(k)}`);
-}
-// The melody level shows on the status line; ⚙'s select follows a key press or the phone's mute
-// while the panel is open.
+// The melody guide's level (Rae, 2026-11-24: Off · 25 · 50 · 75 · 100 %) shows on the status line;
+// ⚙'s select follows a key press or the phone's mute while the panel is open. (Its steps are the
+// footer's.)
 function updateMelodyToggle() {
   const sel = $("set-gv-level");
-  if (sel) sel.value = String(melodyNow());
+  if (sel) sel.value = String(melodyOf(settings));
   updateStatusLine();
 }
 
@@ -2992,7 +2765,7 @@ async function loadSongList() {
   } catch (e) {
     if (!e || e.status !== 404) throw e;
   }
-  songCountText = "Building the song list…";
+  footer.setSongText("Building the song list…");
   updateStatusLine();
   setStatus("Building the song list…");
   if (!(await waitForSongList())) throw new Error("the song list was not built");
@@ -3063,106 +2836,33 @@ function isPlaying() { return !media.paused && !(media === audio && audio.ended)
 // Play counts (Rae, 2026-11-24 — recorded on the server, not shown yet): a song counts once after
 // 30 s of real playback or at its natural end (play-counts.js). isPlaying(), not `!paused`: a
 // finished MIDI song is not playing whatever `paused` says, and while the next song loads `media`
-// is still the old one.
-const playCounter = createPlayCounter();
+// is still the old one. (playCounter is built with the singletons: the playback machine needs it.)
 function countPlayTick() {
-  playCounter.tick(!!(current && media && !loadingSong && isPlaying()), performance.now() / 1000);
+  playCounter.tick(!!(current && media && !playback.loadingSong && isPlaying()), performance.now() / 1000);
 }
 // ---------------------------------------------------------------------------
-// The status line (Rae, 2026-11-24): the song count (idle) or the song now on the stage, then
-// VOL · KEY · TEMPO · MELODY · OFFSET, each between a − and a +. Values come from the settings and
-// the playback state; every write is change-guarded, so it runs every frame (setPlayIcon) for free.
+// The status line (Rae, 2026-11-24) is the footer's (stage-footer.js): the song count (idle) or the
+// song now on the stage, then VOL · KEY · TEMPO · MELODY · OFFSET. It is drawn on a change, never
+// every frame (I15): a status setting (onSettingChanged → showsOnStatusLine), the play state
+// (setPlayIcon, and tick's playStateChanged), the song's key (updateKeyDisplay), the song count.
+// The playback state goes in here, at call time (§5.29 rule 2).
 // ---------------------------------------------------------------------------
-const VOLUME_STEP = 0.05;   // − / + and volumeUp / volumeDown: 5 %
-const VOLUME_MAX = 1;       // 0–100 % (Rae: no boost past 100; song loudness is evened out already)
-const volumeNow = () => Math.max(0, Math.min(VOLUME_MAX, Number(settings.get("audio.volume")) || 0));
-let songCountText = "Loading…";
-function setSongCount(n) {
-  songCountText = `${Number(n || 0).toLocaleString()} songs`;
-  updateStatusLine();
-}
-function adjustVolume(delta) {
-  const v = Math.round(Math.max(0, Math.min(VOLUME_MAX, volumeNow() + delta)) * 100) / 100;
-  settings.set("audio.volume", v);   // → applyAudioSettings
-  showAdjust(`Volume ${Math.round(v * 100)}%`);
-  updateStatusLine();
-  return true;
-}
-// KEY: the detected root ("F", "Am" for a minor key), "F → G" once transposed; without a detected
-// key (audio, video, nothing loaded) the transpose alone, "+2" / "0".
-const keyRoot = (pc, mode) => keyName(pc, mode, true).split(" ")[0] + (mode === "minor" ? "m" : "");
-function statusKeyText() {
-  const semis = Number(settings.get("audio.key")) || 0;
-  if (current && currentKey && currentKey.source !== "none") {
-    const orig = keyRoot(currentKey.keyPc, currentKey.mode);
-    return semis ? `${orig} → ${keyRoot(currentKey.keyPc + semis, currentKey.mode)}` : orig;
-  }
-  return fmtKey(semis);
-}
-const putText = (id, text) => { const el = $(id); if (el && el.textContent !== text) el.textContent = text; };
+const volumeNow = () => volumeOf(settings);
 function updateStatusLine() {
-  const idle = !current && !loadingSong;
-  const songs = $("st-songs"), now = $("st-now");
-  if (songs && songs.hidden !== !idle) songs.hidden = !idle;
-  putText("st-songs", songCountText);
-  if (now) {
-    const show = !!current;
-    if (now.hidden !== !show) now.hidden = !show;
-    const title = current ? [current.name || "(untitled)", current.artistName].filter(Boolean).join(" — ") : "";
-    putText("st-now", current ? `${isPlaying() ? "▶" : "❚❚"} ${title}` : "");
-  }
-  const next = $("st-next");
-  if (next && next.hidden !== !current) next.hidden = !current;
-  putText("st-volume", String(Math.round(volumeNow() * 100)));
-  putText("st-key", statusKeyText());
-  putText("st-tempo", `${(Number(settings.get("audio.tempo")) || 1).toFixed(2)}×`);
-  const k = melodyNow();
-  putText("st-melody", k ? String(k * 25) : "Off");
-  const off = Number(settings.get("lyrics.offsetMs")) || 0;
-  putText("st-offset", `${off > 0 ? "+" : ""}${off}`);
+  if (!footer) return;
+  footer.status({ song: current, playing: !!(current && media && isPlaying()), loading: playback.loadingSong, key: currentKey });
 }
-// The footer's − + steps and the seek bar. Installed with the shell (buildShell), so the steps
-// work while the catalogue loads.
-function wireFooter() {
-  const on = (id, fn) => { const el = $(id); if (el) el.addEventListener("click", () => fn()); };
-  on("st-volume-down", () => adjustVolume(-VOLUME_STEP));
-  on("st-volume-up", () => adjustVolume(VOLUME_STEP));
-  on("st-key-down", () => adjustKey(-1));
-  on("st-key-up", () => adjustKey(1));
-  on("st-tempo-down", () => adjustTempo(-0.05));
-  on("st-tempo-up", () => adjustTempo(0.05));
-  on("st-melody-down", () => stepMelodyBy(-1));
-  on("st-melody-up", () => stepMelodyBy(1));
-  on("st-offset-down", () => nudgeOffset(-10));
-  on("st-offset-up", () => nudgeOffset(10));
-  on("st-next", () => nextKey());   // the N key's action: skip, toast "Next: …" (Rae, 2026-11-25)
-  // The seek bar: press or drag anywhere along the bottom edge.
-  const track = $("seek-track");
-  if (!track) return;
-  const seekTo = (e) => {
-    // Not in the end-of-song hand-off (A10, as the phone's seek): the ended song is still `current`.
-    if (!current || !media || endGuard || media.duration <= 0) return;
-    const r = track.getBoundingClientRect();
-    const f = Math.max(0, Math.min(1, (e.clientX - r.left) / (r.width || 1)));
-    media.seek(f * media.duration);
-  };
-  track.addEventListener("pointerdown", (e) => {
-    if (!current) return;
-    track.classList.add("dragging");
-    try { track.setPointerCapture(e.pointerId); } catch { /* not capturable */ }
-    seekTo(e);
-  });
-  track.addEventListener("pointermove", (e) => { if (track.classList.contains("dragging")) seekTo(e); });
-  const end = () => track.classList.remove("dragging");
-  track.addEventListener("pointerup", end);
-  track.addEventListener("pointercancel", end);
+function setSongCount(n) {
+  footer.setSongCount(n);
   updateStatusLine();
 }
 
-// (The play button went with the dock: the status line's ▶ / ❚❚ is what follows the real state.)
+// The play state changed (a song took or left the stage, play ↔ pause): the status line's ▶ / ❚❚ and
+// title, and the queue bar's singer. (The play button went with the dock.) tick() calls it too when it
+// sees a change no caller announced (playStateChanged).
 function setPlayIcon() {
   updateStatusLine();
+  updateStageBanner();
 }
-function fmtKey(s) { return (s > 0 ? "+" : "") + s; }
 
 boot();

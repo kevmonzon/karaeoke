@@ -154,12 +154,16 @@ test("a throwing onLoadError never breaks the engine, and an engine without even
   assert.doesNotThrow(() => plain._listenForLoadAnswers(null));
 });
 
-// --- app.js wiring ----------------------------------------------------------------------------------
+// --- app.js / playback.js wiring ----------------------------------------------------------------------
+// onSongFailed, nextCopyOf and playNow moved to playback.js (2026-11-30; driven for real in
+// playback.test.js): their pins read it. The rest is still app.js's.
 const APP = readFileSync(new URL("../src/js/app.js", import.meta.url), "utf8");
+const PB = readFileSync(new URL("../src/js/playback.js", import.meta.url), "utf8");
+/** A function inside createPlayback (indented two spaces), up to its closing brace. */
 const body = (name) => {
-  const at = APP.indexOf(`function ${name}(`);
+  const at = PB.indexOf(`\n  function ${name}(`);
   assert.ok(at >= 0, name);
-  return APP.slice(at, APP.indexOf("\n}\n", at) + 2);
+  return PB.slice(at, PB.indexOf("\n  }\n", at) + 4);
 };
 
 test("onSongFailed reports a file at fault, then plays the next copy BEFORE the queue moves on", () => {
@@ -174,14 +178,16 @@ test("onSongFailed reports a file at fault, then plays the next copy BEFORE the 
   }
   assert.equal((f.match(/skipCurrent\(/g) || []).length, 1, "one way on to the queue…");
   assert.ok(f.indexOf("skipCurrent(") > f.indexOf("playNow(next, by, { fallback: true });"), "…and only when no copy is left");
-  assert.match(f, /const by = currentBy;/, "the singer is read before clearStage forgets them");
-  assert.ok(f.indexOf("const by = currentBy;") < f.indexOf("clearStage();"));
+  assert.match(f, /const by = state\.currentBy;/, "the singer is read before clearStage forgets them");
+  assert.ok(f.indexOf("const by = state.currentBy;") < f.indexOf("clearStage();"));
 });
 
 test("a new pick starts a fresh set of tries; a fallback keeps it", () => {
-  assert.match(APP, /async function playNow\(song, by = "", \{ fallback = false \} = \{\}\) \{\n  if \(!fallback\) copyTries = null;/);
+  assert.match(PB, /async function playNow\(song, by = "", \{ fallback = false \} = \{\}\) \{\n    if \(!fallback\) copyTries = null;/);
   const n = body("nextCopyOf");
-  assert.match(n, /libraryView\.songInfo\(song\)/, "the song sheet's own order");
+  assert.match(n, /const info = songInfo\(song\);/);
+  const wiring = APP.slice(APP.indexOf("const playback = createPlayback({"), APP.indexOf("\n});\n", APP.indexOf("const playback = createPlayback({")));
+  assert.match(wiring, /songInfo: \(s\) => libraryView\.songInfo\(s\),/, "the song sheet's own order");
   assert.match(n, /copyTries\.tried\.add\(song\.id\)/);
 });
 
@@ -193,7 +199,7 @@ test("the synth's refusal fails only the MIDI song on stage", () => {
 test("every failure says whether the file is at fault", () => {
   assert.match(APP, /fault: readFailureIsFile\(e\)/);
   assert.match(APP, /fault: mediaFailureIsFile\(code\)/);
-  assert.match(APP, /fault: !\(e && e\.userMessage\)/, "an insecure page is not the file's fault");
+  assert.match(PB, /fault: !\(e && e\.userMessage\)/, "an insecure page is not the file's fault (playNow's catch)");
   assert.match(APP, /video\.onError = \(why, code\) => onMediaError\("video", why, code\)/);
   assert.match(APP, /audioFile\.onError = \(why, code\) => onMediaError\("audio", why, code\)/);
   for (const f of ["../src/js/video.js", "../src/js/audiofile.js"]) {

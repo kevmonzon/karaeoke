@@ -2,6 +2,15 @@
 # Data comes from the mounted /data volume at runtime, never from the image.
 data/
 _memory/
+# Private notes, agent config, docs and local model/cache folders: never read by the
+# Dockerfile (it copies only src/ and tools/), so keep them out of the build context.
+private/
+.claude/
+docs/
+cache/
+backends/
+models/
+configuration/
 .git/
 .gitignore
 .github/

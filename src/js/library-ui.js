@@ -673,6 +673,8 @@ export function createLibraryUI({ onPlay, onQueue, onRemoveFromQueue, onToggleFa
     const rm = document.createElement("button");
     rm.tabIndex = -1;                        // pointer only: a row is ONE stop; Remove is in the sheet
     rm.textContent = "✕"; rm.className = "add"; rm.title = "Remove from queue";
+    // "✕" names nothing to a screen reader, and every row has one: the label says which song (I14).
+    rm.setAttribute("aria-label", `Remove ${s.name || "(untitled)"} from the queue`);
     rm.onclick = (ev) => { if (ev) ev.stopPropagation(); onRemoveFromQueue(i); };
     li.appendChild(rm);
     li.onclick = (ev) => {

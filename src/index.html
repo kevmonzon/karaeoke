@@ -178,7 +178,7 @@
              serve-lan.sh then closes the fullscreen browser. A Steam Deck has only a controller. -->
         <button id="btn-quit" class="gear" title="Exit Ka-Rae-oke" aria-label="Exit Ka-Rae-oke" hidden><svg class="icon" aria-hidden="true"><use href="#i-power"></use></svg></button>
       </nav>
-      <div id="status" class="status" aria-label="Status">
+      <div id="status" class="status" role="group" aria-label="Status">
         <div class="st-line st-song">
           <span id="st-songs" class="st-item st-songs">Loading…</span>
           <span id="st-now" class="st-item st-now" hidden></span>
@@ -197,8 +197,11 @@
     </footer>
     <!-- The seek bar stays on screen while a song is loaded, even when the footer auto-hides (Rae,
          2026-11-28: "the seekbar should always be visible") — so it is the footer's sibling, not its
-         child: the footer's fade would take a child with it whatever the child's own opacity. -->
-    <div id="seek-track" class="seek-track" aria-label="Song position"><div id="seekbar" class="seekbar"></div></div>
+         child: the footer's fade would take a child with it whatever the child's own opacity.
+         A slider too (I13): ← / → 5 s and Home / End while focused; ↓ from the footer reaches it.
+         stage-footer.js keeps aria-valuemax / -valuenow / -valuetext ("1:23 of 4:05") current. -->
+    <div id="seek-track" class="seek-track" role="slider" tabindex="0" aria-label="Song position"
+         aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" aria-valuetext="0:00"><div id="seekbar" class="seekbar"></div></div>
   </main>
 
   <div id="scrim" class="scrim" hidden></div>
@@ -970,9 +973,8 @@
     // No caching service worker (the old one served stale app code and crashed the
     // site). Caching now lives PAGE-SIDE in asset-cache.js — soundfont + songs only,
     // never app code. Here we just unregister any leftover worker from a prior
-    // version; sw.js is a self-destruct stub that cleans up already-infected browsers
-    // on their next update check. Stale caches are pruned by purgeStaleCaches() in
-    // app.js (which spares the current asset cache).
+    // version (cheap insurance for browsers that still hold it). Stale caches are
+    // pruned by purgeStaleCaches() in app.js (which spares the current asset cache).
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.getRegistrations()
         .then((regs) => regs.forEach((r) => r.unregister()))

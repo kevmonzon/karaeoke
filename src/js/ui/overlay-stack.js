@@ -7,7 +7,9 @@
  * turns each change into `hidden` / `inert` / history work; this module only keeps the state.
  *
  * Rules kept here:
- *  - Groups: opening a `panel` closes any other open `panel` in the SAME change (a panel swap).
+ *  - Groups: opening a `panel` closes any other open `panel` in the SAME change (a panel swap,
+ *    reason "swap"). (swap() / closeAll() / modalOpen() went with the control bar — R32: nothing
+ *    called them; top() !== null is "a modal is open".)
  *    A `sheet` stacks above a panel; a `dialog` stacks above everything.
  *  - Order: open ids are kept bottom → top by `z`, ties by the order they were opened.
  *  - Back closes the top MODAL overlay only; non-modal ones (the toast; a "bar" kind is still
@@ -117,31 +119,9 @@ export function createOverlayStack({ defs = OVERLAY_DEFS, onChange = () => {}, n
       return id;
     },
 
-    /**
-     * Close `fromId` and open `toId` in ONE change (reason "swap"). False, and nothing changes,
-     * when either id is unknown, they are the same, `fromId` is not open or `toId` already is.
-     */
-    swap(fromId, toId, opts = {}) {
-      if (!known(fromId) || !known(toId) || fromId === toId) return false;
-      if (!open.has(fromId) || open.has(toId)) return false;
-      drop(fromId);
-      const closed = [fromId, ...add(toId, opts)];
-      emit([toId], closed, reasonOf(opts, "swap"));
-      return true;
-    },
-
-    /** Close everything in one change; returns the closed ids, top first. */
-    closeAll(reason = "api") {
-      const closed = list().reverse();
-      for (const id of closed) drop(id);
-      emit([], closed, reason);
-      return closed;
-    },
-
     isOpen: (id) => known(id) && open.has(id),
     top,
     list,
-    modalOpen: () => top() !== null,
     opener: (id) => (known(id) && open.has(id) ? open.get(id).opener : null),
     data: (id) => (known(id) && open.has(id) ? open.get(id).data : null),
 

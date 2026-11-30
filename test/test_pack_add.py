@@ -40,6 +40,7 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 sys.path.insert(0, os.path.join(ROOT, "test"))
 
 import pack  # noqa: E402
+import pack_check  # noqa: E402
 import sample_library as sl  # noqa: E402
 import song_catalog as sc  # noqa: E402
 import song_facts  # noqa: E402
@@ -413,7 +414,7 @@ class TestFolder(AddCase):
 
     def test_a_file_that_cannot_be_read_is_not_compared(self):
         self.add(ROXANNE, ROXANNE_BYTES)
-        with mock.patch.object(pack, "_file_hash", side_effect=OSError("gone")):
+        with mock.patch.object(pack_check, "_file_hash", side_effect=OSError("gone")):
             f = self.check()["files"][0]
         self.assertEqual(f["exact_copy_of"], [])
         self.assertIn(pack.NOTE_NOT_COMPARED.format(why="gone"), f["notes"])

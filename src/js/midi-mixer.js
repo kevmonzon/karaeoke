@@ -75,8 +75,9 @@ export function createMidiMixer({ container, audio }) {
       // this row's M and S buttons — a slider that kept Left/Right would wall them off.
       `<input class="mx-vol" type="range" min="0" max="100" value="100" data-nav-axis="vertical" ` +
         `title="Channel ${ch + 1} volume" aria-label="Channel ${ch + 1} volume" />` +
-      `<button class="mx-btn mx-mute" title="Mute">M</button>` +
-      `<button class="mx-btn mx-solo" title="Solo">S</button>` +
+      // "M" / "S" alone name nothing to a screen reader: the label says which channel (I14).
+      `<button class="mx-btn mx-mute" title="Mute" aria-label="Mute channel ${ch + 1}">M</button>` +
+      `<button class="mx-btn mx-solo" title="Solo" aria-label="Solo channel ${ch + 1}">S</button>` +
       `<div class="mx-vu"><div class="mx-vu-mask"></div></div>`;
     const row = {
       root,

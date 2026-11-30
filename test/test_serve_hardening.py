@@ -42,6 +42,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 import serve  # noqa: E402
+import library_api  # noqa: E402
+import playcounts  # noqa: E402
+import relay  # noqa: E402
+import yt_search  # noqa: E402
 import song_index  # noqa: E402
 
 ROOM = "ROOM01"
@@ -80,14 +84,14 @@ class ServerCase(unittest.TestCase):
         self.put_app("index.html", b"<!doctype html><title>stage</title>")
         self.put_app("app.js", b"export const app = 1;\n")
         self.put_app("js/a.js", b"// a module\n")
-        for name, patch in (("DATA_DIR", self.data), ("SONG_INDEX", None)):
-            p = mock.patch.object(serve, name, patch)
+        for target, name, patch in ((serve, "DATA_DIR", self.data), (library_api, "SONG_INDEX", None)):
+            p = mock.patch.object(target, name, patch)
             p.start()
             self.addCleanup(p.stop)
-        serve._rooms.clear()
-        serve._sse_slots.clear()
-        self.addCleanup(serve._rooms.clear)
-        self.addCleanup(serve._sse_slots.clear)
+        relay._rooms.clear()
+        relay._sse_slots.clear()
+        self.addCleanup(relay._rooms.clear)
+        self.addCleanup(relay._sse_slots.clear)
         handler = functools.partial(serve.Handler, directory=self.app)
         self.httpd = serve.ThreadingServer(("127.0.0.1", 0), handler)
         self.port = self.httpd.server_address[1]
@@ -149,7 +153,7 @@ class ServerCase(unittest.TestCase):
         return self.raw(f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\nConnection: close\r\n\r\n")
 
     def host_push(self):
-        return serve._room_host_sync({"room": ROOM, "now": None, "queue": [], "settings": {}})
+        return relay._room_host_sync({"room": ROOM, "now": None, "queue": [], "settings": {}})
 
     def assert_framed(self, headers, body, method="GET"):
         """An exact Content-Length, and the socket kept for the next request."""
@@ -308,11 +312,11 @@ class TestCommandSizeCap(ServerCase):
     def test_the_largest_phone_commands_fit_with_room_to_spare(self):
         self.host_push()
         for cmd in (biggest_song_command(), biggest_youtube_command()):
-            self.assertLess(2 * len(json.dumps(cmd)), serve.REMOTE_CMD_MAX_BYTES, cmd["type"])
+            self.assertLess(2 * len(json.dumps(cmd)), relay.REMOTE_CMD_MAX_BYTES, cmd["type"])
             status, headers, body = self.post("/api/remote/command", cmd)
             self.assertEqual(status, 200, body)
             self.assertTrue(json.loads(body)["ok"])
-        got = serve._room_host_sync({"room": ROOM, "ackSeq": 0})["commands"]
+        got = relay._room_host_sync({"room": ROOM, "ackSeq": 0})["commands"]
         self.assertEqual([c["name"] for c in got], ["歌" * 85, "\U0001f3a4" * 100])
 
     def test_an_oversized_command_is_refused_whole_and_never_stored(self):
@@ -323,21 +327,21 @@ class TestCommandSizeCap(ServerCase):
             self.assertEqual(status, 413)
             self.assertEqual(json.loads(body), {"ok": False, "error": "command too large"})
             self.assert_framed(headers, body)
-        self.assertEqual(serve._room_host_sync({"room": ROOM, "ackSeq": 0})["commands"], [])
+        self.assertEqual(relay._room_host_sync({"room": ROOM, "ackSeq": 0})["commands"], [])
         # The same socket goes on: a normal command right after is accepted, as seq 1.
         status, _, body = self.post("/api/remote/command", {"room": ROOM, "type": "play"})
         self.assertEqual((status, json.loads(body)), (200, {"ok": True, "seq": 1}))
 
     def test_the_cap_is_on_the_size_it_is_kept_and_resent_in(self):
         self.host_push()
-        cap = serve.REMOTE_CMD_MAX_BYTES
-        self.assertEqual(serve._room_add_command(ROOM, padded(cap)), 1)
-        self.assertEqual(serve._room_add_command(ROOM, padded(cap + 1)), 0)
+        cap = relay.REMOTE_CMD_MAX_BYTES
+        self.assertEqual(relay._room_add_command(ROOM, padded(cap)), 1)
+        self.assertEqual(relay._room_add_command(ROOM, padded(cap + 1)), 0)
         # 1,400 "é" are 2,800 bytes of UTF-8 in the POST but 8,400 bytes escaped in every reply.
         accented = {"type": "enqueue", "room": ROOM, "name": "é" * 1400}
         self.assertLess(len(json.dumps(accented, ensure_ascii=False).encode("utf-8")), cap)
-        self.assertEqual(serve._room_add_command(ROOM, accented), 0)
-        stored = serve._room_host_sync({"room": ROOM, "ackSeq": 0})["commands"]
+        self.assertEqual(relay._room_add_command(ROOM, accented), 0)
+        stored = relay._room_host_sync({"room": ROOM, "ackSeq": 0})["commands"]
         self.assertEqual([c["seq"] for c in stored], [1])
         self.assertEqual(self.post("/api/remote/command", accented)[0], 413)
 
@@ -389,14 +393,14 @@ class TestStartUrls(unittest.TestCase):
         patches = (
             mock.patch.object(sys, "argv", ["serve.py", "--no-setup", *argv]),
             mock.patch.object(serve, "DATA_DIR", tmp.name),
-            mock.patch.object(serve, "SONG_INDEX", None),
+            mock.patch.object(library_api, "SONG_INDEX", None),
             mock.patch.object(serve, "ThreadingServer", side_effect=fake_server),
             mock.patch.object(serve.threading, "Timer", FakeTimer),
             mock.patch.object(serve.webbrowser, "open", side_effect=opened.append),
             mock.patch.object(serve.os, "chdir"),
             mock.patch.object(serve.signal, "signal"),
-            mock.patch.object(serve, "_load_yt_blocklist"),
-            mock.patch.object(serve, "_start_library_build", return_value=False),
+            mock.patch.object(yt_search, "_load_yt_blocklist"),
+            mock.patch.object(library_api, "_start_library_build", return_value=False),
             mock.patch.object(serve, "_flush_playcounts"),
             mock.patch.object(serve, "_lan_ip", return_value="192.168.1.20"),
         )
@@ -429,7 +433,7 @@ class TestStartUrls(unittest.TestCase):
 # ---------------------------------------------------------------------------------------
 class TestRangeNumbers(ServerCase):
     def test_the_parse_answers_as_an_unbounded_int_would(self):
-        r = serve._song_range
+        r = library_api._song_range
         self.assertEqual(r("bytes=-" + HUGE, 100), (0, 99))              # suffix past the start
         self.assertEqual(r("bytes=" + HUGE + "-", 100), "unsatisfiable")  # start past the end
         self.assertEqual(r("bytes=0-" + HUGE, 100), (0, 99))
@@ -439,8 +443,8 @@ class TestRangeNumbers(ServerCase):
         self.assertEqual(r("bytes=" + "9" * 18 + "-", 10 ** 18), (10 ** 18 - 1, 10 ** 18 - 1))
         self.assertEqual(r("bytes=" + "9" * 19 + "-", 10 ** 18), "unsatisfiable")
         self.assertEqual(r("bytes=¹-", 100), None)                          # not an ASCII digit
-        self.assertEqual(serve._range_number("0" * 30 + "42"), 42)
-        self.assertEqual(serve._range_number(HUGE), 10 ** 18)
+        self.assertEqual(library_api._range_number("0" * 30 + "42"), 42)
+        self.assertEqual(library_api._range_number(HUGE), 10 ** 18)
 
     def check_file(self, url, size):
         """The huge-number answers, then the verified edge cases, for one file on one socket."""
@@ -469,7 +473,7 @@ class TestRangeNumbers(ServerCase):
 
     def test_a_song_file(self):
         self.put("songs/1 - A Song - An Artist - SBA.mp3", bytes(range(256)) * 2)
-        serve.SONG_INDEX = song_index.SongIndex(self.data).scan()      # undone by the patch
+        library_api.SONG_INDEX = song_index.SongIndex(self.data).scan()      # undone by the patch
         self.check_file("/song/1%20-%20A%20Song%20-%20An%20Artist%20-%20SBA.mp3", 512)
 
     def test_the_raw_repro_gets_a_reply(self):
@@ -483,21 +487,21 @@ class TestRangeNumbers(ServerCase):
 # ---------------------------------------------------------------------------------------
 class TestSinceParameter(ServerCase):
     def test_ascii_int(self):
-        self.assertEqual(serve._ascii_int("12"), 12)
-        self.assertEqual(serve._ascii_int("0"), 0)
-        self.assertEqual(serve._ascii_int("9" * 18), 10 ** 18 - 1)
+        self.assertEqual(relay._ascii_int("12"), 12)
+        self.assertEqual(relay._ascii_int("0"), 0)
+        self.assertEqual(relay._ascii_int("9" * 18), 10 ** 18 - 1)
         for bad in ("²", "٣", "１２", "", " 1", "1 ", "-1", "+1", "1.0", "9" * 19, HUGE, None, 12):
-            self.assertIsNone(serve._ascii_int(bad), repr(bad)[:20])
+            self.assertIsNone(relay._ascii_int(bad), repr(bad)[:20])
 
     def test_an_odd_since_is_just_not_current(self):
         self.host_push()
         rev = self.host_push()["rev"]
         for since in ("²", "٣", "１", HUGE, "-1", "abc"):
-            view = serve._room_state(ROOM, since)
+            view = relay._room_state(ROOM, since)
             self.assertIn("queue", view, repr(since)[:20])
-        self.assertTrue(serve._room_state(ROOM, str(rev))["unchanged"])
-        self.assertTrue(serve._room_state(ROOM, rev)["unchanged"])     # an int, as before
-        self.assertNotIn("unchanged", serve._room_state(ROOM, None))
+        self.assertTrue(relay._room_state(ROOM, str(rev))["unchanged"])
+        self.assertTrue(relay._room_state(ROOM, rev)["unchanged"])     # an int, as before
+        self.assertNotIn("unchanged", relay._room_state(ROOM, None))
 
     def test_over_http(self):
         self.host_push()
@@ -514,29 +518,29 @@ class TestSinceParameter(ServerCase):
 class TestYoutubeIds(ServerCase):
     def setUp(self):
         super().setUp()
-        for name, value in (("_yt_blocklist", set()),
-                            ("YOUTUBE_BLOCKLIST_PATH", os.path.join(self.data, "yt.json"))):
-            p = mock.patch.object(serve, name, value)
+        for target, name, value in ((yt_search, "_yt_blocklist", set()),
+                                    (serve, "YOUTUBE_BLOCKLIST_PATH", os.path.join(self.data, "yt.json"))):
+            p = mock.patch.object(target, name, value)
             p.start()
             self.addCleanup(p.stop)
-        serve._yt_block_rate.clear()
-        self.addCleanup(serve._yt_block_rate.clear)
+        yt_search._yt_block_rate.clear()
+        self.addCleanup(yt_search._yt_block_rate.clear)
 
     def test_a_trailing_newline_is_not_an_id(self):
-        with mock.patch.object(serve, "_save_yt_blocklist"):
-            self.assertEqual(serve._add_yt_blocked(["abcdefghijk\n", "abcdefghij\n", "abcdefghijk"]), 1)
-        self.assertEqual(serve._yt_blocklist, {"abcdefghijk"})
+        with mock.patch.object(yt_search, "_save_yt_blocklist"):
+            self.assertEqual(yt_search._add_yt_blocked(["abcdefghijk\n", "abcdefghij\n", "abcdefghijk"]), 1)
+        self.assertEqual(yt_search._yt_blocklist, {"abcdefghijk"})
 
     def test_the_saved_file_is_read_the_same_way(self):
         with open(serve.YOUTUBE_BLOCKLIST_PATH, "w", encoding="utf-8") as fh:
             json.dump(["abcdefghijk\n", "zzzzzzzzzzz", "a-b_cdefghi\n"], fh)
-        serve._load_yt_blocklist()
-        self.assertEqual(serve._yt_blocklist, {"zzzzzzzzzzz"})
+        yt_search._load_yt_blocklist()
+        self.assertEqual(yt_search._yt_blocklist, {"zzzzzzzzzzz"})
 
     def test_over_http(self):
         status, _, body = self.post("/api/youtube-block", {"videoIds": ["abcdefghijk\n"]})
         self.assertEqual((status, json.loads(body)), (200, {"ok": True, "count": 0}))
-        self.assertEqual(serve._yt_blocklist, set())
+        self.assertEqual(yt_search._yt_blocklist, set())
 
 
 # ---------------------------------------------------------------------------------------
@@ -570,7 +574,7 @@ class TestQrEncoderMessage(unittest.TestCase):
 # ---------------------------------------------------------------------------------------
 class TestCrashAnswer(ServerCase):
     def test_a_get_that_raises_gets_a_json_500_with_a_length(self):
-        with mock.patch.object(serve, "_playcounts_doc", side_effect=ValueError("boom")):
+        with mock.patch.object(playcounts, "_playcounts_doc", side_effect=ValueError("boom")):
             status, headers, body = self.call("/api/playcounts")
         self.assertEqual((status, json.loads(body)), (500, {"ok": False, "error": "internal error"}))
         self.assertEqual(int(headers["content-length"]), len(body))
@@ -579,7 +583,7 @@ class TestCrashAnswer(ServerCase):
         self.assertEqual(self.call("/api/playcounts")[0], 200)            # a new socket works
 
     def test_a_post_that_raises_gets_a_json_500_with_a_length(self):
-        with mock.patch.object(serve, "_record_play", side_effect=ValueError("boom")):
+        with mock.patch.object(playcounts, "_record_play", side_effect=ValueError("boom")):
             status, headers, body = self.post("/api/played", {"id": "midi:a song"})
         self.assertEqual((status, json.loads(body)), (500, {"ok": False, "error": "internal error"}))
         self.assertEqual(int(headers["content-length"]), len(body))
@@ -601,13 +605,13 @@ class TestCrashAnswer(ServerCase):
 
     def test_a_client_that_went_away_or_stalled_is_not_answered(self):
         for exc in (ConnectionAbortedError("gone"), socket.timeout("stalled")):
-            with mock.patch.object(serve, "_playcounts_doc", side_effect=exc):
+            with mock.patch.object(playcounts, "_playcounts_doc", side_effect=exc):
                 reply = self.raw_get("/api/playcounts")
             self.assertEqual(reply, b"", type(exc).__name__)
 
     def test_never_on_the_event_stream(self):
         self.host_push()
-        with mock.patch.object(serve, "_sse_slot_acquire", side_effect=ValueError("boom")):
+        with mock.patch.object(relay, "_sse_slot_acquire", side_effect=ValueError("boom")):
             reply = self.raw_get(f"/api/remote/events?room={ROOM}&role=guest&cid=abcdefgh1234")
         self.assertNotIn(b" 500 ", reply)
         self.assertEqual(reply, b"")

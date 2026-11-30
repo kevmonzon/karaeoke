@@ -7,8 +7,9 @@
  * amendments A5–A9 (see the lane briefs):
  *   A6  an element with the attribute tabindex="-1" is never a candidate (the non-roving song
  *       rows and a row's ★ / ＋ buttons), so a song row is ONE stop;
- *   A7  with no modal open, the scope is the home tiles (while idle) PLUS the control bar (while
- *       visible) — on the home screen both are on show, and an arrow moves between them;
+ *   A7  with no modal open, the scope is the bar (since 2026-11-24 the stage footer, always on
+ *       screen) plus any extra roots. (The home tiles and the auto-hiding control bar it was
+ *       written for are gone, and with them getHomeRoot / isIdle / isBarVisible / showBar — R32.)
  *   A9  a range marked data-nav-axis="vertical" owns Up/Down instead of Left/Right, so a slider
  *       in a one-row bar (the bar's Volume) never traps the D-pad between its neighbours;
  *   A10 a range or select at a dead end swallows the arrow it released (move returns true), so
@@ -17,6 +18,10 @@
  *       focused widget let go of this arrow — a single-line text field whose caret sits at the
  *       start (Left) or end (Right) of its text — so the controls beside it on the same line
  *       (the Songs panel's search-row buttons) are reachable. Orchestrator integration fix.
+ *   A12 a scope root that is itself focusable is a candidate too, and focus on it is inside the
+ *       scope: the seek bar (#seek-track, a slider since I13) is one element, the footer's sibling,
+ *       so app.js passes it as an extra root of its own. A root that only took focus as a fallback
+ *       (tabindex="-1", overlays-dom's focusInto) is still outside, as before.
  *
  * The DOM surface this module relies on (so a hand-built fake can stand in for it in Node):
  *   doc:      activeElement, contains(el)?, defaultView?.getComputedStyle(el)?, defaultView?.Event?
@@ -114,15 +119,10 @@ export function needsActivate(desc) {
  * @param {object}   o.stack           the overlay stack (top() → the top MODAL id or null)
  * @param {Document} [o.doc]
  * @param {(id:string)=>Element|null} o.getOverlayEl  the element registered for an overlay id
- * @param {()=>Element|null} o.getHomeRoot   a focusable home layer while idle (app.js: none since the home tiles
- *                                          went, 2026-11-24 — it passes () => null)
  * @param {()=>Element|null} o.getBarRoot    the bar the bare stage's D-pad reaches: #stage-foot (the stage footer)
  * @param {()=>Element[]}    [o.getExtraRoots] more roots on the bare stage (M11: the background layer while its
- *                                          "Tap to start camera" button shows) — added after home + bar
+ *                                          "Tap to start camera" button shows; I13: the seek bar) — after the bar
  * @param {()=>Element|null} [o.getBarEntry] the bar's entry point: #toggle-lib (Songs) (else its first focusable)
- * @param {()=>boolean} o.isIdle             body[data-idle="true"]
- * @param {()=>boolean} o.isBarVisible       app.js: always true (the footer is never out of the D-pad's reach)
- * @param {()=>void}    o.showBar            app.js: a no-op (kept for the old control bar's "show it first")
  * @returns {{
  *   scopeRoots(): Element[],
  *   focusables(roots?: Element|Element[]): Element[],
@@ -133,25 +133,26 @@ export function needsActivate(desc) {
  * }}
  *
  * scopeRoots(): the top modal's element if one is open (stack.top() → getOverlayEl); else
- *   [home root if isIdle()] + [bar root if isBarVisible()] (A7) + getExtraRoots() (M11); else [] (bare stage).
- *   A modal whose element is not registered gives [] too — but move() then does nothing
- *   (returns false) rather than showing a bar that the modal has made inert.
+ *   [bar root] (A7) + getExtraRoots() (M11) — [] only when there is neither.
+ *   A modal whose element is not registered gives [] too: move() then does nothing (returns false)
+ *   — the bar under a modal is inert.
  * focusables(roots = scopeRoots()): elements matching FOCUSABLE inside the roots, in DOM order,
  *   that are visible (getClientRects().length > 0 and computed visibility !== "hidden"), not
  *   inside [hidden] / [inert] / [data-nav-skip], and without the attribute tabindex="-1" (A6).
  *   Also excluded: an element whose `disabled` property is true (a control in a disabled
  *   <fieldset>, which :not([disabled]) cannot see), any negative tabindex, and computed
  *   visibility "collapse". Roots nested in another root are folded into it; duplicates are dropped.
+ *   A root that itself matches FOCUSABLE comes first among its own (A12), under the same filters.
  * move(dir), first match wins:
  *   1. the focused element is a native widget that ownsArrow(describe(el), dir) — skipped when
  *      opts.release is true (A11):
  *        a <select> with left/right → stepSelect(el, ±1), return true;
  *        otherwise return false (the key goes through to the widget);
- *   2. scopeRoots() is empty (bare stage, bar hidden): showBar(), then focus getBarEntry() if it
- *      is usable, else focusFirst(bar root); return true;
- *   3. focus is not inside any scope root (body, #stage, a closed panel…): focus the scope's
- *      entry — the modal's first focusable; else (idle) the first home tile; else the bar entry —
- *      return true if focus landed;
+ *   2. scopeRoots() is empty (an unregistered modal; no bar): return false, the key goes through;
+ *   3. focus is not inside any scope root (body, #stage, a closed panel…) — nor on a root that is a
+ *      candidate itself (A12): focus the scope's entry — the modal's first focusable; else the bar
+ *      entry (getBarEntry() if usable, else the bar's first focusable); else the first focusable of
+ *      the extra roots — return true if focus landed;
  *   4. pickNext(rect(focused), rects(focusables() minus focused), dir) with rects from
  *      getBoundingClientRect() as {id, x, y, w, h}; focus the winner with
  *      focus({preventScroll:true}) then scrollIntoView({block:"nearest", inline:"nearest"});
@@ -176,13 +177,9 @@ export function createNav(o = {}) {
     stack = null,
     doc = globalThis.document,
     getOverlayEl = () => null,
-    getHomeRoot = () => null,
     getBarRoot = () => null,
     getExtraRoots = () => [],
     getBarEntry = null,
-    isIdle = () => false,
-    isBarVisible = () => false,
-    showBar = () => {},
   } = o || {};
 
   // Callbacks come from app.js; one that throws must not take the key router down with it.
@@ -240,12 +237,19 @@ export function createNav(o = {}) {
     return outer;
   }
 
+  // A12: does the root itself match FOCUSABLE? (A fake without matches() has no such root.)
+  function selfFocusable(root) {
+    if (!root || typeof root.matches !== "function") return false;
+    try { return root.matches(FOCUSABLE); } catch { return false; }
+  }
+
   function focusables(roots = scopeRoots()) {
     const out = [];
     const seen = new Set();
     for (const root of rootList(roots)) {
       let found;
       try { found = root.querySelectorAll(FOCUSABLE); } catch (e) { report(e); continue; }
+      if (selfFocusable(root)) found = [root, ...found];
       for (const el of found) {
         if (seen.has(el)) continue;
         seen.add(el);
@@ -260,12 +264,11 @@ export function createNav(o = {}) {
     const top = call(() => (stack && typeof stack.top === "function" ? stack.top() : null));
     if (top) {
       const el = call(getOverlayEl, null, top);
-      return { modal: top, roots: el ? [el] : [], home: null, bar: null };
+      return { modal: top, roots: el ? [el] : [], bar: null };
     }
-    const home = call(isIdle, false) ? call(getHomeRoot) : null;
-    const bar = call(isBarVisible, false) ? call(getBarRoot) : null;
+    const bar = call(getBarRoot);
     const extra = call(getExtraRoots, []);
-    return { modal: null, roots: [home, bar, ...(Array.isArray(extra) ? extra : [])].filter(Boolean), home, bar };
+    return { modal: null, roots: [bar, ...(Array.isArray(extra) ? extra : [])].filter(Boolean), bar };
   }
 
   function scopeRoots() { return scope().roots; }
@@ -294,9 +297,8 @@ export function createNav(o = {}) {
 
   function focusEntry(sc) {
     if (sc.modal) return focusFirst(sc.roots);
-    if (sc.home && focusFirst(sc.home)) return true;
     if (sc.bar) return focusBarEntry(sc.bar);
-    return focusFirst(sc.roots);   // M11: only an extra root (the background's camera button) is in scope
+    return focusFirst(sc.roots);   // no bar: only extra roots are in scope
   }
 
   function rectOf(el, id) {
@@ -330,16 +332,13 @@ export function createNav(o = {}) {
 
     const sc = scope();
 
-    // 2. the bare stage: bring the bar up and land on its entry
-    if (!sc.roots.length) {
-      if (sc.modal) return false;
-      call(showBar);
-      focusBarEntry(call(getBarRoot));
-      return true;
-    }
+    // 2. nothing in scope (a modal whose element is not registered; no bar): nothing to move to
+    if (!sc.roots.length) return false;
 
     // 3. focus is outside the scope: enter it
-    const inside = !!active && sc.roots.some((r) => r !== active && typeof r.contains === "function" && r.contains(active));
+    const inside = !!active && sc.roots.some((r) => (r === active
+      ? selfFocusable(r) && usable(r)   // A12: a focusable root holds focus itself
+      : typeof r.contains === "function" && r.contains(active)));
     if (!inside) return focusEntry(sc);
 
     // 4. spatial navigation inside the scope

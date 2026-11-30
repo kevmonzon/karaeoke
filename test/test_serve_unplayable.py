@@ -22,6 +22,8 @@ from unittest import mock
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
 
 import serve  # noqa: E402
+import library_api  # noqa: E402
+import playcounts  # noqa: E402
 import song_index  # noqa: E402
 
 SONG = "00007 - Some Artist - Some Song - MY.mid"
@@ -46,23 +48,24 @@ class UnplayableCase(unittest.TestCase):
         os.makedirs(os.path.join(self.data, "songs"))
         with open(os.path.join(self.data, "songs", SONG), "wb") as fh:
             fh.write(b"MThd\x00\x00\x00\x06\x00\x00\x00\x01\x00\x60MTrk\x00\x00\x00\x04\x00\xff\x2f\x00")
-        for name, value in (("DATA_DIR", self.data), ("SONG_INDEX", song_index.SongIndex(self.data).scan())):
-            p = mock.patch.object(serve, name, value)
+        for target, name, value in ((serve, "DATA_DIR", self.data),
+                                    (library_api, "SONG_INDEX", song_index.SongIndex(self.data).scan())):
+            p = mock.patch.object(target, name, value)
             p.start()
             self.addCleanup(p.stop)
-        serve._unplayable_rate.clear()
-        self.addCleanup(serve._unplayable_rate.clear)
+        playcounts._unplayable_rate.clear()
+        self.addCleanup(playcounts._unplayable_rate.clear)
         self.clock = FakeClock()
         real = serve.time.time
         serve.time.time = self.clock
         self.addCleanup(setattr, serve.time, "time", real)
 
     def stored(self):
-        with open(os.path.join(self.data, serve.UNPLAYABLE_FILE), encoding="utf-8") as fh:
+        with open(os.path.join(self.data, playcounts.UNPLAYABLE_FILE), encoding="utf-8") as fh:
             return json.load(fh)
 
     def report(self, filename=SONG, kind="midi", reason="the synth refused it", client="10.0.0.2"):
-        return serve._record_unplayable(filename, kind, reason, client)
+        return playcounts._record_unplayable(filename, kind, reason, client)
 
 
 class TestRecord(UnplayableCase):
@@ -76,14 +79,14 @@ class TestRecord(UnplayableCase):
         self.assertEqual((e["kind"], e["reason"], e["n"]), ("midi", "again", 2))
         self.assertEqual(e["first"], "2027-01-15T08:00:00Z")
         self.assertEqual(e["last"], "2027-01-15T09:00:00Z")
-        self.assertEqual(serve._unplayable_doc(), doc)
+        self.assertEqual(playcounts._unplayable_doc(), doc)
 
     def test_the_library_spelling_is_kept(self):
         import unicodedata
         nfc = "00009 - Caf\u00e9 Band - Song - MY.mid"
         with open(os.path.join(self.data, "songs", nfc), "wb") as fh:
             fh.write(b"MThd")
-        with mock.patch.object(serve, "SONG_INDEX", song_index.SongIndex(self.data).scan()):
+        with mock.patch.object(library_api, "SONG_INDEX", song_index.SongIndex(self.data).scan()):
             nfd = unicodedata.normalize("NFD", nfc)
             self.assertNotEqual(nfd, nfc)
             self.assertEqual(self.report(filename=nfd)[1], 200)   # the index compares names NFC
@@ -93,7 +96,7 @@ class TestRecord(UnplayableCase):
     def test_only_names_the_library_has(self):
         for bad in ("not here.mid", "../../etc/passwd", "songs/" + SONG):
             self.assertEqual(self.report(filename=bad)[1], 404, bad)
-        self.assertFalse(os.path.exists(os.path.join(self.data, serve.UNPLAYABLE_FILE)))
+        self.assertFalse(os.path.exists(os.path.join(self.data, playcounts.UNPLAYABLE_FILE)))
 
     def test_bad_bodies(self):
         for fn, kind in ((None, "midi"), ("", "midi"), (5, "midi"), ("a\nb.mid", "midi"), ("x" * 600, "midi"),
@@ -104,31 +107,31 @@ class TestRecord(UnplayableCase):
         self.report(reason="a\x00b\nc" + "z" * 500)
         r = self.stored()["files"][SONG]["reason"]
         self.assertTrue(r.startswith("a b c"))
-        self.assertEqual(len(r), serve.UNPLAYABLE_REASON_MAX)
+        self.assertEqual(len(r), playcounts.UNPLAYABLE_REASON_MAX)
         self.report(reason=None)
         self.assertEqual(self.stored()["files"][SONG]["reason"], "")
 
     def test_rate_limited_per_client(self):
-        for _ in range(serve.UNPLAYABLE_RATE_MAX):
+        for _ in range(playcounts.UNPLAYABLE_RATE_MAX):
             self.assertEqual(self.report()[1], 200)
         self.assertEqual(self.report()[1], 429)
         self.assertEqual(self.report(client="10.0.0.3")[1], 200)
-        self.clock.t += serve.UNPLAYABLE_RATE_WINDOW
+        self.clock.t += playcounts.UNPLAYABLE_RATE_WINDOW
         self.assertEqual(self.report()[1], 200)
 
     def test_full_list_refuses_a_new_file_but_counts_a_known_one(self):
         self.report()
-        with mock.patch.object(serve, "UNPLAYABLE_MAX", 1):
+        with mock.patch.object(playcounts, "UNPLAYABLE_MAX", 1):
             os.makedirs(os.path.join(self.data, "songs", "more"))
             other = "00008 - Other - Song - MY.mid"
             with open(os.path.join(self.data, "songs", "more", other), "wb") as fh:
                 fh.write(b"MThd")
-            with mock.patch.object(serve, "SONG_INDEX", song_index.SongIndex(self.data).scan()):
+            with mock.patch.object(library_api, "SONG_INDEX", song_index.SongIndex(self.data).scan()):
                 self.assertEqual(self.report(filename=other)[1], 507)
                 self.assertEqual(self.report()[0]["n"], 2)
 
     def test_a_broken_file_is_set_aside_not_a_crash(self):
-        path = os.path.join(self.data, serve.UNPLAYABLE_FILE)
+        path = os.path.join(self.data, playcounts.UNPLAYABLE_FILE)
         with open(path, "w", encoding="utf-8") as fh:
             fh.write("{not json")
         self.assertEqual(self.report()[1], 200)
@@ -174,7 +177,7 @@ class TestHttp(UnplayableCase):
         status, _ = self.call("POST", "/api/unplayable", json.dumps({"filename": SONG, "kind": "midi"}),
                               {"Origin": "http://elsewhere.example", "Sec-Fetch-Site": "cross-site"})
         self.assertEqual(status, 403)
-        self.assertFalse(os.path.exists(os.path.join(self.data, serve.UNPLAYABLE_FILE)))
+        self.assertFalse(os.path.exists(os.path.join(self.data, playcounts.UNPLAYABLE_FILE)))
 
     def test_the_list_is_never_a_data_route(self):
         self.report()

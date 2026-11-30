@@ -49,7 +49,7 @@ const FIXED = Object.freeze({
   A: "Enter", B: "Escape", Up: "ArrowUp", Down: "ArrowDown", Left: "ArrowLeft", Right: "ArrowRight",
 });
 
-/** Controls that repeat while held (directions, key ±, the right stick's volume). */
+/** Controls that repeat while held (directions, key ±, the right stick: volume ↑ ↓, seek ← →). */
 export const REPEATING = Object.freeze(new Set([
   "Up", "Down", "Left", "Right", "LT", "RT", "RightUp", "RightDown", "RightLeft", "RightRight",
 ]));

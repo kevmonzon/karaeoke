@@ -24,6 +24,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 
 import remote_admin  # noqa: E402
 import serve  # noqa: E402
+import library_api  # noqa: E402
+import relay  # noqa: E402
 
 TEST_NAME = "Test Admin"
 TEST_PASS = "test-pass-123"
@@ -33,10 +35,10 @@ OTHER = "XYZ789"
 
 
 def reset_admin_state():
-    serve._admin_tokens.clear()
-    serve._admin_fails.clear()
-    serve._admin_hello_rate.clear()
-    serve._admin_file_cache[0] = serve._admin_file_cache[1] = None
+    relay._admin_tokens.clear()
+    relay._admin_fails.clear()
+    relay._admin_hello_rate.clear()
+    relay._admin_file_cache[0] = relay._admin_file_cache[1] = None
 
 
 class FakeClock:
@@ -180,51 +182,51 @@ class AdminLogicCase(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
         remote_admin.save(remote_admin.secrets_path(tmp.name), TEST_NAME, TEST_PASS, iterations=FAST)
-        serve._rooms.clear()
+        relay._rooms.clear()
         reset_admin_state()
         self.clock = FakeClock()
         real = serve.time.time
         serve.time.time = self.clock
         self.addCleanup(setattr, serve.time, "time", real)
-        self.addCleanup(serve._rooms.clear)
+        self.addCleanup(relay._rooms.clear)
         self.addCleanup(reset_admin_state)
         self.push(ROOM)
         self.push(OTHER)
 
     def push(self, room, **kw):
-        return serve._room_host_sync({"room": room, "ackSeq": 0, "now": None, "queue": [], "settings": {}, **kw})
+        return relay._room_host_sync({"room": room, "ackSeq": 0, "now": None, "queue": [], "settings": {}, **kw})
 
     def login(self, room=ROOM, name=TEST_NAME, pw=TEST_PASS, client="10.0.0.2"):
-        return serve._admin_login(room, name, pw, client)
+        return relay._admin_login(room, name, pw, client)
 
 
 class TestAdminLogic(AdminLogicCase):
     def test_hello_says_only_whether_the_name_is_the_secret(self):
         for name, want in ((TEST_NAME, True), ("test admin", True), ("  TEST ADMIN  ", True),
                            ("Test", False), ("", False), (None, False), (7, False)):
-            res, code = serve._admin_hello(ROOM, name, "10.0.0.2")
+            res, code = relay._admin_hello(ROOM, name, "10.0.0.2")
             self.assertEqual((code, res.get("admin")), (200, want), name)
 
     def test_hello_needs_a_live_room(self):
-        res, code = serve._admin_hello("NOROOM", TEST_NAME, "10.0.0.2")
+        res, code = relay._admin_hello("NOROOM", TEST_NAME, "10.0.0.2")
         self.assertEqual((code, res["error"]), (403, "no-room"))
 
     def test_no_file_means_no_admin_and_no_hashing(self):
         os.remove(remote_admin.secrets_path(serve.DATA_DIR))
         with mock.patch.object(remote_admin, "verify_secret", side_effect=AssertionError("hashed")):
-            res, code = serve._admin_hello(ROOM, TEST_NAME, "10.0.0.2")
+            res, code = relay._admin_hello(ROOM, TEST_NAME, "10.0.0.2")
         self.assertEqual((code, res["admin"]), (200, False))
         res, code = self.login()
         self.assertEqual((code, res["error"]), (404, "off"))
 
     def test_hello_is_rate_limited_per_client(self):
-        for _ in range(serve.ADMIN_HELLO_MAX):
-            self.assertEqual(serve._admin_hello(ROOM, "Kai", "10.0.0.2")[1], 200)
-        self.assertEqual(serve._admin_hello(ROOM, "Kai", "10.0.0.2")[1], 429)
-        self.assertEqual(serve._admin_hello(ROOM, "Kai", "10.0.0.3")[1], 200, "another client is not held up")
-        self.clock.advance(serve.ADMIN_HELLO_WINDOW)
+        for _ in range(relay.ADMIN_HELLO_MAX):
+            self.assertEqual(relay._admin_hello(ROOM, "Kai", "10.0.0.2")[1], 200)
+        self.assertEqual(relay._admin_hello(ROOM, "Kai", "10.0.0.2")[1], 429)
+        self.assertEqual(relay._admin_hello(ROOM, "Kai", "10.0.0.3")[1], 200, "another client is not held up")
+        self.clock.advance(relay.ADMIN_HELLO_WINDOW)
         self.push(ROOM)
-        self.assertEqual(serve._admin_hello(ROOM, "Kai", "10.0.0.2")[1], 200)
+        self.assertEqual(relay._admin_hello(ROOM, "Kai", "10.0.0.2")[1], 200)
 
     def test_login_needs_both_secrets(self):
         for name, pw in ((TEST_NAME, "wrong"), ("someone", TEST_PASS), (TEST_NAME, ""), ("", TEST_PASS),
@@ -237,56 +239,56 @@ class TestAdminLogic(AdminLogicCase):
         self.assertRegex(res["token"], r"^[A-Za-z0-9_-]{40,}$")
 
     def test_five_wrong_logins_lock_the_client_even_for_the_right_password(self):
-        for i in range(serve.ADMIN_FAIL_MAX):
+        for i in range(relay.ADMIN_FAIL_MAX):
             res, code = self.login(pw="nope")
-            self.assertEqual((code, res["left"]), (401, serve.ADMIN_FAIL_MAX - i - 1))
+            self.assertEqual((code, res["left"]), (401, relay.ADMIN_FAIL_MAX - i - 1))
         res, code = self.login()
         self.assertEqual((code, res["error"]), (429, "locked"))
         self.assertGreater(res["retryIn"], 0)
         self.assertEqual(self.login(client="10.0.0.9")[1], 200, "the lock is per client")
-        self.clock.advance(serve.ADMIN_FAIL_WINDOW + 1)
+        self.clock.advance(relay.ADMIN_FAIL_WINDOW + 1)
         self.push(ROOM)
         self.assertEqual(self.login()[1], 200)
 
     def test_a_success_clears_the_failures(self):
-        for _ in range(serve.ADMIN_FAIL_MAX - 1):
+        for _ in range(relay.ADMIN_FAIL_MAX - 1):
             self.login(pw="nope")
         self.assertEqual(self.login()[1], 200)
-        self.assertEqual(self.login(pw="nope")[0]["left"], serve.ADMIN_FAIL_MAX - 1)
+        self.assertEqual(self.login(pw="nope")[0]["left"], relay.ADMIN_FAIL_MAX - 1)
 
     def test_a_token_is_for_one_room(self):
         token = self.login()[0]["token"]
-        self.assertTrue(serve._admin_token_ok(token, ROOM))
-        self.assertTrue(serve._admin_token_ok(token, ROOM.lower()))
-        self.assertFalse(serve._admin_token_ok(token, OTHER))
+        self.assertTrue(relay._admin_token_ok(token, ROOM))
+        self.assertTrue(relay._admin_token_ok(token, ROOM.lower()))
+        self.assertFalse(relay._admin_token_ok(token, OTHER))
         for bad in (None, "", "short", token + "!", token[:-1] + ("A" if token[-1] != "A" else "B")):
-            self.assertFalse(serve._admin_token_ok(bad, ROOM), bad)
+            self.assertFalse(relay._admin_token_ok(bad, ROOM), bad)
 
     def test_a_token_expires_when_idle_and_a_use_keeps_it(self):
         token = self.login()[0]["token"]
-        self.clock.advance(serve.ADMIN_TOKEN_IDLE - 10)
-        self.assertTrue(serve._admin_token_ok(token, ROOM))
-        self.clock.advance(serve.ADMIN_TOKEN_IDLE - 10)
-        self.assertTrue(serve._admin_token_ok(token, ROOM), "the use above restarted the idle clock")
-        self.clock.advance(serve.ADMIN_TOKEN_IDLE + 1)
-        self.assertFalse(serve._admin_token_ok(token, ROOM))
-        self.assertNotIn(token, serve._admin_tokens)
+        self.clock.advance(relay.ADMIN_TOKEN_IDLE - 10)
+        self.assertTrue(relay._admin_token_ok(token, ROOM))
+        self.clock.advance(relay.ADMIN_TOKEN_IDLE - 10)
+        self.assertTrue(relay._admin_token_ok(token, ROOM), "the use above restarted the idle clock")
+        self.clock.advance(relay.ADMIN_TOKEN_IDLE + 1)
+        self.assertFalse(relay._admin_token_ok(token, ROOM))
+        self.assertNotIn(token, relay._admin_tokens)
 
     def test_logout_and_the_token_cap(self):
         token = self.login()[0]["token"]
-        serve._admin_logout(token)
-        self.assertFalse(serve._admin_token_ok(token, ROOM))
+        relay._admin_logout(token)
+        self.assertFalse(relay._admin_token_ok(token, ROOM))
         first = self.login()[0]["token"]
-        for _ in range(serve.ADMIN_TOKENS_MAX):
+        for _ in range(relay.ADMIN_TOKENS_MAX):
             self.clock.advance(1)
             self.login()
-        self.assertEqual(len(serve._admin_tokens), serve.ADMIN_TOKENS_MAX)
-        self.assertFalse(serve._admin_token_ok(first, ROOM), "the oldest token went")
+        self.assertEqual(len(relay._admin_tokens), relay.ADMIN_TOKENS_MAX)
+        self.assertFalse(relay._admin_token_ok(first, ROOM), "the oldest token went")
 
     def test_an_admin_command_needs_the_flag(self):
-        self.assertEqual(serve._room_add_command(ROOM, {"type": "admin", "id": "set-theme", "value": "light"}), 0)
-        self.assertEqual(serve._room_add_command(ROOM, {"type": "admin", "id": "x"}, admin_ok=1), 0, "only True")
-        seq = serve._room_add_command(ROOM, {"type": "admin", "id": "set-theme", "value": "light",
+        self.assertEqual(relay._room_add_command(ROOM, {"type": "admin", "id": "set-theme", "value": "light"}), 0)
+        self.assertEqual(relay._room_add_command(ROOM, {"type": "admin", "id": "x"}, admin_ok=1), 0, "only True")
+        seq = relay._room_add_command(ROOM, {"type": "admin", "id": "set-theme", "value": "light",
                                              "token": "abc"}, admin_ok=True)
         self.assertGreater(seq, 0)
         cmds = self.push(ROOM)["commands"]
@@ -294,25 +296,25 @@ class TestAdminLogic(AdminLogicCase):
         self.assertNotIn("token", cmds[0])
 
     def test_the_settings_document(self):
-        self.assertEqual(serve._room_get_admin(ROOM), {"ok": True, "adminRev": 0, "doc": None})
-        rev_before = serve._rooms[ROOM]["rev"]
-        self.assertEqual(serve._room_put_admin(ROOM, {"v": 1, "cats": []}), {"ok": True, "adminRev": 1})
-        self.assertGreater(serve._rooms[ROOM]["rev"], rev_before, "the guests' streams wake")
-        self.assertEqual(serve._room_get_admin(ROOM)["doc"], {"v": 1, "cats": []})
-        self.assertEqual(serve._room_state(ROOM, None)["adminRev"], 1)
-        self.assertEqual(serve._room_put_admin(ROOM, ["not", "a", "dict"])["error"], "doc")
-        self.assertEqual(serve._room_put_admin("NOROOM", {})["error"], "no-room")
-        self.assertEqual(serve._room_get_admin("NOROOM")["error"], "no-room")
-        self.assertEqual(serve._room_get_admin(OTHER)["doc"], None, "one document per room")
+        self.assertEqual(relay._room_get_admin(ROOM), {"ok": True, "adminRev": 0, "doc": None})
+        rev_before = relay._rooms[ROOM]["rev"]
+        self.assertEqual(relay._room_put_admin(ROOM, {"v": 1, "cats": []}), {"ok": True, "adminRev": 1})
+        self.assertGreater(relay._rooms[ROOM]["rev"], rev_before, "the guests' streams wake")
+        self.assertEqual(relay._room_get_admin(ROOM)["doc"], {"v": 1, "cats": []})
+        self.assertEqual(relay._room_state(ROOM, None)["adminRev"], 1)
+        self.assertEqual(relay._room_put_admin(ROOM, ["not", "a", "dict"])["error"], "doc")
+        self.assertEqual(relay._room_put_admin("NOROOM", {})["error"], "no-room")
+        self.assertEqual(relay._room_get_admin("NOROOM")["error"], "no-room")
+        self.assertEqual(relay._room_get_admin(OTHER)["doc"], None, "one document per room")
 
     def test_the_file_is_read_again_when_it_changes(self):
         path = remote_admin.secrets_path(serve.DATA_DIR)
-        self.assertEqual(serve._admin_hello(ROOM, TEST_NAME, "10.0.0.2")[0]["admin"], True)
+        self.assertEqual(relay._admin_hello(ROOM, TEST_NAME, "10.0.0.2")[0]["admin"], True)
         remote_admin.save(path, "Another Name", TEST_PASS, iterations=FAST)
         st = os.stat(path)
         os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000))   # a coarse-mtime filesystem
-        self.assertEqual(serve._admin_hello(ROOM, TEST_NAME, "10.0.0.2")[0]["admin"], False)
-        self.assertEqual(serve._admin_hello(ROOM, "another name", "10.0.0.2")[0]["admin"], True)
+        self.assertEqual(relay._admin_hello(ROOM, TEST_NAME, "10.0.0.2")[0]["admin"], False)
+        self.assertEqual(relay._admin_hello(ROOM, "another name", "10.0.0.2")[0]["admin"], True)
 
 
 # ---------------------------------------------------------------------------
@@ -331,16 +333,16 @@ class TestAdminHttp(unittest.TestCase):
         os.makedirs(self.app)
         with open(os.path.join(self.app, "index.html"), "w") as fh:
             fh.write("<!doctype html><title>t</title>")
-        for name, value in (("DATA_DIR", self.data), ("SONG_INDEX", None)):
-            p = mock.patch.object(serve, name, value)
+        for target, name, value in ((serve, "DATA_DIR", self.data), (library_api, "SONG_INDEX", None)):
+            p = mock.patch.object(target, name, value)
             p.start()
             self.addCleanup(p.stop)
         remote_admin.save(remote_admin.secrets_path(self.data), TEST_NAME, TEST_PASS, iterations=FAST)
-        serve._rooms.clear()
-        serve._sse_slots.clear()
+        relay._rooms.clear()
+        relay._sse_slots.clear()
         reset_admin_state()
-        self.addCleanup(serve._rooms.clear)
-        self.addCleanup(serve._sse_slots.clear)
+        self.addCleanup(relay._rooms.clear)
+        self.addCleanup(relay._sse_slots.clear)
         self.addCleanup(reset_admin_state)
         handler = functools.partial(serve.Handler, directory=self.app)
         self.httpd = serve.ThreadingServer(("127.0.0.1", 0), handler)
@@ -408,9 +410,9 @@ class TestAdminHttp(unittest.TestCase):
 
     def test_wrong_password_then_lockout(self):
         body = {"room": ROOM, "name": TEST_NAME, "password": "nope"}
-        for i in range(serve.ADMIN_FAIL_MAX):
+        for i in range(relay.ADMIN_FAIL_MAX):
             status, d = self.post("/api/remote/admin/login", body)
-            self.assertEqual((status, d["error"], d["left"]), (401, "denied", serve.ADMIN_FAIL_MAX - i - 1))
+            self.assertEqual((status, d["error"], d["left"]), (401, "denied", relay.ADMIN_FAIL_MAX - i - 1))
         status, d = self.post("/api/remote/admin/login", {**body, "password": TEST_PASS})
         self.assertEqual((status, d["error"]), (429, "locked"))
 
@@ -422,14 +424,14 @@ class TestAdminHttp(unittest.TestCase):
         r = self.conn.getresponse(); r.read()
         self.assertEqual(r.status, 400)
         self.assertEqual(self.post("/api/remote/admin/nope", {})[0], 404)
-        big = {"room": ROOM, "doc": {"x": "a" * (serve.ADMIN_DOC_MAX + 10)}}
+        big = {"room": ROOM, "doc": {"x": "a" * (relay.ADMIN_DOC_MAX + 10)}}
         self.assertEqual(self.post("/api/remote/admin/doc", big)[0], 413)
 
     def test_a_cross_site_page_cannot_log_in(self):
         status, _ = self.post("/api/remote/admin/login", {"room": ROOM, "name": TEST_NAME, "password": TEST_PASS},
                               {"Origin": "http://elsewhere.example", "Sec-Fetch-Site": "cross-site"})
         self.assertEqual(status, 403)
-        self.assertEqual(serve._admin_tokens, {})
+        self.assertEqual(relay._admin_tokens, {})
 
     def test_the_hash_file_is_never_served(self):
         for path in ("/remote-admin.json", "/data/remote-admin.json", "/bgv/../remote-admin.json",

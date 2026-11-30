@@ -40,6 +40,7 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 sys.path.insert(0, os.path.join(ROOT, "test"))
 
 import pack  # noqa: E402
+import pack_build  # noqa: E402
 import sample_library as sl  # noqa: E402
 import song_catalog as sc  # noqa: E402
 import song_facts  # noqa: E402
@@ -306,7 +307,7 @@ class TestNothingDone(MySongsCase):
 
     def test_a_failed_verify_moves_nothing_and_leaves_no_pack(self):
         songs, packs = tree(self.songs), listing(self.packs)
-        with mock.patch.object(pack, "_check_zips",
+        with mock.patch.object(pack_build, "_check_zips",
                                return_value=([(pack.V_BYTES, ["x ≠ y"])], {})):
             code, result, text = self.run_my_songs()
         self.assertEqual(code, 1, text)

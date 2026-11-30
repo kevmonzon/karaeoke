@@ -349,6 +349,17 @@ test("queue list: one tab stop, data-index on every row, role=list, ✕ is point
   });
 });
 
+test("I14: a queue row's ✕ names its song for a screen reader; the tooltip stays", () => {
+  withRig({}, ({ queue, queueList }) => {
+    queue.add(song("a"));
+    queue.add({ id: "x", kind: "midi" });   // no name: the row says "(untitled)", so does its ✕
+    const [a, x] = queueList.children.map((li) => buttons(li)[0]);
+    assert.equal(a.getAttribute("aria-label"), "Remove Song a from the queue");
+    assert.equal(x.getAttribute("aria-label"), "Remove (untitled) from the queue");
+    assert.equal(a.title, "Remove from queue");
+  });
+});
+
 test("queue list: Enter on a row calls onQueueActivate once with the right index", () => {
   withRig({}, ({ doc, lib, calls, queue, qrow, press }) => {
     for (const id of ["a", "b", "c"]) queue.add(song(id));

@@ -252,9 +252,9 @@ body.foot-hidden .stage-foot > * { pointer-events: none; }
 body.foot-hidden { cursor: none; }
 body.foot-hidden .stage-flow { padding-bottom: var(--edge-b); }
 /* Any side panel open (Songs, Mixer, Settings — body[data-panel], overlays-dom.js) hides the panel
-   buttons and the status line (Rae, 2026-11-30). The same fade as the auto-hide, then visibility:
-   #status is never inert (overlays-dom.js), so opacity alone would leave its − + steps tabbable and
-   tappable beside the panel. Closing the panel shows them at once (the base rule does not transition
+   buttons and the status line (Rae, 2026-11-30). The same fade as the auto-hide, then visibility, so
+   nothing faded out is left tabbable or tappable beside the panel (opacity alone would leave the − +
+   steps live). Closing the panel shows them at once (the base rule does not transition
    visibility), so focus can return to the Songs button. The lyrics take the strip back; the seek bar
    is a sibling and stays. */
 body[data-panel="right"] .stage-foot {
@@ -320,6 +320,13 @@ body.audio-mode .st-step:has(#st-melody) { opacity: .45; }
 }
 .seek-track::before { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: max(14px, calc(0.9 * var(--u))); }
 @media (hover: hover) { .seek-track:hover { height: calc(var(--seek-h) * 2); } }
+/* Keys / D-pad (I13: the bar is a slider): focused, it thickens and takes the app's ring (overlays.css)
+   drawn inside its own edge, as a list row's is — it spans the bottom of the screen, where a ring
+   outside it would be cut off on three sides. */
+.seek-track:focus-visible {
+  height: max(12px, calc(var(--seek-h) * 3));
+  outline-offset: calc(-1 * var(--focus-w)); box-shadow: none;
+}
 .seekbar { height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
 body[data-idle="true"] .seek-track { visibility: hidden; }
 body.foot-hidden .seek-track { pointer-events: none; }

@@ -66,8 +66,10 @@ function makeDoc({ computed = true } = {}) {
 const R = (x, y, w, h) => ({ x, y, w, h });
 // --- end of the fake DOM ------------------------------------------------------------------
 
-// The home screen + control bar + a Songs panel and a Settings panel, laid out like 1920×1080.
-function navRig({ idle = false, bar = true, computed = true, entry = true, stack } = {}) {
+// A row of buttons above the bar + the bar + a Songs panel and a Settings panel, laid out like
+// 1920×1080. The row (the old home tiles' place) is an extra root while `idle` — R32 removed the
+// home scope itself (getHomeRoot / isIdle) and the hideable bar (isBarVisible / showBar).
+function navRig({ idle = false, computed = true, entry = true, stack } = {}) {
   const doc = makeDoc({ computed });
   const stage = doc.body.add("main", { id: "stage", tabindex: "-1" }, R(0, 0, 1920, 1080));
   const home = stage.add("nav", { id: "home-tiles" }, R(200, 400, 1500, 200));
@@ -98,18 +100,15 @@ function navRig({ idle = false, bar = true, computed = true, entry = true, stack
   const check = settingsEl.add("input", { id: "set-smooth", type: "checkbox" }, R(1420, 180, 40, 40));
   const range = settingsEl.add("input", { id: "set-lines", type: "range" }, R(1420, 260, 300, 40));
 
-  const state = { top: null, idle, bar, shown: 0 };
+  const state = { top: null, idle };
   const overlays = { search, settings: settingsEl };
   const nav = createNav({
     stack: stack || { top: () => state.top },
     doc,
     getOverlayEl: (id) => overlays[id] || null,
-    getHomeRoot: () => home,
     getBarRoot: () => barEl,
+    getExtraRoots: () => (state.idle ? [home] : []),
     ...(entry ? { getBarEntry: () => play } : {}),
-    isIdle: () => state.idle,
-    isBarVisible: () => state.bar,
-    showBar: () => { state.shown++; state.bar = true; },
   });
   const focus = (el) => { doc.activeElement = el; };
   return { doc, nav, state, stage, home, tiles, barEl, restart, play, next, volume, songsBtn, fullscreen,
@@ -351,8 +350,8 @@ test("nav: Left on a vertical-axis range moves to its left neighbour, Up goes to
 test("nav: the scope is the top modal when one is open", () => {
   const stack = createOverlayStack();
   const r = navRig({ idle: true, stack });
-  stack.open("controls");                            // not modal: the scope stays home + bar
-  assert.deepEqual(r.nav.scopeRoots(), [r.home, r.barEl]);
+  stack.open("controls");                            // not modal: the scope stays the bar + the extra row
+  assert.deepEqual(r.nav.scopeRoots(), [r.barEl, r.home]);
   stack.open("search");
   assert.deepEqual(r.nav.scopeRoots(), [r.search]);
   const found = r.nav.focusables();
@@ -365,26 +364,7 @@ test("nav: the scope is the top modal when one is open", () => {
   assert.deepEqual(r.nav.scopeRoots(), []);
   r.focus(r.stage);
   assert.equal(r.nav.move("down"), false);           // nothing to walk, and no bar under a modal
-  assert.equal(r.state.shown, 0);
   assert.equal(r.doc.activeElement, r.stage);
-});
-
-test("nav: scope is home + bar while idle, the bar alone while a song is loaded, nothing when the bar is hidden", () => {
-  const r = navRig({ idle: true, bar: true });
-  assert.deepEqual(r.nav.scopeRoots(), [r.home, r.barEl]);
-  r.state.idle = false;
-  assert.deepEqual(r.nav.scopeRoots(), [r.barEl]);
-  r.state.bar = false;
-  assert.deepEqual(r.nav.scopeRoots(), []);
-  r.state.idle = true;
-  assert.deepEqual(r.nav.scopeRoots(), [r.home]);
-
-  r.state.bar = true;                                // idle home screen: arrows cross tiles ↔ bar
-  r.focus(r.tiles[0]);
-  assert.equal(r.nav.move("down"), true);
-  assert.ok(r.barEl.contains(r.doc.activeElement));
-  assert.equal(r.nav.move("up"), true);
-  assert.ok(r.home.contains(r.doc.activeElement));
 });
 
 test("nav: extra roots (M11: the background's camera button) join the bare-stage scope and are reachable", () => {
@@ -394,23 +374,63 @@ test("nav: extra roots (M11: the background's camera button) join the bare-stage
   const tap = layer.add("button", { class: "bg-camera-start" }, R(810, 800, 300, 80));
   const barEl = doc.body.add("section", { id: "ov-controls" }, R(0, 980, 1920, 100));
   const play = barEl.add("button", { id: "btn-play" }, R(120, 1000, 60, 60));
-  const st = { bar: false, extra: true, shown: 0 };
-  const nav = createNav({ doc, stack: { top: () => null }, getHomeRoot: () => null, getBarRoot: () => barEl,
-    getBarEntry: () => play, getExtraRoots: () => (st.extra ? [layer] : []), isIdle: () => false,
-    isBarVisible: () => st.bar, showBar: () => { st.shown++; st.bar = true; } });
-  assert.deepEqual(nav.scopeRoots(), [layer], "bar hidden: the button alone is in scope");
+  const st = { bar: true, extra: true };
+  const nav = createNav({ doc, stack: { top: () => null }, getBarRoot: () => (st.bar ? barEl : null),
+    getBarEntry: () => play, getExtraRoots: () => (st.extra ? [layer] : []) });
+  assert.deepEqual(nav.scopeRoots(), [barEl, layer]);
   doc.activeElement = stage;
   assert.equal(nav.move("up"), true);
-  assert.equal(doc.activeElement, tap, "the first arrow lands on the button, not on a hidden bar");
-  st.bar = true;
-  assert.deepEqual(nav.scopeRoots(), [barEl, layer]);
-  doc.activeElement = play;
+  assert.equal(doc.activeElement, play, "from outside the scope: the bar's entry first");
   assert.equal(nav.move("up"), true);
   assert.equal(doc.activeElement, tap, "Up from the bar reaches the button above it");
   st.extra = false;
   assert.deepEqual(nav.scopeRoots(), [barEl], "no button, no extra root");
-  const plain = createNav({ doc, stack: { top: () => null }, getBarRoot: () => barEl, isBarVisible: () => true });
+  st.extra = true; st.bar = false;
+  assert.deepEqual(nav.scopeRoots(), [layer], "no bar: the button alone is in scope");
+  doc.activeElement = stage;
+  assert.equal(nav.move("up"), true);
+  assert.equal(doc.activeElement, tap, "…and the first arrow lands on it");
+  const plain = createNav({ doc, stack: { top: () => null }, getBarRoot: () => barEl });
   assert.deepEqual(plain.scopeRoots(), [barEl], "the option is optional");
+  const none = createNav({ doc, stack: { top: () => null } });
+  doc.activeElement = stage;
+  assert.equal(none.move("down"), false, "nothing in scope: the key goes through");
+});
+
+test("nav A12: a root that is itself focusable (the seek bar, I13) is a candidate, and focus on it is inside", () => {
+  const doc = makeDoc();
+  const stage = doc.body.add("main", { id: "stage", tabindex: "-1" }, R(0, 0, 1920, 1080));
+  const foot = stage.add("footer", { id: "stage-foot" }, R(0, 900, 1920, 170));
+  const songs = foot.add("button", { id: "toggle-lib" }, R(40, 910, 60, 60));
+  const volDown = foot.add("button", { id: "st-volume-down" }, R(40, 1000, 60, 60));
+  const volUp = foot.add("button", { id: "st-volume-up" }, R(160, 1000, 60, 60));
+  // The slider is one element, the footer's sibling: its own root. The fake learns `matches` here
+  // only (nav-dom feature-detects it; every other test's roots have none).
+  const seek = stage.add("div", { id: "seek-track", role: "slider", tabindex: "0" }, R(0, 1074, 1920, 6));
+  for (const el of [foot, seek, stage]) el.matches = (sel) => matches(el, sel);
+  const st = { seek: true };
+  const nav = createNav({ doc, stack: { top: () => null }, getBarRoot: () => foot, getBarEntry: () => songs,
+    getExtraRoots: () => (st.seek ? [seek] : []) });
+  assert.deepEqual(nav.focusables(), [songs, volDown, volUp, seek]);
+  doc.activeElement = volUp;
+  assert.equal(nav.move("down"), true);
+  assert.equal(doc.activeElement, seek, "↓ from the footer reaches the slider below it");
+  assert.equal(nav.move("up"), true, "focus on the slider is inside the scope: ↑ moves up from it…");
+  assert.ok(doc.activeElement === volDown || doc.activeElement === volUp, "…into the footer's bottom row, not to its entry");
+  doc.activeElement = seek;
+  assert.equal(nav.move("down"), false, "nothing below the bottom edge: the key goes through");
+  assert.equal(doc.activeElement, seek);
+  // Hidden (idle: visibility hidden), or out of the tab order: not a candidate.
+  seek.style.visibility = "hidden";
+  assert.deepEqual(nav.focusables(), [songs, volDown, volUp]);
+  seek.style.visibility = "";
+  seek.setAttribute("tabindex", "-1");
+  assert.deepEqual(nav.focusables(), [songs, volDown, volUp]);
+  // A root holding focus only as a fallback (tabindex -1, overlays-dom's focusInto) is still outside
+  // it: the first arrow enters the scope at its entry, as before A12.
+  doc.activeElement = seek;
+  assert.equal(nav.move("up"), true);
+  assert.equal(doc.activeElement, songs, "a tabindex=-1 root is not inside: the entry");
 });
 
 test("nav: skips hidden, disabled, inert, data-nav-skip and tabindex=\"-1\" elements", () => {
@@ -444,30 +464,29 @@ test("nav: skips hidden, disabled, inert, data-nav-skip and tabindex=\"-1\" elem
   }
 });
 
-test("nav: an arrow on the bare stage shows the bar and focuses the bar entry (Play), not its first button", () => {
-  const r = navRig({ idle: false, bar: false });
+test("nav: an arrow on the bare stage focuses the bar entry (Play), not its first button", () => {
+  const r = navRig();
   r.focus(r.stage);
   assert.equal(r.nav.move("down"), true);
-  assert.equal(r.state.shown, 1);
   assert.equal(r.doc.activeElement, r.play);
   assert.deepEqual(r.play.calls.focus.at(-1), { preventScroll: true });
   assert.deepEqual(r.play.calls.scroll.at(-1), { block: "nearest", inline: "nearest" });
 
-  const noEntry = navRig({ idle: false, bar: false, entry: false });   // no getBarEntry: first focusable
+  const noEntry = navRig({ entry: false });          // no getBarEntry: first focusable
   noEntry.focus(noEntry.doc.body);
   assert.equal(noEntry.nav.move("right"), true);
   assert.equal(noEntry.doc.activeElement, noEntry.restart);
 });
 
 test("nav: an arrow with focus outside the scope (#stage / body) focuses the scope's entry", () => {
-  const r = navRig({ idle: true, bar: true });
+  const r = navRig({ idle: true });
   r.focus(r.stage);
   assert.equal(r.nav.move("right"), true);
-  assert.equal(r.doc.activeElement, r.tiles[0]);     // idle: the first home tile
+  assert.equal(r.doc.activeElement, r.play);         // the bar's entry, even with an extra row in scope
   r.focus(r.doc.body);
   assert.equal(r.nav.move("up"), true);
-  assert.equal(r.doc.activeElement, r.tiles[0]);
-  r.state.idle = false;                              // a song is loaded: the bar's entry
+  assert.equal(r.doc.activeElement, r.play);
+  r.state.idle = false;
   r.focus(r.stage);
   assert.equal(r.nav.move("left"), true);
   assert.equal(r.doc.activeElement, r.play);
@@ -477,19 +496,19 @@ test("nav: an arrow with focus outside the scope (#stage / body) focuses the sco
   r.focus(r.search);                                 // on the panel itself (overlays-dom's fallback)
   assert.equal(r.nav.move("down"), true);
   assert.equal(r.doc.activeElement, r.field);        // that is not "inside": enter at the top
-  assert.equal(r.state.shown, 0);                    // the bar was already up: never "shown"
 });
 
 test("nav: focus has landed only when activeElement is the element", () => {
-  const r = navRig({ idle: true });
-  r.tiles[0].focus = () => {};                       // refuses focus, like a browser would
+  const r = navRig();
+  r.play.focus = () => {};                           // the entry refuses focus, like a browser would…
+  r.restart.focus = () => {};                        // …and so does the bar's first button
   r.focus(r.stage);
   assert.equal(r.nav.move("down"), true);
-  assert.equal(r.doc.activeElement, r.tiles[1]);     // the next candidate is tried
-  for (const t of r.tiles) t.focus = () => {};
-  r.state.bar = false;
+  assert.equal(r.doc.activeElement, r.next);         // the next candidate is tried
+  for (const b of [r.next, r.volume, r.songsBtn, r.fullscreen]) b.focus = () => {};
   r.focus(r.stage);
   assert.equal(r.nav.move("down"), false);           // nothing landed: let the key through
+  for (const t of r.tiles) t.focus = () => {};
   assert.equal(r.nav.focusFirst(r.home), false);
 });
 
@@ -523,7 +542,7 @@ test("nav: move(dir, {release:true}) skips a text field's ownership of Left/Righ
 });
 
 test("nav: no candidate leaves focus where it was (false)", () => {
-  const r = navRig({ idle: false, bar: true });
+  const r = navRig();
   r.focus(r.fullscreen);
   assert.equal(r.nav.move("right"), false);
   assert.equal(r.nav.move("down"), false);
@@ -548,7 +567,7 @@ test("nav: a range or select at a dead end swallows the arrow it released; a but
   assert.equal(r.nav.move("down"), true);
   assert.equal(r.doc.activeElement, r.range);
 
-  const b = navRig({ idle: false, bar: true });
+  const b = navRig();
   b.focus(b.fullscreen);
   assert.equal(b.nav.move("down"), false);           // a button at a dead end lets the key through
   assert.equal(b.nav.move("right"), false);

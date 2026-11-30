@@ -41,6 +41,7 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 sys.path.insert(0, os.path.join(ROOT, "test"))
 
 import pack  # noqa: E402
+import pack_answers  # noqa: E402
 import sample_library as sl  # noqa: E402
 import song_catalog as sc  # noqa: E402
 import song_files as sf  # noqa: E402
@@ -428,7 +429,7 @@ class TestTheProof(AnswersCase):
             data = bytearray(buf.getvalue())
             data[-1] ^= 0x01                             # the last byte of the (stored) data
             dst.write(bytes(data))
-        report = self.caught(pack.A_BYTES, mock.patch.object(pack, "_copy_entry", side_effect=flip))
+        report = self.caught(pack.A_BYTES, mock.patch.object(pack_answers, "_copy_entry", side_effect=flip))
         self.assertIn("Vtt Artist - Song.mp3", report)
 
     def test_one_byte_changed_in_a_deflated_entry(self):
@@ -441,7 +442,7 @@ class TestTheProof(AnswersCase):
             if si._entry_name(info) == "05973 - Police - Roxanne - SBA.kar":
                 data[-3] ^= 0x40
             dst.write(bytes(data))
-        self.caught(pack.A_BYTES, mock.patch.object(pack, "_copy_entry", side_effect=flip))
+        self.caught(pack.A_BYTES, mock.patch.object(pack_answers, "_copy_entry", side_effect=flip))
 
     def test_two_entries_swapped(self):
         real = pack._write_answers_copy
@@ -450,7 +451,7 @@ class TestTheProof(AnswersCase):
             kept = list(kept)
             kept[3], kept[4] = kept[4], kept[3]
             return real(src, kept, *args)
-        report = self.caught(pack.A_FIELDS, mock.patch.object(pack, "_write_answers_copy",
+        report = self.caught(pack.A_FIELDS, mock.patch.object(pack_answers, "_write_answers_copy",
                                                               side_effect=swap))
         self.assertIn("name", report)
 
@@ -459,7 +460,7 @@ class TestTheProof(AnswersCase):
 
         def drop(src, kept, *args):
             return real(src, kept[:-1], *args)
-        report = self.caught(pack.A_FIELDS, mock.patch.object(pack, "_write_answers_copy",
+        report = self.caught(pack.A_FIELDS, mock.patch.object(pack_answers, "_write_answers_copy",
                                                               side_effect=drop))
         self.assertIn("29 song entries, the old pack has 30 song entries", report)
 
@@ -471,7 +472,7 @@ class TestTheProof(AnswersCase):
                 info = copy.copy(info)
                 info.date_time = (2030, 1, 1, 0, 0, 0)
             return real(info, offset, name)
-        report = self.caught(pack.A_FIELDS, mock.patch.object(pack, "_central", side_effect=later))
+        report = self.caught(pack.A_FIELDS, mock.patch.object(pack_answers, "_central", side_effect=later))
         self.assertIn("sample.zip: Ben&Ben - Leaves.lrc — date\n", report)
 
     def test_answers_other_than_the_rows_chosen(self):
@@ -479,7 +480,7 @@ class TestTheProof(AnswersCase):
 
         def other(src, kept, tmp, manifest, answers, *args):
             return real(src, kept, tmp, manifest, answers + b"RA09999,extra\r\n", *args)
-        self.caught(pack.A_NEW, mock.patch.object(pack, "_write_answers_copy", side_effect=other))
+        self.caught(pack.A_NEW, mock.patch.object(pack_answers, "_write_answers_copy", side_effect=other))
 
     def test_a_failure_while_writing_leaves_nothing(self):
         calls = []
@@ -490,7 +491,7 @@ class TestTheProof(AnswersCase):
             if len(calls) == 5:
                 raise OSError("disk full")
             return real(old, info, dst)
-        with mock.patch.object(pack, "_copy_entry", side_effect=fail_later):
+        with mock.patch.object(pack_answers, "_copy_entry", side_effect=fail_later):
             code, report = add_answers(self.old, self.csv, self.new_dir)
         self.assertEqual(code, 1, report)
         self.assertIn("disk full", report)
@@ -507,7 +508,7 @@ class TestTheProof(AnswersCase):
         def second_fails(src, new, label, *args):
             found = real(src, new, label, *args)
             return found + ([(pack.A_BYTES, ["x"])] if label == "other.zip" else [])
-        with mock.patch.object(pack, "_check_copy", side_effect=second_fails):
+        with mock.patch.object(pack_answers, "_check_copy", side_effect=second_fails):
             code, report = add_answers([self.old, second], self.csv, self.new_dir)
         self.assertEqual(code, 1, report)
         self.assert_nothing_written()
@@ -588,7 +589,7 @@ class TestOtherZips(AnswersCase):
             self.assertIsNone(zf.testzip())
 
     def test_zip64_records_when_offsets_and_sizes_pass_the_limit(self):
-        with mock.patch.object(pack, "_ZIP64_LIMIT", 40):
+        with mock.patch.object(pack_answers, "_ZIP64_LIMIT", 40):
             code, report = add_answers(self.old, self.csv, self.new_dir)
         self.assertEqual(code, 0, report)
         raw = read(self.new)

@@ -7,7 +7,7 @@ and main() building a missing catalog in the background.
 Run with:  python3 -m unittest discover -s test -p 'test_*.py' -t test   (or `npm test`)
 
 A real serve.ThreadingServer on an ephemeral 127.0.0.1 port (loopback only, like
-test_serve_kiosk.py), with serve.DATA_DIR and serve.SONG_INDEX pointed at a
+test_serve_kiosk.py), with serve.DATA_DIR and library_api.SONG_INDEX pointed at a
 sample_library.build_data_dir() library in a temporary directory. song_groups.group() (lane A) is
 test_song_catalog.fake_group(), which honours its documented return shape.
 
@@ -51,6 +51,8 @@ sys.path.insert(0, os.path.join(ROOT, "test"))
 import pack  # noqa: E402
 import sample_library as sl  # noqa: E402
 import serve  # noqa: E402
+import library_api  # noqa: E402
+import yt_search  # noqa: E402
 import song_catalog as sc  # noqa: E402
 import song_facts  # noqa: E402
 import song_index as si  # noqa: E402
@@ -97,7 +99,7 @@ def snapshot(root) -> dict:
 def wait_for_build(timeout=10.0):
     """Until no build runs (the lock is released last, after the status is updated)."""
     end = time.monotonic() + timeout
-    while serve._library_build_lock.locked():
+    while library_api._library_build_lock.locked():
         if time.monotonic() > end:
             raise AssertionError("the build did not finish")
         time.sleep(0.01)
@@ -109,13 +111,15 @@ class LibraryServer:
     def __init__(self, test, data_dir):
         self._static = tempfile.TemporaryDirectory()            # the app tree: nothing in it
         test.addCleanup(self._static.cleanup)
-        for name, value in (("DATA_DIR", data_dir), ("SONG_INDEX", si.SongIndex(data_dir).scan()),
-                            ("_catalog_body_cache", None), ("_catalog_info_cache", None),
-                            ("_library_changed_cache", None)):
-            p = mock.patch.object(serve, name, value)
+        for target, name, value in ((serve, "DATA_DIR", data_dir),
+                                    (library_api, "SONG_INDEX", si.SongIndex(data_dir).scan()),
+                                    (library_api, "_catalog_body_cache", None),
+                                    (library_api, "_catalog_info_cache", None),
+                                    (library_api, "_library_changed_cache", None)):
+            p = mock.patch.object(target, name, value)
             p.start()
             test.addCleanup(p.stop)
-        p = mock.patch.dict(serve._library_state, {"building": False, "progress": None, "error": None,
+        p = mock.patch.dict(library_api._library_state, {"building": False, "progress": None, "error": None,
                                                     "pack": None})
         p.start()
         test.addCleanup(p.stop)
@@ -297,15 +301,15 @@ class TestStatus(LibraryTest):
         self.assertFalse(self.server.status(**{"Cf-Connecting-IP": "203.0.113.9"})["canRebuild"])
 
     def test_changed_from_a_fresh_scan_cached(self):
-        self.assertGreaterEqual(serve.LIBRARY_CHANGED_TTL, 15)
+        self.assertGreaterEqual(library_api.LIBRARY_CHANGED_TTL, 15)
         sc.build(self.data_dir)
         self.assertFalse(self.server.status()["changed"])
         with open(os.path.join(self.data_dir, si.SONGS_DIR, "New - Song.mp3"), "wb") as fh:
             fh.write(sl.MP3_BYTES)
-        with mock.patch.object(serve.song_index, "SongIndex", wraps=si.SongIndex) as scans:
+        with mock.patch.object(si, "SongIndex", wraps=si.SongIndex) as scans:
             self.assertFalse(self.server.status()["changed"], "the answer is reused for a while")
             self.assertEqual(scans.call_count, 0)
-            with mock.patch.object(serve, "LIBRARY_CHANGED_TTL", 0):
+            with mock.patch.object(library_api, "LIBRARY_CHANGED_TTL", 0):
                 self.assertTrue(self.server.status()["changed"])
             self.assertEqual(scans.call_count, 1)
             self.assertTrue(self.server.status()["changed"])
@@ -365,7 +369,7 @@ class TestRebuild(LibraryTest):
         code, body = self.server.rebuild()
         self.assertEqual((code, body), (202, {"ok": True, "building": True}))
         self.assertTrue(self.entered.wait(10))
-        with mock.patch.object(serve.song_catalog, "changed", side_effect=AssertionError("scanned")):
+        with mock.patch.object(sc, "changed", side_effect=AssertionError("scanned")):
             s = self.server.status()
         self.assertEqual((s["building"], s["changed"], s["error"]), (True, False, None),
                          "no hint while a build runs, even with a cached True")
@@ -380,8 +384,8 @@ class TestRebuild(LibraryTest):
         doc = json.loads(self.catalog_bytes())
         self.assertEqual((s["files"], s["songs"], s["built"]), (len(doc["files"]), len(doc["songs"]), doc["built"]))
         self.assertEqual(self.group_mock.call_count, 2, "sc.build() above, then one rebuild: the 409 started nothing")
-        key = serve._file_key(self.catalog_path)
-        self.assertEqual(serve._catalog_body_cache[0], key, "gzipped once the build is done")
+        key = library_api._file_key(self.catalog_path)
+        self.assertEqual(library_api._catalog_body_cache[0], key, "gzipped once the build is done")
 
     def test_no_hint_while_a_build_runs_before_phase_1_is_written(self):
         sc.build(self.data_dir)
@@ -395,7 +399,7 @@ class TestRebuild(LibraryTest):
             assert self.gate.wait(10)
             return real_build(*args, **kwargs)
 
-        with mock.patch.object(serve.song_catalog, "build", side_effect=parked_build):
+        with mock.patch.object(sc, "build", side_effect=parked_build):
             self.assertEqual(self.server.rebuild()[0], 202)
             self.assertTrue(self.entered.wait(10))
             s = self.server.status()
@@ -420,7 +424,7 @@ class TestRebuild(LibraryTest):
     def test_a_failure_before_phase_1_keeps_the_old_catalog(self):
         sc.build(self.data_dir)
         before = self.catalog_bytes()
-        with mock.patch.object(serve.song_catalog, "build", side_effect=OSError("disk full")):
+        with mock.patch.object(sc, "build", side_effect=OSError("disk full")):
             self.assertEqual(self.server.rebuild()[0], 202)
             wait_for_build()
         self.assertEqual(self.catalog_bytes(), before)
@@ -441,7 +445,7 @@ class TestRebuild(LibraryTest):
             code, body = self.server.rebuild(**headers)
             self.assertEqual(code, 403, headers)
             self.assertFalse(body["ok"], headers)
-        self.assertFalse(serve._library_build_lock.locked())
+        self.assertFalse(library_api._library_build_lock.locked())
         self.assertFalse(os.path.exists(self.catalog_path), "nothing was built")
         self.group_mock.assert_not_called()
         origin = "http://127.0.0.1:%d" % self.server.port
@@ -451,7 +455,7 @@ class TestRebuild(LibraryTest):
         self.assertTrue(os.path.exists(self.catalog_path))
 
     def test_the_new_index_serves_a_file_added_after_the_scan(self):
-        old_index = serve.SONG_INDEX
+        old_index = library_api.SONG_INDEX
         name = "Fresh Artist - Fresh Song.mp3"
         data = sl.MP3_BYTES + b"fresh"
         with open(os.path.join(self.data_dir, si.SONGS_DIR, name), "wb") as fh:
@@ -464,7 +468,7 @@ class TestRebuild(LibraryTest):
         self.assertEqual(self.server.call("GET", packed)[0], 404)
         self.assertEqual(self.server.rebuild()[0], 202)
         wait_for_build()
-        self.assertIsNot(serve.SONG_INDEX, old_index)
+        self.assertIsNot(library_api.SONG_INDEX, old_index)
         status, _h, body = self.server.call("GET", path)
         self.assertEqual((status, body), (200, data))
         status, _h, body = self.server.call("GET", packed)
@@ -519,7 +523,7 @@ class TestCheck(LibraryTest):
             code, answer = self.check(body)
             self.assertEqual(code, 400, body)
             self.assertEqual((answer["ok"], set(answer)), (False, {"ok", "error"}), body)
-        self.assertFalse(serve._library_check_lock.locked())
+        self.assertFalse(library_api._library_check_lock.locked())
 
     def test_403_only_this_computer(self):
         with mock.patch.object(serve.pack, "check") as check:
@@ -529,23 +533,23 @@ class TestCheck(LibraryTest):
             check.assert_not_called()
 
     def test_409_while_a_build_a_pack_or_another_check_runs(self):
-        for lock in (serve._library_build_lock, serve._library_check_lock):
+        for lock in (library_api._library_build_lock, library_api._library_check_lock):
             with lock:
                 code, body = self.check({"path": self.src})
                 self.assertEqual((code, body["ok"]), (409, False))
         self.assertEqual(self.check({"path": self.src})[0], 200, "free again")
 
     def test_a_bounded_number_of_files(self):
-        with mock.patch.object(serve, "LIBRARY_CHECK_MAX_FILES", 2):
+        with mock.patch.object(library_api, "LIBRARY_CHECK_MAX_FILES", 2):
             code, body = self.check({"path": self.src})
         self.assertEqual((code, body["error"]), (400, "more than 2 files to check; check a smaller folder"))
-        self.assertGreaterEqual(serve.LIBRARY_CHECK_MAX_FILES, 10_000)
+        self.assertGreaterEqual(library_api.LIBRARY_CHECK_MAX_FILES, 10_000)
 
     def test_a_failure_is_a_500(self):
         with mock.patch.object(serve.pack, "check", side_effect=RuntimeError("broken")):
             code, body = self.check({"path": self.src})
         self.assertEqual((code, body), (500, {"ok": False, "error": "broken"}))
-        self.assertFalse(serve._library_check_lock.locked())
+        self.assertFalse(library_api._library_check_lock.locked())
 
     def test_writes_nothing(self):
         sc.build(self.data_dir)
@@ -600,7 +604,7 @@ class TestPackMySongs(LibraryTest):
             self.assertTrue(self.entered.wait(10))
             s = self.server.status()
             self.assertEqual((s["building"], s["progress"], s["pack"], s["changed"]),
-                             (True, serve.PACK_PROGRESS, None, False))
+                             (True, library_api.PACK_PROGRESS, None, False))
             self.assertEqual(s["progress"]["text"], "Packing your songs…")
             self.assertEqual(self.pack()[0], 409)
             self.assertEqual(self.server.rebuild()[0], 409)
@@ -637,7 +641,7 @@ class TestPackMySongs(LibraryTest):
             seen["progress"] = self.server.status()["progress"]
             return real_build(*args, **kwargs)
 
-        with mock.patch.object(serve.song_catalog, "build", side_effect=parked_build):
+        with mock.patch.object(sc, "build", side_effect=parked_build):
             self.assertEqual(self.pack()[0], 202)
             wait_for_build()
         self.assertEqual((seen["status"], seen["body"]), (200, made["files"]["Ben&Ben - Leaves.mp3"]))
@@ -649,7 +653,7 @@ class TestPackMySongs(LibraryTest):
         with mock.patch.object(serve.pack, "my_songs") as my_songs:
             self.assertEqual(self.pack(), (400, {"ok": False, "error": "no songs to pack"}))
             my_songs.assert_not_called()
-        self.assertFalse(serve._library_build_lock.locked())
+        self.assertFalse(library_api._library_build_lock.locked())
         s = self.server.status()
         self.assertEqual((s["building"], s["pack"]), (False, None))
 
@@ -660,11 +664,11 @@ class TestPackMySongs(LibraryTest):
                 code, body = self.pack(**headers)
                 self.assertEqual((code, body["ok"]), (403, False), headers)
             my_songs.assert_not_called()
-        self.assertFalse(serve._library_build_lock.locked())
+        self.assertFalse(library_api._library_build_lock.locked())
 
     def test_409_while_a_build_runs(self):
         self.clean_songs()
-        with serve._library_build_lock:
+        with library_api._library_build_lock:
             self.assertEqual(self.pack()[0], 409)
 
     def test_a_refusal_is_the_result_and_nothing_is_rebuilt(self):
@@ -704,8 +708,8 @@ class TestMain(LibraryTest):
         """main() up to the bind, which fails: everything before serve_forever has run."""
         with mock.patch.object(sys, "argv", ["serve.py", "--no-setup", "--no-open"]), \
                 mock.patch.object(serve.os, "chdir"), \
-                mock.patch.object(serve, "_load_yt_blocklist"), \
-                mock.patch.object(serve, "SONG_INDEX", None), \
+                mock.patch.object(yt_search, "_load_yt_blocklist"), \
+                mock.patch.object(library_api, "SONG_INDEX", None), \
                 mock.patch.object(serve, "ThreadingServer", side_effect=OSError("port taken")):
             self.assertEqual(serve.main(), 1)
             wait_for_build()

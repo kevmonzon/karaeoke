@@ -260,13 +260,20 @@ test("app.js wires the songs: sheet facts, the chosen copy, song counts, the in-
     const end = app.indexOf("\n}\n", at);
     return app.slice(at, end);
   };
-  const sheet = app.slice(app.indexOf("songSheet = createSongSheet({"), app.indexOf("});", app.indexOf("songSheet = createSongSheet({")));
+  // The sheet and its actions moved to library-wiring.js (I10; driven in library-wiring.test.js):
+  // these pins read it there, and app.js builds it.
+  const wiring = readFileSync(new URL("../src/js/library-wiring.js", import.meta.url), "utf8");
+  assert.match(app, /libWiring = createLibraryWiring\(\{/);
+  assert.match(app, /songSheet = libWiring\.songSheet;/);
+  const sheet = wiring.slice(wiring.indexOf("songSheet = createSheet({"), wiring.indexOf("});", wiring.indexOf("songSheet = createSheet({")));
   assert.match(sheet, /songInfo: \(s\) => libraryView\.songInfo\(s\)/);
   assert.match(sheet, /pick: \(g\) => libraryView\.pick\(g\)/);
   assert.match(sheet, /isFavorite: \(s\) => libraryView\.isFavorite\(s\)/);
 
-  assert.match(app, /const CHOOSING_ACTIONS = new Set\(\["reserve", "next", "now", "favorite"\]\);/);
-  const onAction = body("onSheetAction");
+  assert.match(wiring, /export const CHOOSING_ACTIONS = new Set\(\["reserve", "next", "now", "favorite"\]\);/);
+  const onActionAt = wiring.indexOf("function onSheetAction(");
+  assert.ok(onActionAt >= 0, "onSheetAction is defined");
+  const onAction = wiring.slice(onActionAt, wiring.indexOf("\n  }\n", onActionAt));
   const choose = onAction.indexOf("if (moved && CHOOSING_ACTIONS.has(id)) libraryView.chooseCopy(song);");
   assert.ok(choose > 0, "a moved highlight is remembered");
   assert.ok(choose > onAction.indexOf('if (mode === "queue")'), "…never for a queue row's sheet");

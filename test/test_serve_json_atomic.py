@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-test_serve_json_atomic.py — serve.write_json_atomic, the atomic JSON write behind playcounts.json.
+test_serve_json_atomic.py — playcounts.write_json_atomic, the atomic JSON write behind playcounts.json.
 
 Run with:  python3 -m unittest discover -s test -p 'test_*.py' -t test   (or `npm test`)
 
@@ -20,7 +20,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
 
-from serve import write_json_atomic  # noqa: E402
+from playcounts import write_json_atomic  # noqa: E402
 
 
 class TestWriteJsonAtomic(unittest.TestCase):

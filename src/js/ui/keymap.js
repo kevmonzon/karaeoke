@@ -28,7 +28,7 @@
 
 /** Every action this map can return. */
 export const ACTIONS = Object.freeze([
-  "nav", "back", "digit", "playPause", "next", "restart", "stop",
+  "nav", "back", "digit", "playPause", "next", "restart", "stop", "seekBack", "seekForward",
   "keyUp", "keyDown", "tempoUp", "tempoDown", "offsetUp", "offsetDown",
   "melodyToggle", "melodyUp", "melodyDown", "volumeUp", "volumeDown",
   "openSearch", "searchToggle", "openQueue", "openSettings", "guideToggle", "bgNext", "fullscreen",
@@ -82,6 +82,8 @@ export const SHORTCUT_ACTIONS = Object.freeze([
   { id: "next", label: "Next song", group: "Playback" },
   { id: "restart", label: "Restart the song", group: "Playback" },
   { id: "stop", label: "Stop", group: "Playback" },
+  { id: "seekBack", label: "Back 5 seconds", group: "Playback" },
+  { id: "seekForward", label: "Forward 5 seconds", group: "Playback" },
   { id: "searchToggle", label: "Song search (open / close)", group: "Panels" },
   { id: "openSearch", label: "Open song search", group: "Panels" },
   { id: "openQueue", label: "Open the queue", group: "Panels" },
@@ -114,6 +116,10 @@ export const DEFAULT_BINDINGS = deepFreeze({
   next: ["n", "MediaTrackNext", "GamepadRB"],
   restart: ["p", "MediaTrackPrevious", "GamepadLB"],
   stop: ["MediaStop"],
+  // The seek bar's ← / → are its own while it has focus (stage-footer.js); these work from anywhere.
+  // j / l beside k (play / pause), a remote's ⏪ / ⏩, the pad's right stick sideways (↑ ↓ = volume).
+  seekBack: ["j", "MediaRewind", "GamepadRightLeft"],
+  seekForward: ["l", "MediaFastForward", "GamepadRightRight"],
   searchToggle: ["F1", "GamepadY"],
   openSearch: ["/", "s", "ColorF0Red"],
   openQueue: ["q", "ColorF1Green", "GamepadView"],
