@@ -259,8 +259,10 @@ def main():
     if not args.no_build:
         section("build")
         prepare()
-        run([APP / "gradlew", ":app:assembleDebug", ":app:assembleRelease", "-q"] if not shutil.which("mise") else
-            ["mise", "exec", "--", "./gradlew", ":app:assembleDebug", ":app:assembleRelease", "-q"], cwd=APP, capture=False)
+        # `sh ./gradlew`, not `./gradlew`: this repo records no executable bits (core.fileMode=false),
+        # so a fresh clone's gradlew is not executable.
+        gradle = ["/bin/sh", "./gradlew", ":app:assembleDebug", ":app:assembleRelease", "-q"]
+        run((["mise", "exec", "--"] if shutil.which("mise") else []) + gradle, cwd=APP, capture=False)
     for apk in (DEBUG_APK, RELEASE_APK):
         if not apk.exists():
             raise SystemExit("✗ %s is missing — build first" % apk)
