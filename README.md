@@ -81,6 +81,7 @@ docker compose up --build       # then open http://localhost:52723/
 | an `https://` address (a tunnel, [§5](#5-other-screens-tvs-tunnels-steam-deck)) | ✅ | ✅ | ✅ |
 | `http://<LAN-IP>:52723` on another device | ❌ skipped with a message | ✅ (audio without key change) | ❌ disabled, with the reason |
 | a phone on `/remote` | not needed: the phone only controls | | |
+| the Android app ([§5](#5-other-screens-tvs-tunnels-steam-deck)): the server runs on the phone and the page opens `http://127.0.0.1:52723` | ✅ | ✅ | ✅ (the camera is not offered) |
 
 Browsers allow the synthesizer, the microphone and the camera only on a *secure page*: localhost,
 or HTTPS.
@@ -505,6 +506,29 @@ The server speaks plain HTTP only. Behind a reverse proxy that rewrites the `Hos
 
 `./tools/serve-lan.sh --kiosk` does the same on any Linux machine.
 
+### An Android phone or TV box (the app)
+
+`android/` builds an Android app with this server inside it: the phone (or a TV box) is the
+karaoke machine, no computer needed at the party. It runs `tools/serve.py` unchanged and shows this
+page full screen; guests scan the QR as usual, including on the phone's own hotspot.
+
+1. **Build** (needs JDK 17 and the Android SDK; with mise both are found automatically):
+   `npm run android`. The APKs land in `android/app/build/outputs/apk/`; their version names the
+   commit they were built from, e.g. `0.4 (a64fad1)`, with `-dirty` when `tools/`, `src/` or
+   `android/` had uncommitted changes.
+2. **Install**: `npm run android -- --install` (USB debugging on), or copy `app-release.apk` to the
+   phone and open it. A `-dirty` build is refused unless you add `--allow-dirty`.
+3. **Songs**: a folder named `karaeoke` in the phone's *Internal storage* (or on an SD card), holding
+   what `data/` holds. `npm run android -- --sync-data` copies the SoundFont, the song list, your
+   songbooks and every pack except the audio ones (add `--with-audio` for those).
+4. **First start**: allow *All files access* (the folder holds zips and the song list, and the
+   server writes play counts into it), then the microphone when you first turn it on.
+5. **Back** closes panels; **Exit** (⏻) or **Stop** in the notification saves play counts and closes
+   the app. The server keeps running while the app is in the background, so guests stay connected.
+
+More in [`android/README.md`](android/README.md). `npm test` checks that `tools/` still gives the app
+everything it needs.
+
 ---
 
 ## 6. Troubleshooting
@@ -708,6 +732,7 @@ karaoke-clone/
 │   ├── song_groups.py     groups files into songs and artists
 │   ├── song_facts.py      a file's length, lyric lines, health and content hash
 │   └── check-*.py         local checks against a real library (not run in CI)
+├── android/               the Android app: the server + this page in one APK (npm run android)
 ├── data/                  everything of yours (the Docker volume); all git-ignored except the folder
 │   ├── songs/ · song_packs/ · songbooks.json · review-answers.csv
 │   ├── song-catalog.json  generated
