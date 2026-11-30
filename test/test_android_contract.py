@@ -23,7 +23,9 @@ the Android build runs this file directly before every APK (`npm run android`).
 import ast
 import os
 import re
+import subprocess
 import sys
+import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -98,6 +100,21 @@ class WhatTheAppUses(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertRegex(self.tools_text, r'os\.environ\.get\(\s*"%s"' % name,
                                  "karaeoke_boot.py sets %s, which nothing in tools/ reads" % name)
+
+    def test_the_server_uses_the_folders_the_app_gives_it(self):
+        """Behaviour, not text: six tools read KARAEOKE_DATA_DIR, so searching tools/ for it would
+        still pass if serve.py alone stopped reading it — and serve.py is what runs on the phone."""
+        with tempfile.TemporaryDirectory() as app_dir, tempfile.TemporaryDirectory() as data_dir:
+            code = ("import sys; sys.path.insert(0, %r); import serve; "
+                    "print(serve.APP_DIR); print(serve.SRC); print(serve.DATA_DIR)" % TOOLS)
+            env = dict(os.environ, KARAEOKE_APP_DIR=app_dir, KARAEOKE_DATA_DIR=data_dir)
+            out = subprocess.run([sys.executable, "-I", "-c", code], env=env,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=120)
+            self.assertEqual(out.returncode, 0, out.stderr[-2000:])
+            self.assertEqual(out.stdout.splitlines(),
+                             [os.path.abspath(app_dir), os.path.join(os.path.abspath(app_dir), "src"),
+                              os.path.abspath(data_dir)],
+                             "serve.py no longer takes its code folder and data folder from the app")
 
     def test_every_serve_name_the_app_touches_exists(self):
         used, called = serve_attributes(self.boot)
