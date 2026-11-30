@@ -158,6 +158,96 @@ test("the seek bar is the footer's sibling inside #stage, not its child", async 
   assert.match(css, /#stage \{ --seek-h:/, "its thickness is defined where both the footer and the bar can read it");
 });
 
+// Any side panel open (Songs, Mixer, Settings) hides the panel buttons and the status line (Rae,
+// 2026-11-30). By visibility, not opacity alone: #status is never inert (overlays-dom.js), so a
+// faded footer would still take taps and Tab. The seek bar, a sibling, is left alone.
+test("an open panel hides the stage footer (visibility too); the lyrics take the strip; the seek bar stays", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../src/css/stage.css", import.meta.url), "utf8");
+  const rule = css.match(/body\[data-panel="right"\] \.stage-foot \{([^}]*)\}/);
+  assert.ok(rule, "the rule exists");
+  assert.match(rule[1], /visibility: hidden/, "hidden, not only faded");
+  assert.match(rule[1], /opacity: 0/);
+  assert.match(css, /body\[data-panel="right"\] \.stage-flow \{ padding-bottom: var\(--edge-b\); \}/);
+  assert.doesNotMatch(css, /body\[data-panel="right"\][^{]*\.seek-track/, "the seek bar does not hide with it");
+  // The base rule must not transition visibility, or a closing panel would hand focus back to a
+  // Songs button that is still hidden (and the focus would fall to #stage).
+  const base = css.match(/\n\.stage-foot \{ transition:([^}]*)\}/);
+  assert.ok(base, "the base transition is found");
+  assert.doesNotMatch(base[1], /visibility/);
+});
+
+// Touch, the Songs list (Rae, 2026-11-30: "on small touch screens, alignment, buttons look awkward"): the
+// touch-target rule made a row's ★ and ＋ 44 × 44 in a 44-px row with 7-px padding — each stuck 7 px out and
+// the ＋ boxes stacked into a column. They keep their drawn size and get a 44-px ::after; the search field
+// stretches to the filter group's height; ⟲ is a sprite icon. Both touch blocks (data-input and the
+// coarse-pointer fallback) must carry the same rules, or a phone before its first tap is still awkward.
+test("touch: a song row's ★ / ＋ keep their size with a 44-px hit area; the search row lines up; ⟲ is an icon", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../src/css/style.css", import.meta.url), "utf8");
+  const html = readFileSync(new URL("../src/index.html", import.meta.url), "utf8");
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  for (const pre of ['html[data-input="touch"]', "html:not([data-input])"]) {
+    const row = css.match(new RegExp(`${esc(pre)} \\.song :is\\(button\\.fav, button\\.add\\) \\{([^}]*)\\}`));
+    assert.ok(row, `${pre}: the row-button rule exists`);
+    assert.match(row[1], /min-width: 0; min-height: 0;/, `${pre}: not stretched to 44 px`);
+    assert.match(row[1], /margin-inline: max\(0px, calc\(\(var\(--hit\) - var\(--glyph\)\) \/ 2\)\)/, `${pre}: 44 px reserved across`);
+    const hit = css.match(new RegExp(`${esc(pre)} \\.song :is\\(button\\.fav, button\\.add\\)::after \\{([^}]*)\\}`));
+    assert.ok(hit, `${pre}: the hit-area rule exists`);
+    assert.match(hit[1], /width: var\(--hit\); height: var\(--hit\);/, `${pre}: a 44-px target`);
+    assert.match(css, new RegExp(`${esc(pre)} \\.search-row \\{ align-items: stretch; \\}`), `${pre}: one height for field and filters`);
+  }
+  assert.match(css, /button\.add \{[^}]*--glyph: calc\(28 \/ 16 \* var\(--u\)\); width: var\(--glyph\); height: var\(--glyph\);/);
+  assert.match(css, /button\.fav \{[^}]*--glyph: calc\(26 \/ 16 \* var\(--u\)\); width: var\(--glyph\); height: var\(--glyph\);/);
+  assert.match(html, /<button id="btn-recent"[^>]*><svg class="icon" aria-hidden="true"><use href="#i-recent"><\/use><\/svg><\/button>/);
+  assert.match(html, /<symbol id="i-recent" viewBox="0 0 24 24">/);
+});
+
+// A phone either way up (Rae, 2026-11-30): no ＋ on a song row, no ✕ on a queue row — the row's tap opens the
+// sheet (Reserve / Remove). Each grid must lose the column too, or the empty track's gap pads the right edge.
+test("small screens hide the song row's ＋ and the queue row's ✕, and drop their grid column", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../src/css/style.css", import.meta.url), "utf8");
+  const q = "@media (orientation: portrait) and (max-width: 799px), (orientation: landscape) and (max-height: 499px) {";
+  const at = css.indexOf(q);
+  assert.ok(at >= 0, "the small-screen block exists");
+  const block = css.slice(at, css.indexOf("\n}\n", at));
+  assert.match(block, /\.song button\.add, \.queue-list button\.add \{ display: none; \}/);
+  assert.match(block, /\.song \{ grid-template-columns: var\(--song-lead\) 1fr auto; \}/, "★ is the last column");
+  assert.match(block, /\.song\.close-match, \.song\.has-copies \{ grid-template-columns: var\(--song-lead\) 1fr auto auto; \}/);
+  assert.match(block, /\.song\.has-copies\.close-match \{ grid-template-columns: var\(--song-lead\) 1fr auto auto auto; \}/);
+  assert.match(block, /\.queue-list li \{ grid-template-columns: calc\(30 \/ 16 \* var\(--u\)\) 1fr; \}/);
+  // The block comes after the base rules it overrides (same specificity: the later one wins).
+  assert.ok(at > css.indexOf(".song.has-copies.close-match { grid-template-columns:"), "after the base templates");
+  assert.ok(at > css.indexOf(".queue-list li { display: grid;"), "after the queue row's base template");
+  // The "+" key does not need the button: library-ui queues the focused row itself.
+  const lib = readFileSync(new URL("../src/js/library-ui.js", import.meta.url), "utf8");
+  assert.match(lib, /case "\+": case "=":\s*if \(row\) \{ e\.preventDefault\(\); onQueue\(songs\[i\]\); \}/);
+});
+
+// A landscape phone (Rae, 2026-11-30: "1 straight line?"): tighter gaps put the − + line and the panel buttons on
+// one line wherever they fit at 44 px; the wrap stays the fallback (never an overlap), so no nowrap here.
+test("landscape phone, touch: the footer's gaps tighten in both touch blocks, targets untouched, wrap kept", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../src/css/stage.css", import.meta.url), "utf8");
+  const blocks = [
+    ['@media (orientation: landscape) and (max-height: 499px) {', 'html[data-input="touch"]'],
+    ['@media (orientation: landscape) and (max-height: 499px) and (pointer: coarse) {', "html:not([data-input])"],
+  ];
+  for (const [q, pre] of blocks) {
+    const at = css.indexOf(q);
+    assert.ok(at >= 0, `${q} exists`);
+    const block = css.slice(at, css.indexOf("\n}\n", at));
+    for (const rule of [`${pre} .stage-foot { column-gap: var(--s-2); }`, `${pre} .st-line.st-ctls { column-gap: var(--s-2); }`,
+      `${pre} .st-item.st-step { column-gap: 2px; }`, `${pre} .st-step > .st-lbl { letter-spacing: .06em; }`]) {
+      assert.ok(block.includes(rule), `${pre}: ${rule}`);
+    }
+    assert.doesNotMatch(block.slice(block.indexOf("{") + 1), /nowrap|min-width|width:|height:/, "no forced line, no smaller targets");
+    // Later than the landscape touch step layout it tightens (same specificity).
+    assert.ok(at > css.indexOf('html:not([data-input]) .st-step > .st-btn:last-of-type { grid-area: up; }'));
+  }
+});
+
 // M7 (copies and versions): app.js cannot be imported in Node (it boots on load), so its wiring of
 // the songs is pinned by its text: the sheet gets the song's facts, a moved highlight is remembered
 // only for the four acting buttons, the counts are songs, and the phase-2 reload is in place.

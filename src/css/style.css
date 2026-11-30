@@ -207,7 +207,7 @@ body.audio-mode.midi-mode .midi-mixer { display: none; }
 }
 button.add {
   background: var(--surface-2); border: 1px solid var(--border); color: var(--text);
-  width: calc(28 / 16 * var(--u)); height: calc(28 / 16 * var(--u));
+  --glyph: calc(28 / 16 * var(--u)); width: var(--glyph); height: var(--glyph);
   border-radius: var(--r-sm); cursor: pointer; font-size: calc(14 / 16 * var(--u)); line-height: 1;
 }
 button.add:hover { background: var(--brand); border-color: transparent; color: var(--brand-ink); }
@@ -216,7 +216,7 @@ button.add:hover { background: var(--brand); border-color: transparent; color: v
    when starred; the star stays legible on hover without shouting like ＋. */
 button.fav {
   background: none; border: none; cursor: pointer; padding: 0;
-  width: calc(26 / 16 * var(--u)); height: calc(26 / 16 * var(--u));
+  --glyph: calc(26 / 16 * var(--u)); width: var(--glyph); height: var(--glyph);
   border-radius: calc(8 / 16 * var(--u)); line-height: 1;
   font-size: calc(16 / 16 * var(--u)); color: var(--muted); transition: color var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
 }
@@ -696,11 +696,45 @@ html[data-input="touch"] :is(button, select, summary, input:not([type="checkbox"
 html[data-input="touch"] button { min-width: var(--hit); }
 html[data-input="touch"] .search-clear { right: 0; }
 html[data-input="touch"] #search { padding-right: calc(var(--hit) + 2px); }
+/* A song row's ★ and ＋ (Rae, 2026-11-30: "on small touch screens, alignment, buttons look awkward"): the two rules
+   above made them 44 × 44 inside a 44-px row with 7-px padding, so each stuck 7 px out above and below and the ＋
+   boxes stacked into one column of squares. They keep their drawn size (--glyph); the margins reserve --hit across
+   and the ::after fills it and the row's height (--hit ≤ --row-h at every --u: 2.75 u against 3 u), so each target
+   is still 44 × 44, centred on its glyph, and two neighbours' targets never overlap. The Queue tab's ✕ is left
+   alone: its row is a card sized by its content, and the 44-px box sits inside it. (On a phone neither ＋ nor ✕
+   is shown at all — the small-screen block below.) */
+html[data-input="touch"] .song :is(button.fav, button.add) {
+  min-width: 0; min-height: 0; margin-inline: max(0px, calc((var(--hit) - var(--glyph)) / 2));
+}
+html[data-input="touch"] .song :is(button.fav, button.add)::after {
+  inset: auto; left: 50%; top: 50%; width: var(--hit); height: var(--hit); transform: translate(-50%, -50%);
+}
+/* The ★ ⟲ 🌐 group is its 44-px buttons plus its own padding tall; the search field stretches to match. */
+html[data-input="touch"] .search-row { align-items: stretch; }
 @media (pointer: coarse) {
   html:not([data-input]) :is(button, select, summary, input:not([type="checkbox"], [type="radio"], [type="range"], [type="hidden"])) { min-height: var(--hit); }
   html:not([data-input]) button { min-width: var(--hit); }
   html:not([data-input]) .search-clear { right: 0; }
   html:not([data-input]) #search { padding-right: calc(var(--hit) + 2px); }
+  html:not([data-input]) .song :is(button.fav, button.add) {
+    min-width: 0; min-height: 0; margin-inline: max(0px, calc((var(--hit) - var(--glyph)) / 2));
+  }
+  html:not([data-input]) .song :is(button.fav, button.add)::after {
+    inset: auto; left: 50%; top: 50%; width: var(--hit); height: var(--hit); transform: translate(-50%, -50%);
+  }
+  html:not([data-input]) .search-row { align-items: stretch; }
+}
+/* Small screens — a phone either way up: portrait under 800 px wide, landscape under 500 px tall (Rae, 2026-11-30:
+   "on mobile or small screen · song list: hide add to queue btn · queue list: remove from queue btn"). No ＋ on a
+   song row and no ✕ on a queue row: a tap on the row opens the song sheet, which has Reserve / Remove, and the "+"
+   key still queues the focused row (library-ui calls onQueue itself). Each grid drops its last column with the
+   button, or the empty track's gap would pad the row's right edge. */
+@media (orientation: portrait) and (max-width: 799px), (orientation: landscape) and (max-height: 499px) {
+  .song button.add, .queue-list button.add { display: none; }
+  .song { grid-template-columns: var(--song-lead) 1fr auto; }
+  .song.close-match, .song.has-copies { grid-template-columns: var(--song-lead) 1fr auto auto; }
+  .song.has-copies.close-match { grid-template-columns: var(--song-lead) 1fr auto auto auto; }
+  .queue-list li { grid-template-columns: calc(30 / 16 * var(--u)) 1fr; }
 }
 
 /* Sung colour presets (Settings → Lyrics, 2026-11-30): round swatches a D-pad can reach and OK can pick —

@@ -227,8 +227,8 @@ body.booting .boot-bar { opacity: 1; }
    icons), the status line — the song on one line, the − + steps on the next — and the seek bar along
    the very bottom edge. Portrait stacks the buttons above the status line at the left (a phone gets
    the mixer strip); landscape puts them in the bottom-right corner (both below). Part of the stage (z 4, above the flow),
-   so a dialog or a panel makes it inert with the stage; beside an open panel it gives up
-   --panel-pad like the flow. app.js publishes its height as --foot-h. Only its controls take
+   so a dialog or a panel makes it inert with the stage; while a panel is open it hides (below).
+   app.js publishes its height as --foot-h. Only its controls take
    taps — the stage under the empty middle stays the stage. */
 /* The seek line's thickness: the footer reserves it under the status line, and the seek bar (its
    sibling since 2026-11-28) draws it. */
@@ -251,7 +251,17 @@ body.foot-hidden .stage-foot {
 body.foot-hidden .stage-foot > * { pointer-events: none; }
 body.foot-hidden { cursor: none; }
 body.foot-hidden .stage-flow { padding-bottom: var(--edge-b); }
-body[data-panel="right"] .stage-foot { padding-inline-end: calc(var(--panel-pad) + var(--edge-r)); }
+/* Any side panel open (Songs, Mixer, Settings — body[data-panel], overlays-dom.js) hides the panel
+   buttons and the status line (Rae, 2026-11-30). The same fade as the auto-hide, then visibility:
+   #status is never inert (overlays-dom.js), so opacity alone would leave its − + steps tabbable and
+   tappable beside the panel. Closing the panel shows them at once (the base rule does not transition
+   visibility), so focus can return to the Songs button. The lyrics take the strip back; the seek bar
+   is a sibling and stays. */
+body[data-panel="right"] .stage-foot {
+  opacity: 0; visibility: hidden; transform: translateY(calc(10 / 16 * var(--u)));
+  transition: opacity var(--dur-base) var(--ease), transform var(--dur-base) var(--ease), visibility 0s linear var(--dur-base);
+}
+body[data-panel="right"] .stage-flow { padding-bottom: var(--edge-b); }
 /* Over a picture (a background, a video or YouTube) a faint ground keeps the line readable. */
 body[data-bg="on"] .stage-foot, body.video-mode .stage-foot, body.youtube-mode .stage-foot {
   background: linear-gradient(to top, color-mix(in srgb, var(--bg) 72%, transparent), transparent);
@@ -381,13 +391,30 @@ body.foot-hidden .seek-track { pointer-events: none; }
   html:not([data-input]) .st-step > .st-btn:first-of-type { grid-area: down; }
   html:not([data-input]) .st-step > .st-btn:last-of-type { grid-area: up; }
 }
+/* Landscape phones (under 500 px tall), touch (Rae, 2026-11-30: "buttons goes 2 lines, looks awkward, 1 straight
+   line?"): tighter gaps put the − + line and the panel buttons on ONE line wherever they fit at 44 px. Measured
+   (the − + line 718 → 659 px): one line at 915 and 896 wide with up to four panel buttons, at 844 with three.
+   Where they cannot fit (a narrower phone, or Mixer and Next background both shown) the panel buttons still wrap
+   to the line below — never over the steps — and every target stays --hit. */
+@media (orientation: landscape) and (max-height: 499px) {
+  html[data-input="touch"] .stage-foot { column-gap: var(--s-2); }
+  html[data-input="touch"] .st-line.st-ctls { column-gap: var(--s-2); }
+  html[data-input="touch"] .st-item.st-step { column-gap: 2px; }
+  html[data-input="touch"] .st-step > .st-lbl { letter-spacing: .06em; }
+}
+@media (orientation: landscape) and (max-height: 499px) and (pointer: coarse) {
+  html:not([data-input]) .stage-foot { column-gap: var(--s-2); }
+  html:not([data-input]) .st-line.st-ctls { column-gap: var(--s-2); }
+  html:not([data-input]) .st-item.st-step { column-gap: 2px; }
+  html:not([data-input]) .st-step > .st-lbl { letter-spacing: .06em; }
+}
 
 /* ---- Stage reflow beside an open panel (§4.2 rule 6) ---------------------------
    Every panel enters from the right. Where the panel is narrower than the screen the stage
    gives up --panel-pad on its right, so the lyrics are never covered and stay centred in
    what is left; the lyric canvas re-measures through its own ResizeObserver. Where the
    panel is the full width (a phone in portrait) --panel-pad is 0 and the panel covers
-   the stage. The footer does the same (below). */
+   the stage. The footer hides instead (above). */
 body[data-panel="right"] .stage-flow,
 body[data-panel="right"] .home { padding-inline-end: calc(var(--panel-pad) + var(--edge-r)); }
 /* The baked-in lyrics of a video are in the picture: it gives up the same width (no
