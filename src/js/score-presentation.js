@@ -13,12 +13,20 @@
  * shows: "note" (the default, and what a missing or unknown value means) = verdict chips,
  * "line" = the per-line bonus chips, "both", or "off". The two new card elements are optional:
  * an index.html without them still shows the rest of the card.
+ *
+ * Scoring modes S5: the card's tag line says "🎲 Fun · Normal" for a fun score (score.funLabel off =
+ * just the level, and the room argues), a fun 100 is a JACKPOT (#sc-jackpot + the card's gold
+ * .jackpot class), and the number COUNTS UP to the score in REVEAL_MS (score.reveal, both modes;
+ * reduced motion shows it at once). While it rolls the card (a live region) is aria-busy, so a
+ * screen reader hears the final number once, not every step.
  */
 import { jsonStore } from "./store.js";
 import { VERDICTS, VERDICT_LABEL } from "./verdicts.js";
 import { scoreBand } from "./scoring.js";
 
 export const SCORES_KEY = "karaeoke.scores.v1";
+/** The count-up: how long the number rolls up to the score. Ends long before the card fades. */
+export const REVEAL_MS = 1200;
 export const SCORE_CARD_MS = 4500;   // the card holds the stage this long before the next song
 /** How long a verdict chip stays up before it fades (a newer verdict replaces it sooner). */
 export const VERDICT_MS = 700;
@@ -38,6 +46,32 @@ export function difficultyLabel(name) {
   const key = name.trim().toLowerCase();
   // hasOwnProperty, not Object.hasOwn: older TV Chromium builds (before 93) lack the latter.
   return Object.prototype.hasOwnProperty.call(DIFFICULTY_LABEL, key) ? DIFFICULTY_LABEL[key] : null;
+}
+
+/**
+ * Pure: the number the count-up shows `elapsed` ms in, rolling from 0 to `target` with an ease-out
+ * (fast, then slowing into the score). The target itself once `duration` has passed; junk → 0.
+ */
+export function revealValue(target, elapsed, duration = REVEAL_MS) {
+  const t = Math.round(Number(target));
+  if (!Number.isFinite(t)) return 0;
+  const d = Number(duration);
+  const e = Number(elapsed);
+  if (!(d > 0)) return t;
+  if (!Number.isFinite(e)) return e > 0 ? t : 0;   // +Infinity: done; NaN / -Infinity: not started
+  if (e >= d) return t;
+  const p = Math.max(0, e) / d;
+  return Math.round(t * (1 - Math.pow(1 - p, 3)));
+}
+
+/**
+ * Pure: the card's tag line — "🎲 Fun · Normal" for a fun score when `funLabel` is on, otherwise the
+ * level's name ("Normal"); null when there is nothing to say (no level, not marked fun).
+ */
+export function cardTag(res, { funLabel = true } = {}) {
+  const level = difficultyLabel(res && res.difficulty);
+  if (!(res && res.mode === "fun" && funLabel)) return level;
+  return level ? `🎲 Fun · ${level}` : "🎲 Fun";
 }
 
 /**
@@ -80,13 +114,57 @@ export function bonusBand(ratio) {
 }
 
 /**
- * `doc` is injectable for tests; by default the page's `document` is read at call time.
+ * `doc` is injectable for tests; by default the page's `document` is read at call time. So are the
+ * count-up's clock and frames: `raf` / `cancelRaf` (requestAnimationFrame), `now` (ms) and
+ * `reducedMotion` (() => boolean, default the prefers-reduced-motion query). Without a frame source
+ * the number simply appears.
  */
-export function createScorePresentation({ settings, storage, doc } = {}) {
+export function createScorePresentation({ settings, storage, doc, raf, cancelRaf, now, reducedMotion } = {}) {
   const store = jsonStore(SCORES_KEY, {}, storage);
   const getDoc = () => doc || globalThis.document;
   const $ = (id) => { const d = getDoc(); return d ? d.getElementById(id) : null; };
   let cardTimer = null;
+  const frame = typeof raf === "function" ? raf
+    : (typeof globalThis.requestAnimationFrame === "function" ? (cb) => globalThis.requestAnimationFrame(cb) : null);
+  const cancelFrame = typeof cancelRaf === "function" ? cancelRaf
+    : (id) => { try { globalThis.cancelAnimationFrame(id); } catch { /* none */ } };
+  const clock = typeof now === "function" ? now
+    : () => (globalThis.performance && typeof globalThis.performance.now === "function" ? globalThis.performance.now() : Date.now());
+  const calm = typeof reducedMotion === "function" ? reducedMotion : () => {
+    try { return !!(globalThis.matchMedia && globalThis.matchMedia("(prefers-reduced-motion: reduce)").matches); }
+    catch { return false; }
+  };
+  const setClass = (el, cls, on) => { if (on) el.classList.add(cls); else el.classList.remove(cls); };
+  const busy = (el, on) => {
+    if (!el) return;
+    if (on && typeof el.setAttribute === "function") el.setAttribute("aria-busy", "true");
+    else if (!on && typeof el.removeAttribute === "function") el.removeAttribute("aria-busy");
+  };
+
+  // The count-up. A token stops a roll that a newer card or hideCard() has replaced, even if its
+  // frame is already queued.
+  let rollId = null;
+  let rollToken = 0;
+  function stopRoll() {
+    rollToken++;
+    if (rollId !== null) { cancelFrame(rollId); rollId = null; }
+    busy($("score-card"), false);
+  }
+  function roll(el, card, target) {
+    const token = ++rollToken;
+    const start = clock();
+    el.textContent = "0";
+    busy(card, true);
+    const step = () => {
+      rollId = null;
+      if (token !== rollToken) return;
+      const elapsed = clock() - start;
+      if (!(elapsed < REVEAL_MS)) { el.textContent = String(target); busy(card, false); return; }
+      el.textContent = String(revealValue(target, elapsed));
+      rollId = frame(step);
+    };
+    rollId = frame(step);
+  }
   let bonusTimer = null;
   let verdictTimer = null;
   let verdictFlip = false;  // alternates the chip's pop class, so a replacing verdict re-pops
@@ -116,11 +194,10 @@ export function createScorePresentation({ settings, storage, doc } = {}) {
     el.hidden = false;
   }
 
-  function renderDifficulty(el, name) {
+  function renderTag(el, text) {
     if (!el) return;
-    const label = difficultyLabel(name);
-    el.textContent = label || "";
-    el.hidden = !label;
+    el.textContent = text || "";
+    el.hidden = !text;
   }
 
   function resetVerdict() {
@@ -176,14 +253,28 @@ export function createScorePresentation({ settings, storage, doc } = {}) {
     showCard(res) {
       const card = $("score-card");
       if (!card || !settings.get("score.card")) return;
+      stopRoll();
       $("sc-song").textContent = res.song
         ? `${res.song.name || ""}${res.song.artistName ? ` · ${res.song.artistName}` : ""}` : "";
-      $("sc-score").textContent = String(res.score);
+      // S5: a fun card, and a fun 100 is a jackpot (gold card, "JACKPOT!").
+      const fun = res.mode === "fun";
+      const jackpot = fun && res.jackpot === true;
+      setClass(card, "fun", fun);
+      setClass(card, "jackpot", jackpot);
+      const jp = $("sc-jackpot");
+      if (jp) jp.hidden = !jackpot;
+      const scoreEl = $("sc-score");
+      const target = Math.round(Number(res.score));
+      if (settings.get("score.reveal") !== false && frame && Number.isFinite(target) && target > 0 && !calm()) {
+        roll(scoreEl, card, target);
+      } else {
+        scoreEl.textContent = String(res.score);
+      }
       const band = $("sc-band");
       band.textContent = res.comment || res.band.label;   // the dealt comment (S3); the band keeps its colour
       band.className = `sc-band ${res.band.tier}`;
       renderTallies($("sc-verdicts"), res.verdicts);
-      renderDifficulty($("sc-difficulty"), res.difficulty);
+      renderTag($("sc-difficulty"), cardTag(res, { funLabel: settings.get("score.funLabel") !== false }));
       $("sc-singer").textContent = res.by ? `🎤 ${res.by}` : "";
       $("sc-best").textContent = res.isBest
         ? (res.previous ? `★ New best — beat ${res.previous}` : "★ New best")
@@ -196,6 +287,7 @@ export function createScorePresentation({ settings, storage, doc } = {}) {
 
     hideCard() {
       clearTimeout(cardTimer);
+      stopRoll();
       const card = $("score-card");
       if (card) card.classList.remove("show");
     },

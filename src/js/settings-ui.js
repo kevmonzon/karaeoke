@@ -118,6 +118,8 @@ const SETTINGS_SCHEMA = [
   { id: "set-score-jackpot", path: "score.jackpot", type: "range", fmt: (v) => (+v ? `${+v}%` : "never") },
   { id: "set-score-trash", path: "score.trashTalk", type: "check" },
   { id: "set-score-lang", path: "score.commentLang", type: "select" },
+  { id: "set-score-funlabel", path: "score.funLabel", type: "check" },
+  { id: "set-score-reveal", path: "score.reveal", type: "check" },
   // the leaderboard (M6): record a row per scored song + the name a host-added song ranks under
   { id: "set-score-rankings", path: "score.rankings", type: "check" },
   { id: "set-score-host", path: "score.hostPlayer", type: "text", clean: cleanPlayerName },
@@ -256,6 +258,8 @@ const SEARCH_KEYWORDS = {
   "set-score-jackpot": "fun jackpot 100 perfect luck dice chance",
   "set-score-trash": "trash talk roast family friendly kids clean comments comment tone funny",
   "set-score-lang": "language filipino tagalog taglish english wika comments comment",
+  "set-score-funlabel": "fun dice label mark hide guess real fake party trick",
+  "set-score-reveal": "count up reveal roll animation number suspense drumroll",
   "set-mic-latency": "microphone delay lag offset timing sync calibrate calibration ms",
   "mic-calibrate": "calibrate calibration measure latency delay lag clicks loopback microphone timing gate noise",
   "set-score-rankings": "leaderboard ranking top scores high score history player",

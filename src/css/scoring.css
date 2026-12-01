@@ -94,6 +94,30 @@ body.guide-on.chords-on:not(.video-mode):not(.youtube-mode):not(.audio-mode) .ve
 .sc-verdicts[hidden], .sc-verdicts:empty,
 .sc-difficulty[hidden], .sc-difficulty:empty { display: none; }
 
+/* ---- Scoring modes S5: the comment, the jackpot ------------------------------------------- */
+/* The comment under the score (a dealt line, up to ~60 characters): two lines at most, wrapped
+   evenly, so the hero number above it never has to shrink for it. */
+.sc-band {
+  max-width: 100%; text-wrap: balance; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
+}
+/* A fun 100: "JACKPOT!" over a gold number, on a gold card. */
+.sc-jackpot {
+  color: var(--gold); font-weight: 900; letter-spacing: .12em; line-height: 1.1;
+  font-size: clamp(calc(18 / 16 * var(--u)), calc(3vw * var(--scale)), calc(36 / 16 * var(--u)));
+  text-shadow: 0 0 calc(12 / 16 * var(--u)) color-mix(in srgb, var(--gold) 60%, transparent);
+}
+.sc-jackpot[hidden] { display: none; }
+.score-card.jackpot {
+  background: color-mix(in srgb, var(--gold) 16%, var(--surface-0));
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--gold) 70%, transparent);
+}
+.score-card.jackpot .sc-score { color: var(--gold); }
+@media (prefers-reduced-motion: no-preference) {
+  .score-card.show.jackpot .sc-jackpot { animation: sc-jackpot 600ms var(--ease) 4 alternate; }
+}
+@keyframes sc-jackpot { from { scale: 1; } to { scale: 1.12; } }
+
 /* The card is 50vh tall with overflow hidden, and the hero number alone can take most of it.
    With the tallies on it, cap the number to the viewport height so the song line and the last
    rows stay inside the card's padding (same clamp as style.css's .sc-score, plus the cap). */

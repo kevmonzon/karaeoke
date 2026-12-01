@@ -46,6 +46,8 @@ test("config: the new score.* defaults (real mode, 50 % randomness, 3 % jackpot,
   assert.equal(s.commentLang, "en");
   assert.equal(s.floor, SCORE_FLOOR);
   assert.equal(s.difficulty, "normal");
+  assert.equal(s.funLabel, true, "S5: fun cards say 🎲 by default");
+  assert.equal(s.reveal, true, "S5: the count-up is on by default");
 });
 
 test("markup: every option is one the code knows, and the ranges match the dice's limits", () => {
@@ -63,11 +65,11 @@ test("markup: the dice's knobs sit in #set-score-fun, hidden at load; the hint h
   const fun = html.indexOf('<div id="set-score-fun" hidden>');
   assert.ok(fun > 0);
   const end = html.indexOf("</div>", fun);
-  for (const id of ["set-score-randomness", "set-score-jackpot"]) {
+  for (const id of ["set-score-randomness", "set-score-jackpot", "set-score-funlabel"]) {
     const at = html.indexOf(`id="${id}"`);
     assert.ok(at > fun && at < end, `${id} inside #set-score-fun`);
   }
-  for (const id of ["set-score-mode", "set-score-trash", "set-score-lang"]) {
+  for (const id of ["set-score-mode", "set-score-trash", "set-score-lang", "set-score-reveal"]) {
     const at = html.indexOf(`id="${id}"`);
     assert.ok(at > 0 && (at < fun || at > end), `${id} shows in every mode`);
   }
@@ -78,7 +80,8 @@ test("settings-ui: each control is bound to its score.* path, reaches the phone'
   const rows = [
     ['set-score-mode', 'score.mode', 'select'], ['set-score-randomness', 'score.randomness', 'range'],
     ['set-score-jackpot', 'score.jackpot', 'range'], ['set-score-trash', 'score.trashTalk', 'check'],
-    ['set-score-lang', 'score.commentLang', 'select'],
+    ['set-score-lang', 'score.commentLang', 'select'], ['set-score-funlabel', 'score.funLabel', 'check'],
+    ['set-score-reveal', 'score.reveal', 'check'],
   ];
   for (const [id, path, type] of rows) {
     assert.match(ui, new RegExp(`\\{ id: "${id}", path: "${path.replace(".", "\\.")}", type: "${type}"`), id);

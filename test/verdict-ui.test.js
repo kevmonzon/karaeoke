@@ -16,7 +16,9 @@ import assert from "node:assert/strict";
 
 import {
   createScorePresentation, feedbackMode, verdictTallies, difficultyLabel, VERDICT_MS,
+  revealValue, cardTag, REVEAL_MS, SCORE_CARD_MS,
 } from "../src/js/score-presentation.js";
+import { readFileSync } from "node:fs";
 import { VERDICTS } from "../src/js/verdicts.js";
 import { PitchGuide } from "../src/js/melody.js";
 
@@ -483,4 +485,166 @@ test("finish marks a real result; finishFun shapes the dice for the card and nev
   assert.equal(sp.finishFun(null, song, ""), null);
   settings.values["score.enabled"] = false;
   assert.equal(sp.finishFun({ score: 80, difficulty: "normal" }, song, ""), null, "scoring off: no fun card either");
+});
+
+// --- scoring modes S5: the fun card, the jackpot, the count-up ------------------------------------
+
+// The fake grows attributes for these tests (aria-busy on the card).
+El.prototype.setAttribute = function (k, v) { (this.attrs ||= {})[k] = String(v); };
+El.prototype.getAttribute = function (k) { return this.attrs && k in this.attrs ? this.attrs[k] : null; };
+El.prototype.removeAttribute = function (k) { if (this.attrs) delete this.attrs[k]; };
+
+/** A card wired to a hand-cranked frame queue and clock. */
+function s5(over = {}, { reduced = false, withRaf = true } = {}) {
+  const doc = makeDoc([...CARD_IDS, ...M9_IDS, "sc-jackpot", "line-bonus", "verdict"]);
+  const settings = fakeSettings(over);
+  let t = 1000;
+  const frames = new Map();
+  let next = 1;
+  const sp = createScorePresentation({
+    settings, storage: fakeStorage(), doc,
+    raf: withRaf ? (cb) => { const id = next++; frames.set(id, cb); return id; } : undefined,
+    cancelRaf: (id) => frames.delete(id),
+    now: () => t,
+    reducedMotion: () => reduced,
+  });
+  /** Move the clock on and run the queued frames once. */
+  const tick = (ms) => {
+    t += ms;
+    const due = [...frames.entries()];
+    frames.clear();
+    for (const [, cb] of due) cb();
+  };
+  return { sp, doc, settings, el: (id) => doc.getElementById(id), tick, frames };
+}
+const FUN = (extra = {}) => RES({ mode: "fun", difficulty: "normal", jackpot: false, score: 86, ...extra });
+
+test("revealValue: 0 at the start, the score at the end, never past it, rising fast then slowing", () => {
+  assert.equal(revealValue(87, 0), 0);
+  assert.equal(revealValue(87, REVEAL_MS), 87);
+  assert.equal(revealValue(87, REVEAL_MS * 5), 87);
+  let prev = -1;
+  for (let e = 0; e <= REVEAL_MS; e += 20) {
+    const v = revealValue(87, e);
+    assert.ok(v >= prev && v <= 87, `${e} ms: ${v}`);
+    prev = v;
+  }
+  assert.ok(revealValue(87, REVEAL_MS / 2) >= 70, "ease-out: most of the way at half time (linear would be 44)");
+  assert.equal(revealValue(87, -50), 0);
+  assert.equal(revealValue(87, NaN), 0);
+  assert.equal(revealValue(87, Infinity), 87);
+  assert.equal(revealValue("x", 500), 0);
+  assert.equal(revealValue(87, 500, 0), 87, "no duration: straight to the score");
+});
+
+test("the count-up ends long before the card fades (at least a second on the final number)", () => {
+  assert.ok(REVEAL_MS + 1000 <= SCORE_CARD_MS - 450 - 100, `${REVEAL_MS} vs ${SCORE_CARD_MS}`);
+});
+
+test("cardTag: a fun score says so (unless the 🎲 is hidden); a real one is just its level", () => {
+  assert.equal(cardTag({ mode: "fun", difficulty: "normal" }), "🎲 Fun · Normal");
+  assert.equal(cardTag({ mode: "fun", difficulty: "pro" }), "🎲 Fun · Pro");
+  assert.equal(cardTag({ mode: "fun", difficulty: "normal" }, { funLabel: false }), "Normal");
+  assert.equal(cardTag({ mode: "fun", difficulty: "nope" }), "🎲 Fun");
+  assert.equal(cardTag({ mode: "real", difficulty: "hard" }), "Hard");
+  assert.equal(cardTag({ difficulty: "easy" }), "Easy");
+  assert.equal(cardTag({ mode: "fun", difficulty: "nope" }, { funLabel: false }), null);
+  assert.equal(cardTag(null), null);
+});
+
+test("showCard: a fun card is tagged, has no tallies and no best line; score.funLabel off hides the 🎲", () => {
+  const r = s5({ "score.reveal": false });
+  r.sp.showCard(FUN({ difficulty: "hard" }));
+  assert.equal(r.el("sc-difficulty").textContent, "🎲 Fun · Hard");
+  assert.equal(r.el("sc-verdicts").hidden, true);
+  assert.equal(r.el("sc-best").textContent, "");
+  assert.ok(r.el("score-card").has("fun"));
+  assert.equal(r.el("sc-score").textContent, "86");
+  r.settings.values["score.funLabel"] = false;
+  r.sp.showCard(FUN({ difficulty: "hard" }));
+  assert.equal(r.el("sc-difficulty").textContent, "Hard", "let them guess");
+  r.sp.showCard(RES({ mode: "real", difficulty: "hard" }));
+  assert.equal(r.el("score-card").has("fun"), false, "a real card after a fun one");
+});
+
+test("showCard: a fun 100 is a JACKPOT (gold card, the JACKPOT! line); the next card clears it", () => {
+  const r = s5({ "score.reveal": false });
+  assert.equal(r.el("sc-jackpot").hidden, false, "the fake starts shown; showCard decides");
+  r.sp.showCard(FUN({ score: 100, jackpot: true }));
+  assert.ok(r.el("score-card").has("jackpot"));
+  assert.equal(r.el("sc-jackpot").hidden, false);
+  r.sp.showCard(FUN({ score: 91 }));
+  assert.equal(r.el("score-card").has("jackpot"), false);
+  assert.equal(r.el("sc-jackpot").hidden, true);
+  r.sp.showCard(RES({ mode: "real", score: 100, jackpot: true }));
+  assert.equal(r.el("score-card").has("jackpot"), false, "a real 100 is not a jackpot");
+  // An index.html without #sc-jackpot still shows the card.
+  const old = setup({ "score.reveal": false });
+  assert.doesNotThrow(() => old.sp.showCard(FUN({ score: 100, jackpot: true })));
+  assert.equal(old.el("sc-score").textContent, "100");
+});
+
+test("count-up: rolls from 0 to the score frame by frame, the card busy until it lands", () => {
+  const r = s5();
+  r.sp.showCard(FUN({ score: 86 }));
+  const score = () => r.el("sc-score").textContent;
+  assert.equal(score(), "0");
+  assert.equal(r.el("score-card").getAttribute("aria-busy"), "true");
+  const seen = [];
+  for (let k = 0; k < 10 && r.frames.size; k++) { r.tick(150); seen.push(+score()); }
+  assert.ok(seen.length >= 8, `${seen.length} frames`);
+  assert.ok(seen.some((v) => v > 0 && v < 86), `in between: ${seen}`);
+  for (let i = 1; i < seen.length; i++) assert.ok(seen[i] >= seen[i - 1], `never backwards: ${seen}`);
+  assert.equal(score(), "86");
+  assert.equal(r.el("score-card").getAttribute("aria-busy"), null);
+  assert.equal(r.frames.size, 0, "no frames after it lands");
+});
+
+test("count-up: off, reduced motion, or no frame source → the number appears at once", () => {
+  for (const [over, opts] of [[{ "score.reveal": false }, {}], [{}, { reduced: true }], [{}, { withRaf: false }]]) {
+    const r = s5(over, opts);
+    r.sp.showCard(FUN({ score: 77 }));
+    assert.equal(r.el("sc-score").textContent, "77", JSON.stringify([over, opts]));
+    assert.equal(r.frames.size, 0);
+    assert.equal(r.el("score-card").getAttribute("aria-busy"), null);
+  }
+});
+
+test("count-up: hideCard or a newer card stops the old roll — no stray frame writes over it", () => {
+  const r = s5();
+  r.sp.showCard(FUN({ score: 90 }));
+  r.tick(100);
+  r.sp.hideCard();
+  assert.equal(r.frames.size, 0);
+  assert.equal(r.el("score-card").getAttribute("aria-busy"), null);
+
+  r.sp.showCard(FUN({ score: 95 }));
+  r.tick(100);
+  r.sp.showCard(RES({ mode: "real", score: 60 }));
+  for (let k = 0; k < 20 && r.frames.size; k++) r.tick(150);
+  assert.equal(r.el("sc-score").textContent, "60");
+});
+
+test("markup + CSS: #sc-jackpot starts hidden above the number; the comment wraps to two lines at most", () => {
+  const html = readFileSync(new URL("../src/index.html", import.meta.url), "utf8");
+  const jp = html.indexOf('<div id="sc-jackpot" class="sc-jackpot" hidden>JACKPOT!</div>');
+  assert.ok(jp > 0 && jp < html.indexOf('<div id="sc-score"'));
+  const css = readFileSync(new URL("../src/css/scoring.css", import.meta.url), "utf8");
+  const band = css.slice(css.indexOf(".sc-band {"), css.indexOf("}", css.indexOf(".sc-band {")));
+  assert.match(band, /-webkit-line-clamp: 2;/);
+  assert.match(band, /text-wrap: balance;/);
+  assert.match(css, /\.sc-jackpot\[hidden\] \{ display: none; \}/);
+  assert.match(css, /@media \(prefers-reduced-motion: no-preference\) \{\n  \.score-card\.show\.jackpot \.sc-jackpot \{ animation:/);
+});
+
+test("count-up: a stalled frame (a busy TV box) still lands on the exact score", () => {
+  const r = s5();
+  r.sp.showCard(FUN({ score: 86 }));
+  r.tick(400);
+  const mid = +r.el("sc-score").textContent;
+  assert.ok(mid > 0 && mid < 86, `mid-roll: ${mid}`);
+  r.tick(5000);   // the next frame comes far too late
+  assert.equal(r.el("sc-score").textContent, "86");
+  assert.equal(r.el("score-card").getAttribute("aria-busy"), null);
+  assert.equal(r.frames.size, 0);
 });

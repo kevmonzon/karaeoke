@@ -134,6 +134,7 @@
              aria-live so the number is announced, since it appears without interaction. -->
         <div id="score-card" class="score-card" role="status" aria-live="polite">
           <div id="sc-song" class="sc-song"></div>
+          <div id="sc-jackpot" class="sc-jackpot" hidden>JACKPOT!</div>
           <div id="sc-score" class="sc-score">0</div>
           <div id="sc-band" class="sc-band"></div>
           <div id="sc-difficulty" class="sc-difficulty"></div>
@@ -802,6 +803,7 @@
             <span>Jackpot chance <em id="set-score-jackpot-val">3%</em></span>
             <input id="set-score-jackpot" type="range" min="0" max="10" step="1" value="3" />
           </label>
+          <label class="row toggle"><span>Mark fun scores with 🎲 <em class="muted">(off = let them guess)</em></span><input id="set-score-funlabel" type="checkbox" /></label>
         </div>
         <label class="row toggle"><span>Trash-talk comments <em class="muted">(off = family friendly)</em></span><input id="set-score-trash" type="checkbox" /></label>
         <label class="row">
@@ -811,6 +813,7 @@
             <option value="fil">Filipino (Taglish)</option>
           </select>
         </label>
+        <label class="row toggle"><span>Count up the score</span><input id="set-score-reveal" type="checkbox" /></label>
         <label class="row toggle"><span>Keep rankings</span><input id="set-score-rankings" type="checkbox" /></label>
         <label class="row">
           <span>Host singer name</span>

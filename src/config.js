@@ -297,6 +297,11 @@ export const DEFAULT_CONFIG = {
     // default) or trash talk (true), in English ("en") or Filipino / Taglish ("fil").
     trashTalk: false,
     commentLang: "en",
+    // The card (S5): mark fun scores "🎲 Fun" (off = the room has to guess whether the number is
+    // real; Fun / Auto only), and roll the number up to the score (~1.2 s, both modes; reduced
+    // motion shows it at once).
+    funLabel: true,
+    reveal: true,
     // Rae's rule: the lowest score ever shown. No control; it can be raised (to 99), never lowered
     // under 50 (fun-score.js floorOf).
     floor: 50,
