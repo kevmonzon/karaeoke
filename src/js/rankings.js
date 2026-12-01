@@ -32,6 +32,8 @@ import { jsonStore } from "./store.js";
 export const RANKINGS_KEY = "karaeoke.rankings.v1";
 export const RANKINGS_MAX = 1000;
 export const DIFFICULTIES = Object.freeze(["easy", "normal", "hard", "pro"]);
+/** The two score modes a row can carry (scoring modes S3), in the order the Rankings chips show them. */
+export const RANKING_MODES = Object.freeze(["real", "fun"]);
 
 const PLAYER_MAX = 24;
 const TEXT_MAX = 200;
@@ -150,13 +152,20 @@ export function rankingPlayers(list) {
  * @returns {{
  *   add(entry): boolean,          // false (and nothing stored) when the score is not finite
  *   top(opts?): object[],         // topRankings over the stored list
- *   players(): string[],
- *   difficulties(): string[],     // the DIFFICULTIES present in the stored list, in DIFFICULTIES order
+ *   players({mode}?): string[],   // rankingPlayers; with a mode, over that mode's rows only
+ *   difficulties({mode}?): string[], // the DIFFICULTIES present (in that mode), in DIFFICULTIES order
+ *   modes(): string[],            // the RANKING_MODES present in the stored list
  *   clear(): void,                // empties and persists
  *   all(): object[],              // a copy of the stored list
  * }}
  * The list is read from storage once (lazily) and written back on every change.
  */
+/** The rows of one mode ({mode: "real" | "fun"}), or all of them with no / an empty mode. */
+function inMode(rows, opts) {
+  const m = asText(opts && typeof opts === "object" ? opts.mode : "");
+  return m ? rows.filter((e) => e.mode === m) : rows;
+}
+
 export function createRankings({ storage, now } = {}) {
   const store = jsonStore(RANKINGS_KEY, [], storage);
   const clock = typeof now === "function" ? now : () => Date.now();
@@ -181,10 +190,14 @@ export function createRankings({ storage, now } = {}) {
       return true;
     },
     top(opts) { return topRankings(current(), opts && typeof opts === "object" ? opts : undefined); },
-    players() { return rankingPlayers(current()); },
-    difficulties() {
-      const have = new Set(current().map((e) => e.difficulty));
+    players(opts) { return rankingPlayers(inMode(current(), opts)); },
+    difficulties(opts) {
+      const have = new Set(inMode(current(), opts).map((e) => e.difficulty));
       return DIFFICULTIES.filter((d) => have.has(d));
+    },
+    modes() {
+      const have = new Set(current().map((e) => e.mode));
+      return RANKING_MODES.filter((m) => have.has(m));
     },
     clear() {
       list = [];

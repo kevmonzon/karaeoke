@@ -77,14 +77,19 @@ function makeDoc() {
 
 // A tiny stand-in for lane I's getRankings (rankings.js topRankings / rankingPlayers semantics).
 function rankingsOf(list) {
-  return ({ player = "", difficulty = "" } = {}) => {
-    const byScore = [...list].sort((a, b) => b.score - a.score || b.at - a.at);
+  // As app.js's getRankings over rankings.js: one mode's rows (a row without a mode is real), that
+  // mode's players and difficulties, and the modes that have rows at all.
+  const modeOf = (e) => (e.mode === "fun" ? "fun" : "real");
+  return ({ player = "", difficulty = "", mode = "real" } = {}) => {
+    const inMode = list.filter((e) => !mode || modeOf(e) === mode);
+    const byScore = [...inMode].sort((a, b) => b.score - a.score || b.at - a.at);
     const players = [...new Set(byScore.map((e) => e.player))];
-    const present = new Set(list.map((e) => e.difficulty));
+    const present = new Set(inMode.map((e) => e.difficulty));
     return {
       rows: byScore.filter((e) => (!player || e.player === player) && (!difficulty || e.difficulty === difficulty)).slice(0, 50),
       players,
       difficulties: ["easy", "normal", "hard", "pro"].filter((d) => present.has(d)),   // rankings.js DIFFICULTIES
+      modes: ["real", "fun"].filter((m) => list.some((e) => modeOf(e) === m)),
     };
   };
 }
@@ -311,7 +316,7 @@ test("setTab and reset", () => {
   // the rankings filters were reset too
   r.calls.rankings.length = 0;
   r.ui.setTab("rankings");
-  assert.deepEqual(r.calls.rankings, [{ player: "", difficulty: "" }]);
+  assert.deepEqual(r.calls.rankings, [{ player: "", difficulty: "", mode: "real" }]);
   assert.equal(pressed(r.playerChip("All")), true);
 
   // reset before anything was rendered builds nothing
@@ -371,7 +376,7 @@ test("the rankings view filters by player and difficulty through getRankings", (
     entry("Ben", 70, "easy", 3)];
   const r = setup({ rankings: list });
   r.ui.setTab("rankings");
-  assert.deepEqual(r.calls.rankings, [{ player: "", difficulty: "" }]);
+  assert.deepEqual(r.calls.rankings, [{ player: "", difficulty: "", mode: "real" }]);
   const pgroup = r.paneEl.one(".chip-group-player");
   const dgroup = r.paneEl.one(".chip-group-diff");
   assert.deepEqual(pgroup.all(".chip").map((c) => c.textContent), ["All", "Rae", "Ana", "Ben"]);
@@ -384,14 +389,14 @@ test("the rankings view filters by player and difficulty through getRankings", (
   const rae = r.playerChip("Rae");
   rae.focus();
   rae.click();
-  assert.deepEqual(r.calls.rankings.at(-1), { player: "Rae", difficulty: "" });
+  assert.deepEqual(r.calls.rankings.at(-1), { player: "Rae", difficulty: "", mode: "real" });
   assert.equal(pressed(r.playerChip("Rae")), true);
   assert.equal(pressed(r.playerChip("All")), false);
   assert.deepEqual(r.rows().map((tr) => tr.children[1].textContent), ["Rae", "Rae"]);
   assert.equal(r.doc.activeElement, r.playerChip("Rae"), "focus stays on the chip");
 
   r.diffChip("normal").click();
-  assert.deepEqual(r.calls.rankings.at(-1), { player: "Rae", difficulty: "normal" });
+  assert.deepEqual(r.calls.rankings.at(-1), { player: "Rae", difficulty: "normal", mode: "real" });
   assert.deepEqual(r.rows().map((tr) => tr.children[3].textContent), ["80"]);
   assert.equal(pressed(r.diffChip("normal")), true);
 
@@ -407,7 +412,7 @@ test("the rankings view filters by player and difficulty through getRankings", (
 
   r.playerChip("All").click();
   r.diffChip("").click();
-  assert.deepEqual(r.calls.rankings.at(-1), { player: "", difficulty: "" });
+  assert.deepEqual(r.calls.rankings.at(-1), { player: "", difficulty: "", mode: "real" });
   assert.equal(r.rows().length, 4);
 });
 
@@ -460,7 +465,7 @@ test("the empty state", () => {
   r.playerChip("Ana").click();
   r.state.rankings = [entry("Rae", 90)];
   r.ui.refreshPane();
-  assert.deepEqual(r.calls.rankings.at(-1), { player: "", difficulty: "" });
+  assert.deepEqual(r.calls.rankings.at(-1), { player: "", difficulty: "", mode: "real" });
   assert.equal(pressed(r.playerChip("All")), true);
   assert.equal(r.rows().length, 1);
 
@@ -581,4 +586,49 @@ test("the rankings view names the Pro difficulty (scoring modes S2)", () => {
   const r = setup({ rankings: [entry("Rae", 50, "pro", 0), entry("Ben", 97, "hard", 1)] });
   r.ui.setTab("rankings");
   assert.deepEqual(r.paneEl.one(".chip-group-diff").all(".chip").map((c) => c.textContent), ["All", "Hard", "Pro"]);
+});
+
+// --- Real / Fun (scoring modes S4) -----------------------------------------------------------------
+
+const modeChip = (r, label) => r.paneEl.one(".chip-group-mode").all(".chip").find((c) => c.textContent === label);
+
+test("the Real / Fun chips appear only once a fun score exists, and Real is the default view", () => {
+  const plain = setup({ rankings: [entry("Rae", 90, "normal", 0), entry("Ben", 80, "hard", 1)] });
+  plain.ui.setTab("rankings");
+  assert.equal(plain.paneEl.one(".chip-group-mode").hidden, true, "a night of real singing keeps today's view");
+  assert.equal(plain.paneEl.one(".chip-group-mode").all(".chip").length, 0);
+
+  const mixed = setup({ rankings: [entry("Rae", 90, "normal", 0), { ...entry("Kai", 99, "easy", 1), mode: "fun" }] });
+  mixed.ui.setTab("rankings");
+  const group = mixed.paneEl.one(".chip-group-mode");
+  assert.equal(group.hidden, false);
+  assert.deepEqual(group.all(".chip").map((c) => c.textContent), ["Real", "Fun 🎲"]);
+  assert.equal(mixed.paneEl.one(`#${group.getAttribute("aria-labelledby")}`).textContent, "Scores");
+  assert.equal(pressed(modeChip(mixed, "Real")), true);
+  assert.deepEqual(mixed.rows().map((tr) => tr.children[1].textContent), ["Rae"], "the dice's 99 is not above Rae's 90");
+  assert.deepEqual(mixed.calls.rankings.at(-1), { player: "", difficulty: "", mode: "real" });
+});
+
+test("Fun shows the fun rows with their own players; when the fun rows go the view falls back to Real; reset is Real", () => {
+  const r = setup({ rankings: [entry("Rae", 90, "normal", 0), { ...entry("Kai", 99, "easy", 1), mode: "fun" }] });
+  r.ui.setTab("rankings");
+  modeChip(r, "Fun 🎲").click();
+  assert.deepEqual(r.calls.rankings.at(-1), { player: "", difficulty: "", mode: "fun" });
+  assert.equal(pressed(modeChip(r, "Fun 🎲")), true);
+  assert.deepEqual(r.rows().map((tr) => [tr.children[1].textContent, tr.children[3].textContent]), [["Kai", "99"]]);
+  assert.deepEqual(r.paneEl.one(".chip-group-player").all(".chip").map((c) => c.textContent), ["All", "Kai"]);
+
+  r.state.rankings = [entry("Rae", 90, "normal", 0)];   // the fun rows were cleared
+  r.ui.refreshPane();
+  assert.deepEqual(r.calls.rankings.at(-1), { player: "", difficulty: "", mode: "real" });
+  assert.deepEqual(r.rows().map((tr) => tr.children[1].textContent), ["Rae"]);
+  assert.equal(r.paneEl.one(".chip-group-mode").hidden, true);
+
+  r.state.rankings = [entry("Rae", 90, "normal", 0), { ...entry("Kai", 99, "easy", 1), mode: "fun" }];
+  r.ui.refreshPane();
+  modeChip(r, "Fun 🎲").click();
+  r.ui.reset();
+  r.ui.setTab("rankings");
+  assert.equal(r.calls.rankings.at(-1).mode, "real");
+  assert.equal(pressed(modeChip(r, "Real")), true);
 });

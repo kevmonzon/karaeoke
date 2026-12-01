@@ -48,6 +48,8 @@ const EMPTY_TEXT = "No rankings yet — finish a song with scoring on.";
 const NO_MATCH_TEXT = "No rankings match this filter.";
 
 const DIFF_LABEL = Object.freeze({ easy: "Easy", normal: "Normal", hard: "Hard", pro: "Pro" });
+const MODE_LABEL = Object.freeze({ real: "Real", fun: "Fun 🎲" });
+const MODES = Object.freeze(["real", "fun"]);
 const diffLabel = (d) => (Object.prototype.hasOwnProperty.call(DIFF_LABEL, d) ? DIFF_LABEL[d] : String(d));
 
 const report = (e) => { try { console.error(e); } catch { /* no console */ } };
@@ -89,7 +91,8 @@ function formatDate(at) {
  * @param {object} o
  * @param {HTMLElement} o.tabsEl   #browse-tabs   (role=tablist; this module fills it and unhides it)
  * @param {HTMLElement} o.paneEl   #browse-pane   (the rankings view; shown only on the Rankings tab)
- * @param {(f: {player: string, difficulty: string}) => {rows: object[], players: string[], difficulties: string[]}} o.getRankings
+ * @param {(f: {player: string, difficulty: string, mode: string}) => {rows: object[], players: string[], difficulties: string[], modes?: string[]}} o.getRankings
+ *   mode: "real" (the default view) or "fun"; `modes` = the modes that have rows (scoring modes S4)
  * @param {(id: string) => void} [o.onTab]            after the tab changed (by a click, a key or setTab)
  * @param {() => void} [o.onClearRankings]             the rankings view's "Clear" button
  * @param {string} [o.queueId]  the queue view's id, for the Queue tab's aria-controls ("queue-view")
@@ -107,7 +110,8 @@ function formatDate(at) {
  *   (selected = 0, others -1); ArrowLeft/ArrowRight move AND select (automatic activation) and call
  *   preventDefault; at the first/last tab the arrow is NOT prevented (the D-pad router moves on).
  *   Click selects.
- * Rankings view (paneEl): player chips (All + rankingPlayers) and difficulty chips (All + present
+ * Rankings view (paneEl): Real / Fun chips (only once a fun row exists; Real is the default view, so
+ *   dice never sit above singing), player chips (All + rankingPlayers) and difficulty chips (All + present
  *   difficulties), a table of at most 50 rows: # · Player · Song (title, artist under it) · Score ·
  *   Difficulty · Date (short, local), and a "Clear" button (hidden when there are no rows). An empty
  *   state when there are no rankings: "No rankings yet — finish a song with scoring on.". All text
@@ -127,6 +131,7 @@ export function createBrowseUI(o = {}) {
   let tab = "all";
   let player = "";             // rankings filter, "" = all players
   let difficulty = "";         // rankings filter, "" = every difficulty
+  let mode = "real";           // rankings view: "real" | "fun" — never both in one table
   let rendered = false;        // render() has run (tabs built, tabsEl unhidden)
 
   // Every interactive element this module made → what it is. The delegated listeners and the
@@ -347,6 +352,8 @@ export function createBrowseUI(o = {}) {
   // --- the rankings view -----------------------------------------------------------------------
   let paneBuilt = false;
   let rankFilters = null;
+  let modeGroup = null;
+  let modeGroupLabel = null;
   let playerGroup = null;
   let diffGroup = null;
   let playerLabel = null;
@@ -366,6 +373,8 @@ export function createBrowseUI(o = {}) {
     paneEl.setAttribute("aria-labelledby", "browse-tab-rankings");
 
     rankFilters = make(d, "div", "rank-filters");
+    [modeGroup, modeGroupLabel] = labelledGroup(d, "chip-group-mode", "browse-lbl-mode", "Scores");
+    add(rankFilters, modeGroup);
     [playerGroup, playerLabel] = labelledGroup(d, "chip-group-player", "browse-lbl-player", "Player");
     [diffGroup, diffGroupLabel] = labelledGroup(d, "chip-group-diff", "browse-lbl-diff", "Difficulty");
     add(rankFilters, playerGroup);
@@ -419,12 +428,14 @@ export function createBrowseUI(o = {}) {
   function queryRankings() {
     let r = null;
     if (typeof getRankings === "function") {
-      try { r = getRankings({ player, difficulty }); } catch (e) { report(e); }
+      try { r = getRankings({ player, difficulty, mode }); } catch (e) { report(e); }
     }
     const rows = r && Array.isArray(r.rows) ? r.rows.filter((x) => x && typeof x === "object").slice(0, MAX_ROWS) : [];
     const diffs = strings(r && r.difficulties);
+    const modes = strings(r && r.modes);
     return {
       rows,
+      modes: MODES.filter((x) => modes.includes(x)),
       players: strings(r && r.players),
       // DIFFICULTIES order first, then anything unexpected in the order given
       difficulties: [...DIFFICULTIES.filter((x) => diffs.includes(x)), ...diffs.filter((x) => !DIFFICULTIES.includes(x))],
@@ -432,13 +443,18 @@ export function createBrowseUI(o = {}) {
   }
 
   function rebuildPaneChips(res) {
-    const sig = JSON.stringify([res.players, res.difficulties]);
+    const sig = JSON.stringify([res.players, res.difficulties, res.modes]);
     if (sig === paneSig) return false;
     paneSig = sig;
     const d = D();
     const old = [];
-    for (const [el, info] of owned) if (info.kind === "player" || info.kind === "diff") old.push(el);
+    for (const [el, info] of owned) if (info.kind === "player" || info.kind === "diff" || info.kind === "mode") old.push(el);
     forget(old);
+    // Real / Fun only once a fun score exists: a night of real singing keeps today's clean view.
+    const modeChips = res.modes.includes("fun") ? MODES.map((x) => chip(d, "mode", x, MODE_LABEL[x])) : [];
+    for (const c of modeChips) c.setAttribute("data-mode", owned.get(c).value);
+    replace(modeGroup, [modeGroupLabel, ...modeChips]);
+    modeGroup.hidden = modeChips.length === 0;
     const playerChips = res.players.length
       ? [chip(d, "player", "", "All"), ...res.players.map((p) => chip(d, "player", p, p, { title: p }))]
       : [];
@@ -459,6 +475,7 @@ export function createBrowseUI(o = {}) {
     for (const [el, info] of owned) {
       if (info.kind === "player") press(el, info.value === player);
       else if (info.kind === "diff") press(el, info.value === difficulty);
+      else if (info.kind === "mode") press(el, info.value === mode);
     }
   }
 
@@ -498,6 +515,7 @@ export function createBrowseUI(o = {}) {
     let res = queryRankings();
     // a filter whose value has gone (a clear, a pruned list) falls back to All
     let fixed = false;
+    if (mode !== "real" && !res.modes.includes(mode)) { mode = "real"; fixed = true; }   // the fun rows went
     if (player && !res.players.includes(player)) { player = ""; fixed = true; }
     if (difficulty && !res.difficulties.includes(difficulty)) { difficulty = ""; fixed = true; }
     if (fixed) res = queryRankings();
@@ -522,6 +540,7 @@ export function createBrowseUI(o = {}) {
       return null;
     };
     settle(snap, paneEl, [
+      () => firstShown("mode"),
       () => firstShown("player"),
       () => firstShown("diff"),
       () => (shownIn(region, paneEl) ? region : null),
@@ -530,11 +549,14 @@ export function createBrowseUI(o = {}) {
   }
 
   paneEl.addEventListener("click", (ev) => {
-    const b = findOwned(ev && ev.target, "player", "diff", "clear");
+    const b = findOwned(ev && ev.target, "mode", "player", "diff", "clear");
     if (!b) return;
     const { kind, value } = owned.get(b);
     if (kind === "clear") { call(onClearRankings); return; }
-    if (kind === "player") {
+    if (kind === "mode") {
+      if (value === mode) return;
+      mode = value;
+    } else if (kind === "player") {
       if (value === player) return;
       player = value;
     } else {
@@ -594,6 +616,7 @@ export function createBrowseUI(o = {}) {
     tab = "all";
     player = "";
     difficulty = "";
+    mode = "real";
     paintPaneChips();
     applyTab();
   }

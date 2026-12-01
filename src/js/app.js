@@ -299,10 +299,13 @@ async function boot() {
   // controls only; the list is still library-ui's, and what it shows is library-view's.
   browseUI = createBrowseUI({
     tabsEl: $("browse-tabs"), paneEl: $("browse-pane"),
-    getRankings: ({ player = "", difficulty = "" } = {}) => ({
-      rows: rankings.top({ player, difficulty, limit: 50 }),
-      players: rankings.players(),
-      difficulties: rankings.difficulties(),
+    // mode: the Rankings view shows real OR fun scores (scoring modes S4); its players and
+    // difficulties are that mode's own, and `modes` says whether the Real / Fun chips appear.
+    getRankings: ({ player = "", difficulty = "", mode = "real" } = {}) => ({
+      rows: rankings.top({ player, difficulty, mode, limit: 50 }),
+      players: rankings.players({ mode }),
+      difficulties: rankings.difficulties({ mode }),
+      modes: rankings.modes(),
     }),
     onTab: onBrowseTab,
     onClearRankings: () => { clearRankingsAsk(); },
@@ -638,9 +641,11 @@ function rankingsFocusTarget() {
 async function clearRankingsAsk() {
   const n = rankings.all().length;
   if (!n) return;
+  // Clear empties both views: say so when fun scores exist, so a tap from the Fun view is not a surprise.
+  const both = rankings.modes().length > 1 ? " (real and fun)" : "";
   const ok = await overlays.confirm({
     title: "Clear the rankings?",
-    text: `${n} ${n === 1 ? "entry" : "entries"} will be removed.`,
+    text: `${n} ${n === 1 ? "entry" : "entries"}${both} will be removed.`,
     okLabel: "Clear",
   });
   if (!ok) return;

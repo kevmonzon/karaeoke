@@ -20,6 +20,7 @@ import { melodyLevel, melodyLevelSettings } from "./music-fx.js";
 // The dialog's own "why calibration cannot run" (pure), so the button says exactly what it says.
 import { calibrateUnavailable } from "./ui/calibrate-ui.js";
 import { SUNG_COLOUR_PRESETS, isPresetColor } from "./sung-colours.js";
+import { scoreModeOf } from "./fun-score.js";
 
 const $ = (id) => document.getElementById(id);
 const pct = (v) => `${Math.round(v * 100)}%`;
@@ -111,6 +112,12 @@ const SETTINGS_SCHEMA = [
   // M9: per-note / per-line chips while singing; the difficulty (applies from the next song)
   { id: "set-score-feedback", path: "score.feedback", type: "select" },
   { id: "set-score-difficulty", path: "score.difficulty", type: "select" },
+  // scoring modes (2026-12-02): real / fun / auto, the dice's two knobs, the comment's tone + language
+  { id: "set-score-mode", path: "score.mode", type: "select" },
+  { id: "set-score-randomness", path: "score.randomness", type: "range", fmt: (v) => `${+v}%` },
+  { id: "set-score-jackpot", path: "score.jackpot", type: "range", fmt: (v) => (+v ? `${+v}%` : "never") },
+  { id: "set-score-trash", path: "score.trashTalk", type: "check" },
+  { id: "set-score-lang", path: "score.commentLang", type: "select" },
   // the leaderboard (M6): record a row per scored song + the name a host-added song ranks under
   { id: "set-score-rankings", path: "score.rankings", type: "check" },
   { id: "set-score-host", path: "score.hostPlayer", type: "text", clean: cleanPlayerName },
@@ -243,7 +250,12 @@ const SEARCH_KEYWORDS = {
   "set-score-card": "points rating result end of song",
   "set-score-golden": "hooks bonus double weight",
   "set-score-feedback": "verdict perfect excellent great good miss chip popup per note per line feedback",
-  "set-score-difficulty": "level easy normal hard strict lenient tolerance pitch accuracy",
+  "set-score-difficulty": "level easy normal hard pro strict lenient tolerance pitch accuracy",
+  "set-score-mode": "fun fake random dice party real auto mode just for fun every song video youtube",
+  "set-score-randomness": "fun random dice luck spread wild party",
+  "set-score-jackpot": "fun jackpot 100 perfect luck dice chance",
+  "set-score-trash": "trash talk roast family friendly kids clean comments comment tone funny",
+  "set-score-lang": "language filipino tagalog taglish english wika comments comment",
   "set-mic-latency": "microphone delay lag offset timing sync calibrate calibration ms",
   "mic-calibrate": "calibrate calibration measure latency delay lag clicks loopback microphone timing gate noise",
   "set-score-rankings": "leaderboard ranking top scores high score history player",
@@ -590,6 +602,21 @@ export function createSettingsUI({ settings, mic, onToggleMic, onCalibrate, onEr
     if (wrap) wrap.hidden = settings.get("audio.eq.preset") !== "custom";
   }
 
+  // Scoring modes: the dice's knobs show only in Fun / Auto (a plain <div hidden>, as the EQ bands),
+  // and the hint under the section says what the chosen mode scores.
+  const SCORE_HINTS = Object.freeze({
+    real: "Scored per note against the song's own melody, octave-forgivingly. MIDI songs only, and the mic must be on. Your best per song is remembered, and every scored song gets a row in Songs → Rankings (under the guest's name, or the host singer name).",
+    fun: "Just for fun: every song ends with a dice score (MIDI, audio, video and YouTube, mic on or off). With the mic on, singing more scores higher; Randomness sets how much is luck. Never below 50, and 100 only as a jackpot. Fun scores are ranked on their own and never set a best.",
+    auto: "A MIDI song sung with the mic on gets its real score; every other song gets a fun dice score. Real and fun scores are ranked separately, and only real ones set a best.",
+  });
+  function updateScoreMode() {
+    const mode = scoreModeOf(settings.get("score.mode"));
+    const fun = $("set-score-fun");
+    if (fun) fun.hidden = mode === "real";
+    const hint = $("set-score-hint");
+    if (hint) hint.textContent = SCORE_HINTS[mode];
+  }
+
   // M11 Background → Category: app.js hands over the folder names of the kind on show (videos or
   // photos — the resolved bg.mode) whenever the list or the mode changes; every sync re-applies
   // them, because autoSync sets the select's value before the options it names may exist. The
@@ -665,6 +692,8 @@ export function createSettingsUI({ settings, mic, onToggleMic, onCalibrate, onEr
     // autoBind's own listener ran first (registered first), so the setting is already stored.
     const eqPreset = $("set-eq-preset");
     if (eqPreset) eqPreset.addEventListener("change", updateEqCustom);
+    const scoreMode = $("set-score-mode");
+    if (scoreMode) scoreMode.addEventListener("change", updateScoreMode);
     // The melody's five levels (Rae, 2026-11-24): one select drives guide.vocal.mute + .volume.
     const gvLevel = $("set-gv-level");
     if (gvLevel) gvLevel.addEventListener("change", () => {
@@ -778,6 +807,7 @@ export function createSettingsUI({ settings, mic, onToggleMic, onCalibrate, onEr
     const gvLevel = $("set-gv-level");
     if (gvLevel) gvLevel.value = String(melodyLevel(settings.get("guide.vocal.volume"), settings.get("guide.vocal.mute")));
     updateEqCustom();
+    updateScoreMode();
     updateBgCategories();   // after autoSync: it puts back the stored category's option and value
     updateBgCamera();
     updateMicBtn();

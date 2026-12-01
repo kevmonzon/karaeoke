@@ -765,6 +765,14 @@
 <section>
         <h4>Score</h4>
         <label class="row toggle"><span>Score my singing</span><input id="set-score" type="checkbox" /></label>
+        <label class="row">
+          <span>Scoring <em class="muted">(from the next song)</em></span>
+          <select id="set-score-mode">
+            <option value="real">Real: my pitch (MIDI songs, mic on)</option>
+            <option value="fun">Fun: dice, every song</option>
+            <option value="auto">Auto: real when it can, fun otherwise</option>
+          </select>
+        </label>
         <label class="row toggle"><span>Score card when a song ends</span><input id="set-score-card" type="checkbox" /></label>
         <label class="row toggle"><span>Golden notes count double</span><input id="set-score-golden" type="checkbox" /></label>
         <label class="row">
@@ -782,6 +790,25 @@
             <option value="easy">Easy</option>
             <option value="normal">Normal</option>
             <option value="hard">Hard</option>
+            <option value="pro">Pro</option>
+          </select>
+        </label>
+        <div id="set-score-fun" hidden>
+          <label class="row">
+            <span>Randomness <em id="set-score-randomness-val">50%</em></span>
+            <input id="set-score-randomness" type="range" min="0" max="100" step="10" value="50" />
+          </label>
+          <label class="row">
+            <span>Jackpot chance <em id="set-score-jackpot-val">3%</em></span>
+            <input id="set-score-jackpot" type="range" min="0" max="10" step="1" value="3" />
+          </label>
+        </div>
+        <label class="row toggle"><span>Trash-talk comments <em class="muted">(off = family friendly)</em></span><input id="set-score-trash" type="checkbox" /></label>
+        <label class="row">
+          <span>Comment language</span>
+          <select id="set-score-lang">
+            <option value="en">English</option>
+            <option value="fil">Filipino (Taglish)</option>
           </select>
         </label>
         <label class="row toggle"><span>Keep rankings</span><input id="set-score-rankings" type="checkbox" /></label>
@@ -789,7 +816,7 @@
           <span>Host singer name</span>
           <input id="set-score-host" type="text" class="set-text" maxlength="24" placeholder="Host" autocomplete="off" />
         </label>
-        <div class="hint sub">Scored per note against the song's own melody, octave-forgivingly. MIDI songs only, and the mic must be on. Your best per song is remembered, and every scored song gets a row in Songs → Rankings (under the guest's name, or the host singer name).</div>
+        <div id="set-score-hint" class="hint sub">Scored per note against the song's own melody, octave-forgivingly. MIDI songs only, and the mic must be on. Your best per song is remembered, and every scored song gets a row in Songs → Rankings (under the guest's name, or the host singer name).</div>
 
       </section>
       </details>

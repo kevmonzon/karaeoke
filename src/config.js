@@ -280,10 +280,26 @@ export const DEFAULT_CONFIG = {
     // GOOD / MISS chip as each note ends · "line" = the per-line chip (Perfect! / Great! / …) ·
     // "both" · "off". The score, and the five tallies on the score card, are the same whichever.
     feedback: "note",
-    // "easy" | "normal" | "hard" (plan §5.16): how close counts as on pitch, and the score curve.
-    // "normal" is the original numbers. A change applies from the NEXT song (the song on stage
-    // keeps the level it started with). Rankings record the level; bests stay per song.
+    // "easy" | "normal" | "hard" | "pro" (plan §5.16): how close counts as on pitch, and the score
+    // curve. "normal" is the original numbers; "pro" scores each note by its verdict, no curve. A
+    // change applies from the NEXT song (the song on stage keeps the level it started with).
+    // Rankings record the level; bests stay per song. In fun mode it sets how generous the dice are.
     difficulty: "normal",
+    // Scoring mode, read once per song: "real" = pitch against the MIDI melody (MIDI songs with the
+    // mic on, as before) · "fun" = dice for every song, mic optional ("just for fun") · "auto" =
+    // real when the song can be scored, dice otherwise.
+    mode: "real",
+    // Fun / Auto only: how wild the dice are, 0–100 % (0 = always the same number), and the chance
+    // of a JACKPOT 100, 0–10 %.
+    randomness: 50,
+    jackpot: 3,
+    // The comment under the score, both modes, from the next card: family friendly (false, the
+    // default) or trash talk (true), in English ("en") or Filipino / Taglish ("fil").
+    trashTalk: false,
+    commentLang: "en",
+    // Rae's rule: the lowest score ever shown. No control; it can be raised (to 99), never lowered
+    // under 50 (fun-score.js floorOf).
+    floor: 50,
   },
 
   // MIDI mode — a per-channel mixer (the Mixer panel, opened from the stage's panel buttons)
