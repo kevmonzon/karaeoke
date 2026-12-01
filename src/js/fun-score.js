@@ -1,0 +1,224 @@
+/*
+ * fun-score.js — the "just for fun" score: seeded dice. PURE (no DOM, no clock, no audio) → unit-tested.
+ *
+ * The videoke tradition: every song ends with a number, and half the fun is arguing whether the
+ * number is real. The real score (scoring.js) needs a MIDI guide melody and a mic; this one works
+ * on EVERY song — MIDI, video, YouTube, audio — mic on or off.
+ *
+ * Two knobs, the same two the real score has:
+ *   - DIFFICULTY sets how generous the dice are: where scores centre and the lowest score possible.
+ *   - RANDOMNESS (0–100 %) sets how wild they are: 0 = always the same number, 100 = anything
+ *     between the floor and 99.
+ *
+ * With the mic on, PARTICIPATION (how much of the song you actually sang) pulls the score up or
+ * down; the more randomness, the less singing counts. A silent singer drops towards the floor,
+ * never below it. 100 is reserved for the JACKPOT, a rare roll that is its own event.
+ *
+ * Rae's rule: the lowest score ever shown is 50 (SCORE_FLOOR). Every level's floor is
+ * max(its own floor, SCORE_FLOOR), so editing the table below can never break it.
+ *
+ *   r      = randomness 0..1
+ *   p      = participation 0..1 with the mic on, else null
+ *   w      = 25 · r                                         (dice half-width, points)
+ *   anchor = p == null ? centre : lerp(floor + (99 − floor) · p, centre, r)
+ *   dice   = (u1 + u2 − 1) · w                              (triangular: clusters near the anchor)
+ *   score  = jackpot ? 100 : clamp(round(anchor + dice), floor, 99)
+ *
+ * Every random draw comes from an injected `rng` (mulberry32 seeded from crypto by default), so
+ * tests replay exact rolls.
+ */
+
+import { MAX_FRAME_SEC } from "./scoring.js";
+
+/** Rae's "lowest score is 50": no score below this is ever shown. Config: score.floor. */
+export const SCORE_FLOOR = 50;
+/** The highest dice score; 100 is the jackpot's alone. */
+export const FUN_TOP = 99;
+/** The jackpot's score. */
+export const JACKPOT_SCORE = 100;
+/** Dice half-width at randomness 100 %, in points. */
+export const MAX_SPREAD = 25;
+/** Randomness default and range, in percent. */
+export const DEFAULT_RANDOMNESS = 50;
+export const MAX_RANDOMNESS = 100;
+/** Jackpot chance default and range, in percent. */
+export const DEFAULT_JACKPOT = 3;
+export const MAX_JACKPOT = 10;
+/** Songs with no lyric timing: singing for this share of the song counts as full participation. */
+export const SING_SHARE_FULL = 0.5;
+
+/**
+ * Where the dice centre, and the lowest score each level can roll. The keys match scoring.js
+ * DIFFICULTIES (plus "pro"), so one difficulty setting drives both modes.
+ */
+export const FUN_LEVELS = Object.freeze({
+  easy: Object.freeze({ centre: 93, floor: 82 }),     // everyone's a star
+  normal: Object.freeze({ centre: 86, floor: 68 }),   // the classic
+  hard: Object.freeze({ centre: 76, floor: 50 }),     // it might roast you
+  pro: Object.freeze({ centre: 70, floor: 50 }),      // brutal dice
+});
+
+/** The three score modes (config score.mode). */
+export const SCORE_MODES = Object.freeze(["real", "fun", "auto"]);
+
+const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+
+/** A stored number, or a numeric string from a form control; anything else is NaN. */
+function num(v) {
+  if (typeof v === "number") return v;
+  if (typeof v === "string" && v.trim() !== "") return Number(v);
+  return NaN;
+}
+
+/** A percent setting in [0, max]; anything else (NaN, junk, out of range) is the default. */
+export function percentOf(v, def, max) {
+  const n = num(v);
+  return Number.isFinite(n) && n >= 0 && n <= max ? n : def;
+}
+
+/**
+ * The score floor from config: a whole number in [SCORE_FLOOR, FUN_TOP]. It can be raised, never
+ * lowered — NaN, 0, a negative or anything above 99 reads as SCORE_FLOOR.
+ */
+export function floorOf(v) {
+  const n = num(v);
+  return Number.isFinite(n) && n >= SCORE_FLOOR && n <= FUN_TOP ? Math.round(n) : SCORE_FLOOR;
+}
+
+/** A FUN_LEVELS name, own-property lookup only ("__proto__" → normal). Unknown → "normal". */
+export function funLevelName(name) {
+  return typeof name === "string" && own(FUN_LEVELS, name) ? name : "normal";
+}
+
+/** The score mode from config; anything unknown is "real" (today's behaviour). */
+export function scoreModeOf(setting) {
+  return SCORE_MODES.indexOf(setting) >= 0 ? setting : "real";
+}
+
+/**
+ * Which score a finished song gets. `real` is the real scorer's result (null when the song could
+ * not be scored: no melody, mic off, nothing sung, or not a MIDI song).
+ *   real → "real" when there is a result, else null (no card, as today)
+ *   fun  → "fun", always
+ *   auto → "real" when there is a result, else "fun"
+ */
+export function resolveScoreMode(setting, { real = null } = {}) {
+  const mode = scoreModeOf(setting);
+  if (mode === "fun") return "fun";
+  if (real) return "real";
+  return mode === "auto" ? "fun" : null;
+}
+
+/**
+ * mulberry32: a tiny, fast, well-mixed 32-bit generator. Returns a function giving floats in
+ * [0, 1). The same seed always gives the same sequence.
+ */
+export function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function next() {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * A fresh 32-bit seed: crypto.getRandomValues (it works on a plain-http LAN page too), else
+ * Math.random. `cryptoObj` is injectable for tests.
+ */
+export function newSeed(cryptoObj = globalThis.crypto) {
+  try {
+    if (cryptoObj && typeof cryptoObj.getRandomValues === "function") {
+      const buf = new Uint32Array(1);
+      cryptoObj.getRandomValues(buf);
+      return buf[0] >>> 0;
+    }
+  } catch { /* fall through */ }
+  return Math.floor(Math.random() * 4294967296) >>> 0;
+}
+
+/** One draw in [0, 1]; a broken rng (NaN, junk) gives the middle rather than breaking the score. */
+function drawFrom(rng) {
+  const x = rng();
+  return Number.isFinite(x) ? clamp(x, 0, 1) : 0.5;
+}
+
+/**
+ * Roll a fun score.
+ * @param {{difficulty?:string, randomness?:number, participation?:number|null,
+ *          jackpot?:number, floor?:number, rng?:() => number}} opts
+ *   randomness and jackpot are percents (score.randomness, score.jackpot); participation is
+ *   0..1 or null (mic off); floor is score.floor.
+ * @returns {{score:number, jackpot:boolean, anchor:number, difficulty:string, floor:number}}
+ *
+ * Draw order is fixed — the jackpot roll, then the two dice — and all three are always drawn, so
+ * a seed replays the same way whatever the settings.
+ */
+export function funScore(opts = {}) {
+  const o = opts || {};
+  const difficulty = funLevelName(o.difficulty);
+  const level = FUN_LEVELS[difficulty];
+  const floor = Math.max(level.floor, floorOf(o.floor));
+  const centre = clamp(level.centre, floor, FUN_TOP);
+  const r = percentOf(o.randomness, DEFAULT_RANDOMNESS, MAX_RANDOMNESS) / 100;
+  const chance = percentOf(o.jackpot, DEFAULT_JACKPOT, MAX_JACKPOT) / 100;
+  const pn = o.participation == null ? NaN : num(o.participation);
+  const p = Number.isFinite(pn) ? clamp(pn, 0, 1) : null;
+  const rng = typeof o.rng === "function" ? o.rng : mulberry32(newSeed());
+
+  const roll = drawFrom(rng);
+  const u1 = drawFrom(rng);
+  const u2 = drawFrom(rng);
+
+  const sung = p == null ? centre : floor + (FUN_TOP - floor) * p;
+  const anchor = sung + (centre - sung) * r;
+  const jackpot = chance > 0 && roll < chance;
+  const dice = (u1 + u2 - 1) * MAX_SPREAD * r;
+  const score = jackpot ? JACKPOT_SCORE : clamp(Math.round(anchor + dice), floor, FUN_TOP);
+  return { score, jackpot, anchor, difficulty, floor };
+}
+
+/**
+ * How much of the song the singer actually sang, from the same voiced / unvoiced frames the real
+ * scorer reads. One instance per song.
+ *
+ *   addFrame(t, voiced, inLine)  t = song seconds; voiced = the mic heard a pitch; inLine = a lyric
+ *                                line is on (true/false), or null when the song has no lyric timing
+ *                                (video, YouTube).
+ *   share(songSec)               0..1, or null when no frame ever arrived (the mic was off).
+ *
+ * With lyric timing: voiced time inside lines ÷ line time. Without it (or when no line time was
+ * seen): voiced time ÷ (SING_SHARE_FULL × song length), capped at 1. Each frame adds its real
+ * elapsed time, capped at MAX_FRAME_SEC like the real scorer, so a stall or a seek adds little.
+ */
+export function createParticipation() {
+  let prevT = null;
+  let frames = 0;
+  let voicedSec = 0;
+  let lineSec = 0;
+  let lineVoicedSec = 0;
+  return {
+    addFrame(t, voiced, inLine) {
+      if (!Number.isFinite(t)) return;
+      const dt = prevT === null ? 0 : clamp(t - prevT, 0, MAX_FRAME_SEC);
+      prevT = t;
+      frames++;
+      const v = voiced === true;
+      if (v) voicedSec += dt;
+      if (inLine === true) {
+        lineSec += dt;
+        if (v) lineVoicedSec += dt;
+      }
+    },
+    share(songSec) {
+      if (frames === 0) return null;
+      if (lineSec > 0) return clamp(lineVoicedSec / lineSec, 0, 1);
+      const len = num(songSec);
+      if (!(Number.isFinite(len) && len > 0)) return null;
+      return clamp(voicedSec / (SING_SHARE_FULL * len), 0, 1);
+    },
+  };
+}
