@@ -31,7 +31,7 @@ const showsNotes = (mode) => mode === "note" || mode === "both";
 const showsLines = (mode) => mode === "line" || mode === "both";
 
 /** The card's difficulty names. Looked up with hasOwn: "constructor" is not a difficulty. */
-export const DIFFICULTY_LABEL = Object.freeze({ easy: "Easy", normal: "Normal", hard: "Hard" });
+export const DIFFICULTY_LABEL = Object.freeze({ easy: "Easy", normal: "Normal", hard: "Hard", pro: "Pro" });
 export function difficultyLabel(name) {
   if (typeof name !== "string") return null;
   const key = name.trim().toLowerCase();

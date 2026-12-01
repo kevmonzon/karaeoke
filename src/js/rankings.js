@@ -13,7 +13,8 @@
  *                "" → "Host");
  *   songId     — the song's stable id; song / artist — display strings (≤ 200 chars each);
  *   score      — a finite number 0–100 (rounded to an integer when stored);
- *   difficulty — "easy" | "normal" | "hard" ("normal" until M9; anything else → "normal");
+ *   difficulty — "easy" | "normal" | "hard" | "pro" ("normal" until M9, "pro" since scoring modes S2;
+ *                anything else → "normal");
  *   at         — ms since the epoch (finite; else the injected clock's now).
  *
  * Normalisation details (lane B):
@@ -28,7 +29,7 @@ import { jsonStore } from "./store.js";
 
 export const RANKINGS_KEY = "karaeoke.rankings.v1";
 export const RANKINGS_MAX = 1000;
-export const DIFFICULTIES = Object.freeze(["easy", "normal", "hard"]);
+export const DIFFICULTIES = Object.freeze(["easy", "normal", "hard", "pro"]);
 
 const PLAYER_MAX = 24;
 const TEXT_MAX = 200;

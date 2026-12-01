@@ -208,12 +208,12 @@ test("player normalisation: trim, a 24-character cap, \"\" → \"Host\"", () => 
   assert.equal(players[7], "42");
 });
 
-test("difficulty normalisation: easy | normal | hard, anything else → normal", () => {
-  assert.deepEqual(DIFFICULTIES, ["easy", "normal", "hard"]);
+test("difficulty normalisation: easy | normal | hard | pro, anything else → normal", () => {
+  assert.deepEqual(DIFFICULTIES, ["easy", "normal", "hard", "pro"]);
   assert.ok(Object.isFrozen(DIFFICULTIES));
-  const got = ["easy", "normal", "hard", "HARD", "expert", "", undefined, 3]
+  const got = ["easy", "normal", "hard", "pro", "HARD", "PRO", "expert", "", undefined, 3]
     .map((difficulty) => addRanking([], e({ difficulty }))[0].difficulty);
-  assert.deepEqual(got, ["easy", "normal", "hard", "normal", "normal", "normal", "normal", "normal"]);
+  assert.deepEqual(got, ["easy", "normal", "hard", "pro", "normal", "normal", "normal", "normal", "normal", "normal"]);
 });
 
 test("song, artist and songId: display strings, song/artist capped at 200", () => {

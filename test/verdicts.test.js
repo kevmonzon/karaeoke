@@ -50,7 +50,7 @@ test("normal difficulty equals the old constants", () => {
   assert.equal(n.clear, 0.55);
   assert.deepEqual({ ...DIFFICULTIES.easy }, { perfectSemis: 0.75, zeroAtSemis: 3, clear: 0.40, curve: 0.60 });
   assert.deepEqual({ ...DIFFICULTIES.hard }, { perfectSemis: 0.35, zeroAtSemis: 2, clear: 0.70, curve: 0.90 });
-  assert.deepEqual(Object.keys(DIFFICULTIES), ["easy", "normal", "hard"]);
+  assert.deepEqual(Object.keys(DIFFICULTIES), ["easy", "normal", "hard", "pro"]);   // pro: scoring modes S2
   assert.ok(Object.isFrozen(DIFFICULTIES));
   for (const k of Object.keys(DIFFICULTIES)) assert.ok(Object.isFrozen(DIFFICULTIES[k]), k);
   // The credit curve, with and without the new parameter, is exactly the pre-M9 formula.

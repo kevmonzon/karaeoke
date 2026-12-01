@@ -13,29 +13,30 @@
  *   EXCELLENT  cov ≥ 0.5, on ≥ 0.80, err ≤ 0.70
  *   GREAT      on ≥ min(0.99, clear + 0.20)
  *   GOOD       otherwise (cleared)
- * (voiced 0 → MISS.) Verdicts never change the score in v1: the final number is still the credit curve.
+ * (voiced 0 → MISS.) On Easy, Normal and Hard verdicts never change the score: the number is the
+ * credit curve. On Pro (scoring modes S2) the score IS the verdicts' points (scoring.js).
  *
- * Every comparison allows EPS of float slack, so a share that lands exactly on a threshold gets
+ * Every comparison allows float slack, so a share that lands exactly on a threshold gets
  * the better verdict (0.7 + 0.2 is 0.8999999999999999 in floating point; "hard" must still
  * reach GREAT at 90%). The verdict must use the SAME difficulty the Scorer accumulated `on` with
  * (its perfectSemis decides what counted as on pitch); the feed defaults to the scorer's own.
+ *
+ * S2: the rule moved to scoring.js `judgeStats` (with MIN_NOTE_SEC), so Pro's score and these
+ * verdicts are one rule and scoring.js needs no import from here (this file imports scoring.js).
+ * Every export below is unchanged.
  */
 
-import { difficultyOf } from "./scoring.js";
+import { difficultyOf, judgeStats, MIN_NOTE_SEC } from "./scoring.js";
 
 export const VERDICTS = Object.freeze(["perfect", "excellent", "great", "good", "miss"]);
 export const VERDICT_LABEL = Object.freeze({
   perfect: "PERFECT", excellent: "EXCELLENT", great: "GREAT", good: "GOOD", miss: "MISS",
 });
-/** Notes shorter than this are scored but never judged or shown. */
-export const MIN_NOTE_SEC = 0.12;
+/** Notes shorter than this are scored but never judged or shown. (Defined in scoring.js.) */
+export { MIN_NOTE_SEC };
 
 /** A backwards jump larger than this (seconds) is a seek. */
 const SEEK_BACK_SEC = 1;
-/** Float slack on every threshold comparison. */
-const EPS = 1e-9;
-
-const num = (v) => (Number.isFinite(v) ? v : 0);
 
 /**
  * @param {{len:number, voiced:number, on:number, err:number}} stats
@@ -43,27 +44,14 @@ const num = (v) => (Number.isFinite(v) ? v : 0);
  * @returns {"perfect"|"excellent"|"great"|"good"|"miss"|null}   null when stats.len < MIN_NOTE_SEC
  */
 export function judgeNote(stats, d) {
-  if (!stats) return null;
-  const len = Number(stats.len);
-  if (!(len >= MIN_NOTE_SEC)) return null;          // also NaN / missing: not judged
-  const lvl = difficultyOf(d);
-  const voiced = num(stats.voiced);
-  if (!(voiced > 0)) return "miss";                 // never sung
-  const cov = voiced / len;
-  const on = num(stats.on) / voiced;
-  const err = num(stats.err) / voiced / lvl.perfectSemis;
-  if (cov < 0.15 - EPS || on < lvl.clear - EPS) return "miss";
-  if (cov >= 0.5 - EPS && on >= 0.90 - EPS && err <= 0.40 + EPS) return "perfect";
-  if (cov >= 0.5 - EPS && on >= 0.80 - EPS && err <= 0.70 + EPS) return "excellent";
-  if (on >= Math.min(0.99, lvl.clear + 0.20) - EPS) return "great";
-  return "good";
+  return judgeStats(stats, difficultyOf(d));
 }
 
 /**
  * Emits each judged note exactly once, in note order, once t ≥ note.end + graceSec.
  * @param {object} o
  * @param {import("./scoring.js").Scorer} o.scorer   reads scorer.notes (each {start, end, …}) + noteStats(i)
- * @param {string|object} o.difficulty   a name ("easy"|"normal"|"hard") or a DIFFICULTIES entry
+ * @param {string|object} o.difficulty   a name ("easy"|"normal"|"hard"|"pro") or a DIFFICULTIES entry
  * @param {(verdict: string, index: number) => void} [o.onVerdict]
  * @param {number} [o.graceSec]
  * @returns {{ update(t:number): number, tally(): {perfect:number, excellent:number, great:number, good:number, miss:number}, reset(): void }}

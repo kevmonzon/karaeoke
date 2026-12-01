@@ -26,7 +26,13 @@
  *
  * M9 adds DIFFICULTY (three built-in levels; "normal" IS the constants below, so the default
  * scores exactly as before) and per-note TIME-WEIGHTED stats for the verdicts (verdicts.js).
- * The stats sit beside the frame mean; they never change the score.
+ * The stats sit beside the frame mean; they never change the score on those three levels.
+ *
+ * Scoring modes S2 adds a fourth level, PRO, scored by POINTS instead: each judged note earns
+ * its verdict's points (VERDICT_POINTS), time-weighted with golden notes ×2, and there is no
+ * generous curve. On Hard a singer who holds every note 40 cents flat scores 97 while every
+ * verdict is MISS; on Pro the number and the verdicts can never disagree. The verdict rule
+ * itself (judgeStats) lives here so the Scorer can use it; verdicts.js wraps it.
  */
 
 /** Full credit within this many semitones of the target. */
@@ -43,16 +49,25 @@ export const CURVE_EXPONENT = 0.72;
 export const MAX_FRAME_SEC = 0.1;
 
 /**
- * The three built-in difficulty levels (plan §5.16). `perfectSemis` is the tolerance (full
- * credit, and "on pitch" for the verdicts), `zeroAtSemis` where credit reaches 0, `clear` the
- * on-pitch share a note needs to avoid a MISS (verdicts.js; nothing in the score uses it), and
- * `curve` the exponent curveScore bends the raw ratio with. "normal" is today's numbers.
+ * The built-in difficulty levels (plan §5.16). `perfectSemis` is the tolerance (full credit, and
+ * "on pitch" for the verdicts), `zeroAtSemis` where credit reaches 0, `clear` the on-pitch share
+ * a note needs to avoid a MISS (the verdicts), and `curve` the exponent curveScore bends the raw
+ * ratio with. "normal" is today's numbers. `points: true` (Pro) scores each note by its verdict
+ * (VERDICT_POINTS) instead of by the frame credit; its curve of 1 is a straight line.
  */
 export const DIFFICULTIES = Object.freeze({
   easy: Object.freeze({ perfectSemis: 0.75, zeroAtSemis: 3, clear: 0.40, curve: 0.60 }),
   normal: Object.freeze({ perfectSemis: PERFECT_SEMIS, zeroAtSemis: ZERO_AT_SEMIS, clear: 0.55, curve: CURVE_EXPONENT }),
   hard: Object.freeze({ perfectSemis: 0.35, zeroAtSemis: 2, clear: 0.70, curve: 0.90 }),
+  pro: Object.freeze({ perfectSemis: 0.25, zeroAtSemis: 1.5, clear: 0.75, curve: 1, points: true }),
 });
+
+/** Notes shorter than this are scored (on credit levels) but never judged or shown. */
+export const MIN_NOTE_SEC = 0.12;
+/** Float slack on every verdict threshold (see judgeStats). */
+const VERDICT_EPS = 1e-9;
+/** What each verdict is worth on a points level (Pro), out of 100. */
+export const VERDICT_POINTS = Object.freeze({ perfect: 100, excellent: 90, great: 75, good: 50, miss: 0 });
 
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const isLevel = (d) => !!d && typeof d === "object"
@@ -69,6 +84,39 @@ const isLevel = (d) => !!d && typeof d === "object"
 export function difficultyOf(name) {
   if (typeof name === "string") return own(DIFFICULTIES, name) ? DIFFICULTIES[name] : DIFFICULTIES.normal;
   return isLevel(name) ? name : DIFFICULTIES.normal;
+}
+
+const finite = (v) => (Number.isFinite(v) ? v : 0);
+
+/**
+ * The verdict rule (verdicts.js judgeNote is this with a difficulty NAME resolved first). From a
+ * note's time-weighted stats { len, voiced, on, err } and a RESOLVED level { perfectSemis, clear }:
+ *   cov = voiced / len   on = on-pitch time / voiced   err = (err / voiced) / perfectSemis
+ *   MISS       cov < 0.15  or  on < clear          (voiced 0 → MISS)
+ *   PERFECT    cov ≥ 0.5, on ≥ 0.90, err ≤ 0.40
+ *   EXCELLENT  cov ≥ 0.5, on ≥ 0.80, err ≤ 0.70
+ *   GREAT      on ≥ min(0.99, clear + 0.20)
+ *   GOOD       otherwise (cleared)
+ * null when there are no stats or the note is shorter than MIN_NOTE_SEC. Every comparison allows
+ * VERDICT_EPS of float slack, so a share that lands exactly on a threshold gets the better verdict
+ * (0.7 + 0.2 is 0.8999999999999999 in floating point; "hard" must still reach GREAT at 90 %).
+ * @returns {"perfect"|"excellent"|"great"|"good"|"miss"|null}
+ */
+export function judgeStats(stats, lvl) {
+  if (!stats) return null;
+  const len = Number(stats.len);
+  if (!(len >= MIN_NOTE_SEC)) return null;          // also NaN / missing: not judged
+  const voiced = finite(stats.voiced);
+  if (!(voiced > 0)) return "miss";                 // never sung
+  const cov = voiced / len;
+  const on = finite(stats.on) / voiced;
+  const err = finite(stats.err) / voiced / lvl.perfectSemis;
+  const E = VERDICT_EPS;
+  if (cov < 0.15 - E || on < lvl.clear - E) return "miss";
+  if (cov >= 0.5 - E && on >= 0.90 - E && err <= 0.40 + E) return "perfect";
+  if (cov >= 0.5 - E && on >= 0.80 - E && err <= 0.70 + E) return "excellent";
+  if (on >= Math.min(0.99, lvl.clear + 0.20) - E) return "great";
+  return "good";
 }
 
 /** The name a difficulty is reported under: its DIFFICULTIES key, else "custom". */
@@ -173,6 +221,7 @@ export class Scorer {
     const requested = o.difficulty === undefined ? "normal" : o.difficulty;
     this._d = difficultyOf(requested);
     this._dName = levelName(requested, this._d);
+    this._points = this._d.points === true;   // Pro: each note scores its verdict's points
     this._sum = new Float64Array(this.notes.length);
     this._cnt = new Float64Array(this.notes.length);
     this._voiced = new Float64Array(this.notes.length);   // seconds with a detected pitch
@@ -188,8 +237,10 @@ export class Scorer {
   get attempted() { return this._voicedFrames > 0; }
   /** The difficulty this scorer scores with — a frozen DIFFICULTIES entry (or a custom one). */
   get difficulty() { return this._d; }
-  /** Its name: "easy" | "normal" | "hard" (an unknown name fell back to "normal"), or "custom". */
+  /** Its name: "easy" | "normal" | "hard" | "pro" (an unknown name fell back to "normal"), or "custom". */
   get difficultyName() { return this._dName; }
+  /** True on a points level (Pro): the score is the verdicts' points, not the frame credit. */
+  get byPoints() { return this._points; }
 
   /** Index of the melody note covering time `t`, or -1 between phrases. Binary search. */
   noteIndexAt(t) {
@@ -246,6 +297,15 @@ export class Scorer {
     return { len: n.end - n.start, voiced: this._voiced[i], on: this._on[i], err: this._err[i] };
   }
 
+  /** Note i's verdict under this scorer's own level (judgeStats), or null when it is too short. */
+  noteVerdict(i) { return judgeStats(this.noteStats(i), this._d); }
+
+  /** Note i's points as a 0–1 share (VERDICT_POINTS / 100), or null when it is too short to judge. */
+  notePoints(i) {
+    const v = this.noteVerdict(i);
+    return v === null ? null : VERDICT_POINTS[v] / 100;
+  }
+
   _weight(i) {
     const n = this.notes[i];
     return (n.end - n.start) * (this.golden[i] ? GOLDEN_WEIGHT : 1);
@@ -259,8 +319,11 @@ export class Scorer {
    * Weighted ratio over notes that have already gone by (`upTo`, default the last frame's
    * time). Live scoring must not divide by the whole song or the number crawls up from 0
    * all night; the final score passes Infinity to include everything.
+   * On a points level (Pro) it is the weighted points of the notes already OVER (a verdict needs
+   * the whole note, as the verdict feed waits for it), skipping notes too short to judge.
    */
   ratio(upTo = this._lastT) {
+    if (this._points) return this._pointsRatio(upTo);
     let num = 0, den = 0;
     for (let i = 0; i < this.notes.length; i++) {
       if (this.notes[i].start > upTo) break;   // notes are sorted
@@ -271,12 +334,28 @@ export class Scorer {
     return den ? num / den : 0;
   }
 
+  _pointsRatio(upTo) {
+    let num = 0, den = 0;
+    for (let i = 0; i < this.notes.length; i++) {
+      const n = this.notes[i];
+      if (n.start > upTo) break;                  // notes are sorted
+      if (n.end > upTo) continue;                 // still being sung: not judged yet
+      const p = this.notePoints(i);
+      if (p === null) continue;                   // too short to judge: not part of a points score
+      const w = this._weight(i);
+      den += w;
+      num += w * p;
+    }
+    return den ? num / den : 0;
+  }
+
   /** Live 0–100 for the on-screen readout. */
   liveScore() { return curveScore(this.ratio(), this._d.curve); }
 
   /**
    * Mean credit over the notes inside a time window — the per-line bonus. Returns null when
-   * the window contains no melody (an instrumental break shouldn't rate the singer).
+   * the window contains no melody (an instrumental break shouldn't rate the singer). It is the
+   * frame credit on every level, Pro included: the line chips are a rating, not the score.
    */
   windowRatio(from, to) {
     let num = 0, den = 0;

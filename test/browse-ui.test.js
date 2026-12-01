@@ -84,7 +84,7 @@ function rankingsOf(list) {
     return {
       rows: byScore.filter((e) => (!player || e.player === player) && (!difficulty || e.difficulty === difficulty)).slice(0, 50),
       players,
-      difficulties: ["easy", "normal", "hard"].filter((d) => present.has(d)),
+      difficulties: ["easy", "normal", "hard", "pro"].filter((d) => present.has(d)),   // rankings.js DIFFICULTIES
     };
   };
 }
@@ -575,4 +575,10 @@ test("the Queue tab's count (setCount): after the name, before or after the tabs
   r.ui.setCount("bogus", 5);           // unknown tab: ignored, nothing thrown
   assert.deepEqual(r.calls.tab, [], "a count is not a tab change");
   assert.equal(r.tabBtn("all").all(".tab-count").length, 0, "only the Queue tab carries a count");
+});
+
+test("the rankings view names the Pro difficulty (scoring modes S2)", () => {
+  const r = setup({ rankings: [entry("Rae", 50, "pro", 0), entry("Ben", 97, "hard", 1)] });
+  r.ui.setTab("rankings");
+  assert.deepEqual(r.paneEl.one(".chip-group-diff").all(".chip").map((c) => c.textContent), ["All", "Hard", "Pro"]);
 });

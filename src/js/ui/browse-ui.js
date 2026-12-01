@@ -47,7 +47,7 @@ const QUEUE_ID = "queue-view";                     // what the Queue tab control
 const EMPTY_TEXT = "No rankings yet — finish a song with scoring on.";
 const NO_MATCH_TEXT = "No rankings match this filter.";
 
-const DIFF_LABEL = Object.freeze({ easy: "Easy", normal: "Normal", hard: "Hard" });
+const DIFF_LABEL = Object.freeze({ easy: "Easy", normal: "Normal", hard: "Hard", pro: "Pro" });
 const diffLabel = (d) => (Object.prototype.hasOwnProperty.call(DIFF_LABEL, d) ? DIFF_LABEL[d] : String(d));
 
 const report = (e) => { try { console.error(e); } catch { /* no console */ } };
