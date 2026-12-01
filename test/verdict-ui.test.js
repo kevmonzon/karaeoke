@@ -446,3 +446,41 @@ test("PitchGuide.update: no trail is recorded with the trail off, shifted or not
   g.update(0.5, 60, { micShiftSec: 0.1 });
   assert.equal(g.trail.length, 0);
 });
+
+// --- scoring modes S3: the comment, the fun result ---------------------------------------------
+
+test("showCard: the dealt comment replaces the band label and keeps the band's colour; no comment → the label", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { sp, el } = setup();
+  sp.showCard(RES({ comment: "The neighbours have questions." }));
+  assert.equal(el("sc-band").textContent, "The neighbours have questions.");
+  assert.equal(el("sc-band").className, "sc-band excellent");
+  sp.showCard(RES({ comment: "" }));
+  assert.equal(el("sc-band").textContent, "Excellent!");
+  sp.showCard(RES());
+  assert.equal(el("sc-band").textContent, "Excellent!");
+});
+
+test("finish marks a real result; finishFun shapes the dice for the card and never touches the bests", () => {
+  const storage = fakeStorage();
+  const settings = fakeSettings();
+  const sp = createScorePresentation({ settings, storage, doc: makeDoc() });
+  const scorer = { finish: () => ({ score: 90, raw: 0.9, band: { tier: "good", label: "Good job!" }, difficulty: "normal" }) };
+  const song = { id: "midi:1", name: "S" };
+  const real = sp.finish(scorer, song, "Rae");
+  assert.equal(real.mode, "real");
+  assert.equal(real.isBest, true);
+
+  const fun = sp.finishFun({ score: 97, jackpot: false, anchor: 86, difficulty: "hard" }, song, "Kai");
+  assert.deepEqual(
+    { score: fun.score, mode: fun.mode, jackpot: fun.jackpot, difficulty: fun.difficulty, isBest: fun.isBest, previous: fun.previous, by: fun.by, song: fun.song },
+    { score: 97, mode: "fun", jackpot: false, difficulty: "hard", isBest: false, previous: 0, by: "Kai", song });
+  assert.deepEqual(fun.band, { tier: "excellent", label: "Excellent singing!" });
+  assert.equal(fun.verdicts, undefined, "no verdict tallies on a fun card");
+  assert.equal(sp.best("midi:1"), 90, "a 97 from the dice is not a best");
+
+  assert.equal(sp.finishFun({ score: 100, jackpot: true, difficulty: "normal" }, song, "").jackpot, true);
+  assert.equal(sp.finishFun(null, song, ""), null);
+  settings.values["score.enabled"] = false;
+  assert.equal(sp.finishFun({ score: 80, difficulty: "normal" }, song, ""), null, "scoring off: no fun card either");
+});

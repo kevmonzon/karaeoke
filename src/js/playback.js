@@ -167,7 +167,7 @@ export function createPlayback({
       // says the same thing.
       if (settings.get("score.card")) {
         const title = (res.song && res.song.name) || "(untitled)";
-        ui.setStatus(`${title}: ${res.score}, ${res.band.label}`);
+        ui.setStatus(`${title}: ${res.score}, ${res.comment || res.band.label}`);   // the card's words
       }
     }
     // Hold the stage while the score is up — the verdict is half the point of a videoke night,

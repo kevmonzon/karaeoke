@@ -16,6 +16,7 @@
  */
 import { jsonStore } from "./store.js";
 import { VERDICTS, VERDICT_LABEL } from "./verdicts.js";
+import { scoreBand } from "./scoring.js";
 
 export const SCORES_KEY = "karaeoke.scores.v1";
 export const SCORE_CARD_MS = 4500;   // the card holds the stage this long before the next song
@@ -154,7 +155,22 @@ export function createScorePresentation({ settings, storage, doc } = {}) {
       const previous = best(id);
       const isBest = res.score > previous;
       if (isBest) saveBest(id, res.score);
-      return { ...res, isBest, previous, song: song || null, by: by || "" };
+      return { ...res, mode: "real", isBest, previous, song: song || null, by: by || "" };
+    },
+
+    /**
+     * A fun result (fun-score.js funScore → {score, jackpot, anchor, difficulty}) in the card's
+     * shape. Null when scoring is off. Never a personal best: bests stay real singing only, so
+     * nothing is read or written here (`previous` 0 keeps the card's best line empty).
+     */
+    finishFun(fun, song, by) {
+      if (!fun || !settings.get("score.enabled")) return null;
+      return {
+        score: fun.score, raw: null, rawScore: fun.score, band: scoreBand(fun.score),
+        notes: 0, sung: 0, golden: 0, difficulty: fun.difficulty,
+        mode: "fun", jackpot: fun.jackpot === true, anchor: fun.anchor,
+        isBest: false, previous: 0, song: song || null, by: by || "",
+      };
     },
 
     showCard(res) {
@@ -164,7 +180,7 @@ export function createScorePresentation({ settings, storage, doc } = {}) {
         ? `${res.song.name || ""}${res.song.artistName ? ` · ${res.song.artistName}` : ""}` : "";
       $("sc-score").textContent = String(res.score);
       const band = $("sc-band");
-      band.textContent = res.band.label;
+      band.textContent = res.comment || res.band.label;   // the dealt comment (S3); the band keeps its colour
       band.className = `sc-band ${res.band.tier}`;
       renderTallies($("sc-verdicts"), res.verdicts);
       renderDifficulty($("sc-difficulty"), res.difficulty);

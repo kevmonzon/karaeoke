@@ -237,6 +237,19 @@ test("a score card holds the stage SCORE_CARD_MS and says the score; without the
   assert.equal(quiet.queue.length, 0);
 });
 
+test("the toast says the card's dealt comment when there is one, else the band label (scoring modes S3)", async () => {
+  const r = rig({ finish: () => ({ score: 52, band: { label: "You need more effort" }, comment: "Rock bottom has a nice view.", song: A }) });
+  await r.start(A);
+  r.reachEnd();
+  r.pb.endOfSong();
+  assert.ok(r.log.includes("status:A: 52, Rock bottom has a nice view."), JSON.stringify(r.log));
+  const plain = rig({ finish: () => ({ score: 52, band: { label: "You need more effort" }, comment: "", song: A }) });
+  await plain.start(A);
+  plain.reachEnd();
+  plain.pb.endOfSong();
+  assert.ok(plain.log.includes("status:A: 52, You need more effort"));
+});
+
 test("the end fires once: the rAF loop, the watchdog and YouTube's own event all calling it in one hold take ONE song", async () => {
   const r = rig();
   await r.start(A);

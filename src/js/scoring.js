@@ -207,8 +207,12 @@ export function scoreBand(score) {
 export class Scorer {
   /**
    * @param {{note:number,start:number,end:number}[]} notes  the guide melody (extractMelody)
-   * @param {{golden?:boolean, goldenFraction?:number, difficulty?:string|object}} opts
+   * @param {{golden?:boolean, goldenFraction?:number, difficulty?:string|object, floor?:number}} opts
    *   difficulty: a DIFFICULTIES name or entry (default "normal" = the pre-M9 score exactly).
+   *   floor: the lowest score ever shown, 0–100 (default 0 = no floor). Rae's "lowest score is 50"
+   *   (scoring modes S3): app.js passes score.floor. finish() and liveScore() never go under it;
+   *   finish() keeps the honest number as `rawScore`. Inside the Scorer, so no consumer (the card,
+   *   the Rankings, the phone's live ★) can forget it.
    */
   constructor(notes, opts = {}) {
     const o = opts || {};
@@ -222,6 +226,8 @@ export class Scorer {
     this._d = difficultyOf(requested);
     this._dName = levelName(requested, this._d);
     this._points = this._d.points === true;   // Pro: each note scores its verdict's points
+    const fl = typeof o.floor === "number" ? o.floor : NaN;
+    this._floor = Number.isFinite(fl) ? Math.min(100, Math.max(0, Math.round(fl))) : 0;
     this._sum = new Float64Array(this.notes.length);
     this._cnt = new Float64Array(this.notes.length);
     this._voiced = new Float64Array(this.notes.length);   // seconds with a detected pitch
@@ -241,6 +247,8 @@ export class Scorer {
   get difficultyName() { return this._dName; }
   /** True on a points level (Pro): the score is the verdicts' points, not the frame credit. */
   get byPoints() { return this._points; }
+  /** The lowest score this scorer shows (0 = none). */
+  get floor() { return this._floor; }
 
   /** Index of the melody note covering time `t`, or -1 between phrases. Binary search. */
   noteIndexAt(t) {
@@ -349,8 +357,8 @@ export class Scorer {
     return den ? num / den : 0;
   }
 
-  /** Live 0–100 for the on-screen readout. */
-  liveScore() { return curveScore(this.ratio(), this._d.curve); }
+  /** Live 0–100 for the on-screen readout, never under the floor. */
+  liveScore() { return Math.max(this._floor, curveScore(this.ratio(), this._d.curve)); }
 
   /**
    * Mean credit over the notes inside a time window — the per-line bonus. Returns null when
@@ -378,12 +386,14 @@ export class Scorer {
   finish() {
     if (!this.hasMelody || !this.attempted) return null;
     const raw = this.ratio(Infinity);
-    const score = curveScore(raw, this._d.curve);
+    const rawScore = curveScore(raw, this._d.curve);   // the honest number, before the floor
+    const score = Math.max(this._floor, rawScore);
     let sung = 0;
     for (let i = 0; i < this.notes.length; i++) if (this._cnt[i]) sung++;
     return {
       score,
       raw,
+      rawScore,
       band: scoreBand(score),
       notes: this.notes.length,
       sung,

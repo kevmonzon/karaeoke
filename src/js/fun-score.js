@@ -182,6 +182,25 @@ export function funScore(opts = {}) {
 }
 
 /**
+ * Whether song time `t` is inside a lyric line: `lines` sorted by start, each { start, end }.
+ * null when there are no lines (a video or YouTube song, a MIDI file without lyrics), so
+ * createParticipation falls back to the song length. Binary search: it runs every frame.
+ */
+export function inLineAt(lines, t) {
+  if (!Array.isArray(lines) || lines.length === 0 || !Number.isFinite(t)) return null;
+  let lo = 0, hi = lines.length - 1, best = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const l = lines[mid];
+    if (l && l.start <= t) { best = mid; lo = mid + 1; }
+    else hi = mid - 1;
+  }
+  if (best < 0) return false;
+  const end = lines[best].end;
+  return Number.isFinite(end) && t <= end;
+}
+
+/**
  * How much of the song the singer actually sang, from the same voiced / unvoiced frames the real
  * scorer reads. One instance per song.
  *

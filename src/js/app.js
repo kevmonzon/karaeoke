@@ -45,6 +45,8 @@ import { createPlayCounter } from "./play-counts.js";
 import { reportUnplayable, readFailureIsFile, mediaFailureIsFile } from "./unplayable.js";
 import { Scorer } from "./scoring.js";
 import { createVerdictFeed } from "./verdicts.js";
+import { createParticipation, funScore, scoreModeOf, resolveScoreMode, floorOf, inLineAt } from "./fun-score.js";
+import { createCommentDeck, toneOf, langOf, tierFor } from "./score-comments.js";
 import { createLibraryWiring } from "./library-wiring.js";
 import { createSettingsUI } from "./settings-ui.js";
 import { createMidiMixer } from "./midi-mixer.js";
@@ -176,6 +178,14 @@ let songDocDur = -1;             // the duration the last published document car
 let currentMelodyChannel = -1;
 let scorer = null;               // scoring.js Scorer for the current MIDI song (null = nothing to score)
 let verdictFeed = null;          // verdicts.js feed judging `scorer`'s notes (null whenever scorer is)
+// Scoring modes (S3): score.mode and score.difficulty are read once per pick (startSongScoring), like
+// the real scorer's difficulty. `funPart` measures how much was sung, on every song kind, while fun
+// scoring is possible (mode fun / auto); null in real mode. One comment deck lives as long as the app,
+// so no comment repeats until its tier has been used up.
+let scoreModeNow = "real";
+let funDifficulty = "normal";
+let funPart = null;
+const commentDeck = createCommentDeck();
 
 // The playback state machine (playback.js): a pick, the end-of-song hand-off, a failure and its next
 // copy, a skip, a stop, the phone's ▶. It owns the state only it writes (`loadingSong`, `endGuard`,
@@ -201,7 +211,7 @@ const playback = createPlayback({
   score,
   finishSong: finishScoring,
   settings,
-  onPick: () => { pendingUnsyncedLines = null; },   // an AUDIO song's unsynced lines wait for their own song
+  onPick: () => { pendingUnsyncedLines = null; startSongScoring(); },   // an AUDIO song's unsynced lines wait for their own song
   ui: {
     // The shell is made in boot: read at call time. Idle hides the seek bar — focus on it goes first.
     setIdle: (on) => { if (on && seekBar) seekBar.leave(); shell.setIdle(on); },
@@ -658,6 +668,7 @@ function logRanking(res) {
       artist: current.artistName,
       score: res.score,
       difficulty: res.difficulty || "normal",
+      mode: res.mode === "fun" ? "fun" : "real",   // S3: the Rankings show real singing by default
       at: Date.now(),
     });
     if (browseUI) browseUI.refreshPane();
@@ -1578,7 +1589,10 @@ function loadMelody(parsed) {
     // score.difficulty is read HERE, once: a change applies from the next song, and the scorer
     // and its verdict feed always judge with the same level (an unknown name is "normal").
     const difficulty = settings.get("score.difficulty");
-    scorer = mel.hasMelody ? new Scorer(mel.notes, { golden: settings.get("score.golden"), difficulty }) : null;
+    // score.floor: Rae's "lowest score is 50" (S3) — the Scorer clamps, so every consumer gets it.
+    scorer = mel.hasMelody
+      ? new Scorer(mel.notes, { golden: settings.get("score.golden"), difficulty, floor: floorOf(settings.get("score.floor")) })
+      : null;
     verdictFeed = scorer ? newVerdictFeed(scorer, difficulty) : null;
   } catch (e) {
     console.warn("melody extract failed:", e);
@@ -1717,8 +1731,8 @@ const remoteGlue = createRemoteGlue({
     duration: (media && media.duration) || 0,
     paused: media ? media.paused : true,
     // Live score, so the room can watch the number climb on their own phones. Null unless the
-    // song is actually being scored (MIDI + mic + score.enabled) — see scoring.js.
-    score: scorer && mic.enabled && settings.get("score.enabled") ? scorer.liveScore() : null,
+    // song is actually being scored (MIDI + mic + score.enabled, not fun mode) — see scoring.js.
+    score: scorer && mic.enabled && settings.get("score.enabled") && scoreModeNow !== "fun" ? scorer.liveScore() : null,
     // The song's detected (root) key, so a phone can show "D maj → E maj" beside its Key ± (Rae,
     // 2026-11-25). Null when none is known: video / YouTube / audio songs, or detection off.
     key: currentKey && currentKey.source !== "none" ? { pc: currentKey.keyPc, mode: currentKey.mode } : null,
@@ -2258,21 +2272,70 @@ async function playMidi(song, gen = playback.playGen) {
 // drops the singer (currentBy) the card needs: the card's result, or null. `current` is still the
 // ended song here.
 function finishScoring() {
-  // First judge the notes still inside their grace window (M9), silently: the card is about
-  // to cover the stage, so a last chip would only flash underneath it.
-  if (scorer && verdictFeed) {
-    quietVerdicts = true;
-    try { verdictFeed.update(Number.MAX_VALUE); }
-    catch (e) { console.error("Could not judge the last notes:", e); }
-    finally { quietVerdicts = false; }
+  // Real (pitch) first — unless the mode is fun, where the real score is never computed: score.finish
+  // saves personal bests, and a dice night must not touch them.
+  let real = null;
+  if (scoreModeNow !== "fun") {
+    // First judge the notes still inside their grace window (M9), silently: the card is about
+    // to cover the stage, so a last chip would only flash underneath it.
+    if (scorer && verdictFeed) {
+      quietVerdicts = true;
+      try { verdictFeed.update(Number.MAX_VALUE); }
+      catch (e) { console.error("Could not judge the last notes:", e); }
+      finally { quietVerdicts = false; }
+    }
+    // `difficulty` comes from the scorer (its finish()); the tallies are merged in for the card.
+    real = score.finish(scorer, current, currentBy);
+    if (real && verdictFeed) real.verdicts = verdictFeed.tally();
   }
-  // `difficulty` comes from the scorer (its finish()); the tallies are merged in for the card.
-  const res = score.finish(scorer, current, currentBy);
-  if (res && verdictFeed) res.verdicts = verdictFeed.tally();
+  // real → the real result or none; fun → dice; auto → real when it can, dice otherwise (fun-score.js).
+  const which = resolveScoreMode(scoreModeNow, { real });
+  const res = which === "real" ? real : which === "fun" ? finishFun() : null;
+  if (res) res.comment = commentFor(res);                   // the words under the score (S3)
   logRanking(res);                                          // one leaderboard row (M6) — needs current too
   loudnessEnd(current);                                     // M10: learn its loudness — needs current too
   score.resetLineBonus();
   return res;
+}
+
+// Scoring modes (S3): read once per pick (playback.js onPick → here), for every song kind.
+function startSongScoring() {
+  scoreModeNow = scoreModeOf(settings.get("score.mode"));
+  funDifficulty = settings.get("score.difficulty");
+  funPart = scoreModeNow === "real" ? null : createParticipation();
+}
+
+// The fun result for the song that just ended: the dice, with how much was sung when the mic was on
+// (null when it never was). randomness / jackpot / floor are read now; bad values fall back inside
+// funScore. score.finishFun returns null when scoring is off.
+function finishFun() {
+  if (!current) return null;
+  try {
+    const songSec = Number(media && media.duration) || 0;
+    const fun = funScore({
+      difficulty: funDifficulty,
+      randomness: settings.get("score.randomness"),
+      participation: funPart ? funPart.share(songSec) : null,
+      jackpot: settings.get("score.jackpot"),
+      floor: settings.get("score.floor"),
+    });
+    return score.finishFun(fun, current, currentBy);
+  } catch (e) {
+    console.error("Could not roll the fun score:", e);
+    return null;
+  }
+}
+
+// The comment under the score, dealt from the app's deck: score.commentLang × score.trashTalk, read at
+// each card, so a toggle changes the next card. A failure falls back to the band's own label.
+function commentFor(res) {
+  try {
+    return commentDeck.next(langOf(settings.get("score.commentLang")), toneOf(settings.get("score.trashTalk")),
+      tierFor(res.score, { jackpot: res.jackpot === true }));
+  } catch (e) {
+    console.error("Could not pick the score comment:", e);
+    return "";
+  }
 }
 
 // A missing or unreadable local file used to hang the night: the media element reports an
@@ -2336,6 +2399,10 @@ function tick() {
       publishCurrentSong();
     }
 
+    // Fun scoring (S3) measures how much was sung on EVERY song kind, with the mic on. Mic off costs
+    // nothing new: funOn needs mic.enabled.
+    const funOn = funPart !== null && mic.enabled && settings.get("score.enabled");
+
     // MIDI-only stage work: pitch guide, chords, mixer, scoring, auto-tune (needs note data).
     if (isMidi) {
       const offset = (settings.get("lyrics.offsetMs") || 0) / 1000;
@@ -2349,8 +2416,10 @@ function tick() {
       // reads the cached value, so we can query it every frame.
       const guideOn = settings.get("guide.enabled");
       const autotuneOn = mic.enabled && settings.get("mic.autotune.enabled");
-      const scoringOn = mic.enabled && settings.get("score.enabled") && !!scorer;
-      const wantDetect = mic.enabled && (autotuneOn || scoringOn ||
+      // In fun mode the real score stays out of sight (no live number, chips or phone ★): the dice are
+      // a surprise at the end, and a live 72 under a final 91 would contradict itself.
+      const scoringOn = mic.enabled && settings.get("score.enabled") && !!scorer && scoreModeNow !== "fun";
+      const wantDetect = mic.enabled && (autotuneOn || scoringOn || funOn ||
         (guideOn && (settings.get("guide.showMic") || settings.get("guide.scoring"))));
       const micMidi = wantDetect ? mic.getPitchMidi() : null;
 
@@ -2360,6 +2429,7 @@ function tick() {
       // was sung against the melody at gt − lat, so that is where the scorer and the verdict
       // judge read it. 0 = the pre-M9 behaviour exactly.
       const lat = micLatencySec();
+      if (funOn) funPart.addFrame(gt - lat, micMidi != null, inLineAt(lyrics.lines, gt - lat));
       if (scoringOn) {
         scorer.addFrame(gt - lat, micMidi);
         if (verdictFeed) verdictFeed.update(gt - lat);   // onVerdict → score.showVerdict
@@ -2395,6 +2465,12 @@ function tick() {
       } else if (mic.autotuneActive) {
         mic.clearAutotune();
       }
+    } else if (funOn) {
+      // Audio, video and YouTube songs: fun scoring only needs "was anyone singing?". An audio song
+      // has sidecar lyric lines (timed like MIDI, offset included); video and YouTube have none.
+      const lat = micLatencySec();
+      const ft = (isAudioFile ? t + (settings.get("lyrics.offsetMs") || 0) / 1000 : t) - lat;
+      funPart.addFrame(ft, mic.getPitchMidi() != null, isAudioFile ? inLineAt(lyrics.lines, ft) : null);
     }
 
     if (seekBar) seekBar.show(t, d);   // the width when it changed; the slider's aria about once a second

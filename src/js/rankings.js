@@ -15,7 +15,9 @@
  *   score      — a finite number 0–100 (rounded to an integer when stored);
  *   difficulty — "easy" | "normal" | "hard" | "pro" ("normal" until M9, "pro" since scoring modes S2;
  *                anything else → "normal");
- *   at         — ms since the epoch (finite; else the injected clock's now).
+ *   at         — ms since the epoch (finite; else the injected clock's now);
+ *   mode       — "real" | "fun" (scoring modes S3; a row without it is "real", anything else → "real").
+ *                topRankings shows one mode at a time, "real" by default, so dice never sit above singing.
  *
  * Normalisation details (lane B):
  *   - Lengths count code points, not UTF-16 units, so a cap never splits an emoji in half.
@@ -70,6 +72,7 @@ function normalize(e, fallbackAt) {
     score: Math.round(Math.min(100, Math.max(0, raw))),
     difficulty: DIFFICULTIES.includes(e.difficulty) ? e.difficulty : "normal",
     at: typeof e.at === "number" && Number.isFinite(e.at) ? e.at : fallbackAt,
+    mode: e.mode === "fun" ? "fun" : "real",
   };
 }
 
@@ -119,11 +122,13 @@ export function addRanking(list, entry, max = RANKINGS_MAX) {
  * player's (exact match after trim) and/or one difficulty's.
  * ("" = no filter; a bad `limit` means the default 50; the rows are copies.)
  */
-export function topRankings(list, { player = "", difficulty = "", limit = TOP_LIMIT } = {}) {
+export function topRankings(list, { player = "", difficulty = "", mode = "real", limit = TOP_LIMIT } = {}) {
   const who = asText(player).trim();
   const diff = asText(difficulty);
+  const m = asText(mode);   // "" = both modes
   const n = typeof limit === "number" && limit >= 0 ? Math.floor(limit) : TOP_LIMIT;
-  const rows = clean(list).filter((e) => (!who || e.player === who) && (!diff || e.difficulty === diff));
+  const rows = clean(list).filter((e) => (!who || e.player === who) && (!diff || e.difficulty === diff)
+    && (!m || e.mode === m));
   return ranked(rows).slice(0, n);
 }
 

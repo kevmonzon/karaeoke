@@ -40,7 +40,7 @@ const throwingStorage = () => ({
 /** A full, valid entry; override any field. */
 const e = (over = {}) => ({
   player: "Rae", songId: "midi:1", song: "Tahan", artist: "Bryan Chong",
-  score: 80, difficulty: "normal", at: 1000, ...over,
+  score: 80, difficulty: "normal", at: 1000, mode: "real", ...over,   // mode: scoring modes S3
 });
 
 const stored = (s) => JSON.parse(s._map.get(RANKINGS_KEY));
@@ -56,7 +56,7 @@ test("addRanking: add appends to a copy, in canonical form", () => {
   assert.notEqual(two, one);
   assert.equal(one.length, 1);
   assert.deepEqual(Object.keys(two[0]).sort(),
-    ["artist", "at", "difficulty", "player", "score", "song", "songId"]);
+    ["artist", "at", "difficulty", "mode", "player", "score", "song", "songId"]);
   assert.deepEqual(addRanking(null, e()), [e()], "a non-array list reads as empty");
 });
 
