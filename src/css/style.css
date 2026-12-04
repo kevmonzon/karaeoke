@@ -434,10 +434,12 @@ input[type=range] { width: calc(160 / 16 * var(--u)); accent-color: var(--accent
   font-variant-numeric: tabular-nums; letter-spacing: -.03em; color: var(--brand);
 }
 .sc-band { font-size: clamp(calc(20 / 16 * var(--u)), calc(3.4vw * var(--scale)), calc(40 / 16 * var(--u))); font-weight: 700; }
-.sc-band.excellent { color: var(--gold); }
+/* --sung is the theme-aware gold (amber in light, --gold in dark): bright --gold text was pale on the light
+   theme's card (seen in the browser, 2026-12-04). */
+.sc-band.excellent { color: var(--sung); }
 .sc-band.good { color: var(--brand-2); }
 .sc-singer { margin-top: calc(6 / 16 * var(--u)); color: var(--accent); font-weight: 700; font-size: clamp(calc(16 / 16 * var(--u)), calc(2.2vw * var(--scale)), calc(26 / 16 * var(--u))); }
-.sc-best { margin-top: calc(4 / 16 * var(--u)); color: var(--gold); font-weight: 700; font-size: clamp(calc(13 / 16 * var(--u)), calc(1.6vw * var(--scale)), calc(18 / 16 * var(--u))); }
+.sc-best { margin-top: calc(4 / 16 * var(--u)); color: var(--sung); font-weight: 700; font-size: clamp(calc(13 / 16 * var(--u)), calc(1.6vw * var(--scale)), calc(18 / 16 * var(--u))); }
 .sc-song:empty, .sc-singer:empty, .sc-best:empty { display: none; }
 /* The score pops in rather than fading — it should land like a verdict. */
 @media (prefers-reduced-motion: no-preference) {
@@ -454,7 +456,7 @@ input[type=range] { width: calc(160 / 16 * var(--u)); accent-color: var(--accent
   opacity: 0; pointer-events: none; transition: opacity var(--dur-base) var(--ease);
 }
 .line-bonus.show { opacity: 1; }
-.line-bonus.perfect { color: var(--gold); border-color: color-mix(in srgb, var(--gold) 55%, transparent); }
+.line-bonus.perfect { color: var(--sung); border-color: color-mix(in srgb, var(--gold) 55%, transparent); }
 .line-bonus.great { color: var(--brand-2); border-color: color-mix(in srgb, var(--brand-2) 55%, transparent); }
 .line-bonus.miss { color: var(--text-muted); }
 

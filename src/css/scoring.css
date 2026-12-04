@@ -128,6 +128,28 @@ body.guide-on.chords-on:not(.video-mode):not(.youtube-mode):not(.audio-mode) .ve
 }
 @keyframes sc-jackpot { from { scale: 1; } to { scale: 1.12; } }
 
+/* A landscape phone (the app's one definition: landscape and under 500 px tall): the 50vh card is about
+   195 px, too short for the number and its lines — the song line and the 🎲 tag were cut off (seen in the
+   browser, 2026-12-04). There the card is pinned to the screen from just under the top to just above the
+   footer (`--foot-h`, which app.js publishes), clear of an open panel (`--panel-pad`, as the stage uses),
+   packs tighter, and caps the number to a share of the height (the tallies and jackpot rules below cap
+   it further). Centred in the lyric area instead, a taller card ran under the footer and off the screen.
+   Fixed is the viewport here: no ancestor of the card has a transform or filter (#stage is fixed). */
+@media (orientation: landscape) and (max-height: 499px) {
+  .score-card {
+    position: fixed; top: 8px; bottom: calc(var(--foot-h, 0px) + 8px); height: auto; transform: none;
+    left: calc(16 / 16 * var(--u)); right: calc(16 / 16 * var(--u));
+    padding: calc(10 / 16 * var(--u)); gap: calc(2 / 16 * var(--u));
+  }
+  body[data-panel="right"] .score-card { right: calc(var(--panel-pad, 0px) + 16 / 16 * var(--u)); }
+  /* The status toast (overlays.css) sits at the top centre — over the number on this taller card. While a
+     card is up it moves to the bottom, over the footer. An engine without :has() keeps the overlap. */
+  body:has(.score-card.show) .ov-toast { top: auto; bottom: 8px; }
+  .score-card .sc-score {
+    font-size: min(clamp(calc(72 / 16 * var(--u)), calc(18vw * var(--scale)), calc(220 / 16 * var(--u))), 26vh);
+  }
+}
+
 /* The card is 50vh tall with overflow hidden, and the hero number alone can take most of it.
    With the tallies on it, cap the number to the viewport height so the song line and the last
    rows stay inside the card's padding (same clamp as style.css's .sc-score, plus the cap). */

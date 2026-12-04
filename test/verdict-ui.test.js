@@ -701,3 +701,19 @@ test("a floored score is a new best only when the honest number beats the stored
   assert.equal(sp.best("midi:1"), 50, "the shown number is what is stored");
   assert.equal(at(90, undefined).isBest, true, "a result without rawScore compares its score");
 });
+
+test("landscape phones and the light theme (S10, seen in a browser): the card fits between the top and the footer", () => {
+  const css = readFileSync(new URL("../src/css/scoring.css", import.meta.url), "utf8");
+  const at = css.indexOf("@media (orientation: landscape) and (max-height: 499px) {");
+  assert.ok(at > 0, "the app's landscape-phone query");
+  const block = css.slice(at, css.indexOf("\n}\n", at));
+  assert.match(block, /\.score-card \{[^}]*position: fixed; top: 8px; bottom: calc\(var\(--foot-h, 0px\) \+ 8px\); height: auto; transform: none;/);
+  assert.match(block, /body\[data-panel="right"\] \.score-card \{ right: calc\(var\(--panel-pad, 0px\)/);
+  assert.match(block, /\.score-card \.sc-score \{\s*font-size: min\(clamp\([^;]+\), 26vh\);/);
+  assert.match(block, /body:has\(\.score-card\.show\) \.ov-toast \{ top: auto; bottom: 8px; \}/);
+  const style = readFileSync(new URL("../src/css/style.css", import.meta.url), "utf8");
+  // Gold TEXT is the theme-aware --sung (amber in light); bright --gold text was pale on the light card.
+  assert.match(style, /\.sc-band\.excellent \{ color: var\(--sung\); \}/);
+  assert.match(style, /\.sc-best \{[^}]*color: var\(--sung\);/);
+  assert.match(style, /\.line-bonus\.perfect \{ color: var\(--sung\);/);
+});
