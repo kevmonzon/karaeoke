@@ -384,11 +384,30 @@ pick any colour, or one of the eight swatches below it (the only way with a game
   pitch drawn over it when the mic is on.
 - **Score** (MIDI songs, mic on): every note gets **PERFECT**, **EXCELLENT**, **GREAT**, **GOOD**
   or **MISS**. A score card at the end shows the number, the tallies and your personal best, and
-  each scored song adds a row to **Songs → Rankings**. Difficulty is Easy, Normal or Hard and
-  applies from the next song.
+  each scored song adds a row to **Songs → Rankings**. Difficulty is Easy, Normal, Hard or **Pro**
+  and applies from the next song.
 - Scoring is forgiving on purpose: the right note an octave away counts, credit tapers off instead
-  of pass/fail, silence costs nothing, and the longest notes count double.
-- Audio, video and YouTube songs have no note data, so they have no pitch guide, score or chords.
+  of pass/fail, silence costs nothing, and the longest notes count double. **Pro** is the strict
+  one: each note earns its verdict's points (PERFECT 100 … MISS 0) with no curve, so the number
+  always agrees with the tallies.
+- **The lowest score shown is 50**, in every mode — a rough night still gets a score worth
+  laughing about.
+- **Scoring mode** (⚙ → Singing → Score → Scoring, from the next song):
+  - **Real** (the default): your pitch against the song's melody, as above — MIDI songs with the
+    mic on.
+  - **Fun**: just for fun — every song ends with a dice score, MIDI, audio, video and YouTube, mic
+    on or off. With the mic on, singing more scores higher; **Randomness** (0–100 %) sets how much
+    is luck, and Difficulty how generous the dice are. 100 only comes as a rare **JACKPOT** (a gold
+    card; **Jackpot chance** 0–10 %). The card says **🎲 Fun** — turn **Mark fun scores with 🎲**
+    off and let the room argue whether the number is real.
+  - **Auto**: real when the song can be scored, fun otherwise, so every song gets a card.
+  - Fun scores never set a personal best, and **Songs → Rankings** keeps them apart: **Real** and
+    **Fun 🎲** chips appear once a fun score exists, with Real shown first.
+- **The line under the score** varies, in **English** or **Filipino (Taglish)**, and **family
+  friendly** (the default) or **trash talk** — which roasts the singing, never the singer. The
+  number **counts up** to the score (turn it off with Count up the score; reduced motion skips it).
+- Audio, video and YouTube songs have no note data, so they have no pitch guide, real score or
+  chords; in Fun or Auto mode they still get a fun score.
 
 ### Sound
 
@@ -591,7 +610,7 @@ Typing "reset" or "erase" in the search box finds the reset and erase buttons. D
 | 🎵 **Music → Chords** | Show chord lane (*off*) · Simplify (*off*) |
 | 🎙️ **Singing → Microphone & voice** | Enable microphone · Mic volume (0–150 %, *90 %*) · Echo cancellation (*on*) · Noise suppression (*on*) · Auto gain (*off*) · High-pass (*on*) · Noise gate (*on*) · Gate threshold (−70 to −20 dB, *−50*) · Mic latency (0–500 ms, *100*) + Calibrate… · Echo / Reverb / Chorus (*off*) with their mix · Pitch shift (*off*, ±12) · Auto-tune (*off*) · Strength (*100 %*) · Snap to (*Melody guide* / Key and scale / Chromatic) · Key (*Auto*) · Scale (*Major* / Minor / Pentatonic / Chromatic) |
 | 🎙️ **Singing → Pitch guide** | Show pitch guide (*on*) · Look-ahead (2–10 s, *5 s*) · Band height · Melody channel (*auto* or 1–16) · Overlay my pitch (*on*) · Soft pitch trail (*on*) · Live score on the guide (*on*) |
-| 🎙️ **Singing → Score** | Score my singing (*on*) · Score card when a song ends (*on*) · Golden notes count double (*on*) · Feedback while singing (*Per note* / Per line / Both / Off) · Difficulty (Easy / *Normal* / Hard) · Keep rankings (*on*) · Host singer name (*Host*) |
+| 🎙️ **Singing → Score** | Score my singing (*on*) · Scoring (*Real* / Fun / Auto) · Score card when a song ends (*on*) · Golden notes count double (*on*) · Feedback while singing (*Per note* / Per line / Both / Off) · Difficulty (Easy / *Normal* / Hard / Pro) · Randomness (0–100 %, *50 %*, Fun and Auto) · Jackpot chance (0–10 %, *3 %*, Fun and Auto) · Mark fun scores with 🎲 (*on*, Fun and Auto) · Trash-talk comments (*off*) · Comment language (*English* / Filipino (Taglish)) · Count up the score (*on*) · Keep rankings (*on*) · Host singer name (*Host*) |
 | 🔎 **Songs & search → Search** | Also show close matches (*on*) · Enter in search (*reserve while singing, play when idle* / Always reserve / Always play now) · Number keys open the song search (*on*) · Clear an untouched number after (3–30 s, *8 s*) |
 | 🔎 **Songs & search → YouTube search** | Enabled (*on*) · Query YouTube when local has fewer than (1–10 hits, or always; *2*) · Debounce (0.5–10 s, *3 s*) · Max results (5–40, *20*) · Append keyword (*karaoke*) |
 | 📱 **Phones & party → Remote** | Enabled (*on*) · QR on the stage (*When idle* / Always / Never) · URL override (*blank = automatic*) · Instant updates (*on*) · Guests can play a song now (*off*) · Guests can jump the queue (*on*) |

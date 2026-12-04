@@ -96,14 +96,19 @@ body.guide-on.chords-on:not(.video-mode):not(.youtube-mode):not(.audio-mode) .ve
 
 /* ---- Scoring modes S5: the comment, the jackpot ------------------------------------------- */
 /* The comment under the score (a dealt line, up to ~60 characters): two lines at most, wrapped
-   evenly, so the hero number above it never has to shrink for it. */
+   evenly, so the hero number above it never has to shrink for it. `flex: none` is load-bearing: the
+   card is a fixed-height flex column, and `overflow: hidden` (which the clamp needs) drops a flex
+   item's automatic minimum height to 0 — without it the column squeezed the line to a sliver
+   whenever the tallies made the card tight (seen in the browser, 2026-12-04). */
 .sc-band {
-  max-width: 100%; text-wrap: balance; overflow-wrap: anywhere;
+  flex: none; max-width: 100%; text-wrap: balance; overflow-wrap: anywhere;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
 }
-/* A fun 100: "JACKPOT!" over a gold number, on a gold card. */
+/* A fun 100: "JACKPOT!" over a gold number, on a gold card. The text is --sung, the theme-aware gold:
+   --gold in dark, a darker amber in light (bright gold text on a pale gold card was unreadable in the
+   light theme — seen in the browser, 2026-12-04). The card tint stays --gold. */
 .sc-jackpot {
-  color: var(--gold); font-weight: 900; letter-spacing: .12em; line-height: 1.1;
+  color: var(--sung); font-weight: 900; letter-spacing: .12em; line-height: 1.1;
   font-size: clamp(calc(18 / 16 * var(--u)), calc(3vw * var(--scale)), calc(36 / 16 * var(--u)));
   text-shadow: 0 0 calc(12 / 16 * var(--u)) color-mix(in srgb, var(--gold) 60%, transparent);
 }
@@ -112,7 +117,12 @@ body.guide-on.chords-on:not(.video-mode):not(.youtube-mode):not(.audio-mode) .ve
   background: color-mix(in srgb, var(--gold) 16%, var(--surface-0));
   box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--gold) 70%, transparent);
 }
-.score-card.jackpot .sc-score { color: var(--gold); }
+/* The JACKPOT! line costs a row of the 50vh card: cap the number to the viewport height, as the tallies
+   rule below does, or the song line and the tag are pushed out of the card (seen at 1280×713). */
+.score-card.jackpot .sc-score {
+  color: var(--sung);
+  font-size: min(clamp(calc(72 / 16 * var(--u)), calc(18vw * var(--scale)), calc(220 / 16 * var(--u))), 20vh);
+}
 @media (prefers-reduced-motion: no-preference) {
   .score-card.show.jackpot .sc-jackpot { animation: sc-jackpot 600ms var(--ease) 4 alternate; }
 }

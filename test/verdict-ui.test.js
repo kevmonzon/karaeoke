@@ -632,8 +632,16 @@ test("markup + CSS: #sc-jackpot starts hidden above the number; the comment wrap
   const css = readFileSync(new URL("../src/css/scoring.css", import.meta.url), "utf8");
   const band = css.slice(css.indexOf(".sc-band {"), css.indexOf("}", css.indexOf(".sc-band {")));
   assert.match(band, /-webkit-line-clamp: 2;/);
+  assert.match(band, /flex: none;/, "overflow:hidden in the card's flex column would let it shrink to a sliver");
   assert.match(band, /text-wrap: balance;/);
   assert.match(css, /\.sc-jackpot\[hidden\] \{ display: none; \}/);
+  // Seen in the browser (S6): the gold must be the theme-aware one (amber in light), and the JACKPOT!
+  // line's row must come out of the number's height or the song line and the tag leave the card.
+  const jpRule = css.slice(css.indexOf(".sc-jackpot {"), css.indexOf("}", css.indexOf(".sc-jackpot {")));
+  assert.match(jpRule, /color: var\(--sung\);/);
+  const jpScore = css.slice(css.indexOf(".score-card.jackpot .sc-score {"), css.indexOf("}", css.indexOf(".score-card.jackpot .sc-score {")));
+  assert.match(jpScore, /color: var\(--sung\);/);
+  assert.match(jpScore, /font-size: min\(clamp\([^;]+\), 20vh\);/);
   assert.match(css, /@media \(prefers-reduced-motion: no-preference\) \{\n  \.score-card\.show\.jackpot \.sc-jackpot \{ animation:/);
 });
 
