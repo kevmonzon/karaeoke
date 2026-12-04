@@ -42,6 +42,9 @@ class El {
     };
   }
   has(c) { return this.classList.contains(c); }
+  setAttribute(k, v) { (this.attrs ||= {})[k] = String(v); }
+  getAttribute(k) { return this.attrs && k in this.attrs ? this.attrs[k] : null; }
+  removeAttribute(k) { if (this.attrs) delete this.attrs[k]; }
   get textContent() { return this.ownText + this.children.map((c) => c.textContent).join(""); }
   set textContent(v) { this.detachAll(); this.ownText = String(v); }
   set innerHTML(_) { this.doc.htmlWrites++; throw new Error("innerHTML must not be used"); }
@@ -489,10 +492,6 @@ test("finish marks a real result; finishFun shapes the dice for the card and nev
 
 // --- scoring modes S5: the fun card, the jackpot, the count-up ------------------------------------
 
-// The fake grows attributes for these tests (aria-busy on the card).
-El.prototype.setAttribute = function (k, v) { (this.attrs ||= {})[k] = String(v); };
-El.prototype.getAttribute = function (k) { return this.attrs && k in this.attrs ? this.attrs[k] : null; };
-El.prototype.removeAttribute = function (k) { if (this.attrs) delete this.attrs[k]; };
 
 /** A card wired to a hand-cranked frame queue and clock. */
 function s5(over = {}, { reduced = false, withRaf = true } = {}) {

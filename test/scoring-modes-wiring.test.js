@@ -17,15 +17,18 @@ import { Scorer } from "../src/js/scoring.js";
 import { inLineAt, lineEndAt, floorOf, SCORE_FLOOR, LINE_MIN_SEC, LINE_MAX_SEC } from "../src/js/fun-score.js";
 import { addRanking, topRankings, createRankings } from "../src/js/rankings.js";
 
-const app = readFileSync(new URL("../src/js/app.js", import.meta.url), "utf8");
+const raw = readFileSync(new URL("../src/js/app.js", import.meta.url), "utf8");
+/** app.js with every run of whitespace as one space, so the pins survive a reformat (S9). */
+const flat = (text) => text.replace(/\s+/g, " ");
+const app = flat(raw);
 
-/** The text of a top-level `function name(` … up to its closing brace at column 0. */
+/** The text of a top-level `function name(` … up to its closing brace at column 0, flattened. */
 function body(name) {
-  const at = app.search(new RegExp(`\\n(?:async )?function ${name}\\(`));
+  const at = raw.search(new RegExp(`\\n(?:async )?function ${name}\\(`));
   assert.ok(at >= 0, `${name} is defined`);
-  const end = app.indexOf("\n}\n", at);
+  const end = raw.indexOf("\n}\n", at);
   assert.ok(end > at, `${name} ends`);
-  return app.slice(at, end);
+  return flat(raw.slice(at, end));
 }
 
 // --- the floor (F9a) ----------------------------------------------------------------------------
@@ -163,14 +166,11 @@ test("app.js: participation is fed on every song kind, only with the mic on", ()
   assert.match(app, /\} else if \(funOn\) \{[\s\S]{0,400}funPart\.addFrame\(ft, mic\.getPitchMidi\(\) != null, isAudioFile \? inLineAt\(lyrics\.lines, ft\) : null\);/);
 });
 
-test("app.js: the end of a song picks real / fun / none, deals the comment, and ranks it by mode", () => {
+test("app.js: the end of a song is closeOutScore's decision (tested by behaviour in fun-score.test.js), then ranked by mode", () => {
   const fin = body("finishScoring");
-  const realAt = fin.indexOf("real = score.finish(scorer, current, currentBy);");
-  assert.ok(realAt > 0 && fin.lastIndexOf('if (scoreModeNow !== "fun") {', realAt) >= 0, "the real score (and its best) only outside fun mode");
-  assert.match(fin, /const which = resolveScoreMode\(scoreModeNow, \{ real \}\);/);
-  assert.match(fin, /const res = which === "real" \? real : which === "fun" \? finishFun\(\) : null;/);
-  const commentAt = fin.indexOf("if (res) res.comment = commentFor(res);");
-  assert.ok(commentAt > 0 && commentAt < fin.indexOf("logRanking(res);"), "the comment is dealt before the row is written");
+  const close = fin.indexOf("const res = closeOutScore(scoreModeNow, { finishReal: finishRealScore, finishFun, comment: commentFor });");
+  assert.ok(close > 0 && close < fin.indexOf("logRanking(res);"), "decided (with its comment) before the row is written");
+  assert.match(body("finishRealScore"), /const real = score\.finish\(scorer, current, currentBy\);/);
   assert.match(body("commentFor"), /commentDeck\.next\(langOf\(settings\.get\("score\.commentLang"\)\), toneOf\(settings\.get\("score\.trashTalk"\)\),\s+tierFor\(res\.score, \{ jackpot: res\.jackpot === true \}\)\)/);
   assert.match(body("logRanking"), /mode: res\.mode === "fun" \? "fun" : "real",/);
   const fun = body("finishFun");

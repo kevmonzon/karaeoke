@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 
 import {
   SCORE_FLOOR, FUN_TOP, JACKPOT_SCORE, FUN_LEVELS, SCORE_MODES, DEFAULT_RANDOMNESS, DEFAULT_JACKPOT,
-  percentOf, floorOf, funLevelName, scoreModeOf, resolveScoreMode,
+  percentOf, floorOf, funLevelName, scoreModeOf, resolveScoreMode, closeOutScore,
   mulberry32, newSeed, funScore, createParticipation,
 } from "../src/js/fun-score.js";
 import { MAX_FRAME_SEC } from "../src/js/scoring.js";
@@ -244,4 +244,54 @@ test("funScore (S8): overshoots are reflected, not piled on 99 or on the floor",
   assert.ok(share({ difficulty: "easy", randomness: 100 }, 99) < 0.08);
   assert.ok(share({ difficulty: "easy", randomness: 100 }, 82) < 0.08);
   assert.ok(share({ difficulty: "normal", randomness: 100 }, 99) < 0.05);
+});
+
+// --- closing out a song (S9: app.js finishScoring's decision, tested by behaviour) ---------------
+
+/** The three actions, recording what was called. */
+function actions({ real = null, fun = { score: 88, mode: "fun" } } = {}) {
+  const calls = [];
+  return {
+    calls,
+    finishReal: () => { calls.push("real"); return real; },
+    finishFun: () => { calls.push("fun"); return fun; },
+    comment: (res) => { calls.push(`comment:${res.score}`); return `line for ${res.score}`; },
+  };
+}
+
+test("closeOutScore: fun mode never computes the real score — personal bests stay real singing only", () => {
+  const a = actions({ real: { score: 97, mode: "real" } });
+  const res = closeOutScore("fun", a);
+  assert.deepEqual(a.calls, ["fun", "comment:88"]);
+  assert.equal(res.mode, "fun");
+  assert.equal(res.comment, "line for 88");
+});
+
+test("closeOutScore: real mode — the real result, or nothing (no dice, no comment)", () => {
+  const a = actions({ real: { score: 90, mode: "real" } });
+  assert.equal(closeOutScore("real", a).score, 90);
+  assert.deepEqual(a.calls, ["real", "comment:90"]);
+  const none = actions({ real: null });
+  assert.equal(closeOutScore("real", none), null);
+  assert.deepEqual(none.calls, ["real"]);
+});
+
+test("closeOutScore: auto — real when the song could be scored, dice when it could not", () => {
+  const scored = actions({ real: { score: 72, mode: "real" } });
+  assert.equal(closeOutScore("auto", scored).score, 72);
+  assert.deepEqual(scored.calls, ["real", "comment:72"]);
+  const unscored = actions({ real: null });
+  const res = closeOutScore("auto", unscored);
+  assert.equal(res.mode, "fun");
+  assert.deepEqual(unscored.calls, ["real", "fun", "comment:88"]);
+});
+
+test("closeOutScore: an unknown mode is real; scoring off (no fun result) is no card", () => {
+  const a = actions({ real: null });
+  assert.equal(closeOutScore("__proto__", a), null);
+  assert.deepEqual(a.calls, ["real"]);
+  const off = actions({ real: null, fun: null });
+  assert.equal(closeOutScore("fun", off), null);
+  assert.deepEqual(off.calls, ["fun"], "no result: no comment");
+  assert.equal(closeOutScore("fun", {}), null, "no actions: no card, no throw");
 });

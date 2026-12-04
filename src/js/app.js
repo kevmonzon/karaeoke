@@ -45,7 +45,7 @@ import { createPlayCounter } from "./play-counts.js";
 import { reportUnplayable, readFailureIsFile, mediaFailureIsFile } from "./unplayable.js";
 import { Scorer } from "./scoring.js";
 import { createVerdictFeed } from "./verdicts.js";
-import { createParticipation, funScore, scoreModeOf, resolveScoreMode, floorOf, inLineAt } from "./fun-score.js";
+import { createParticipation, funScore, scoreModeOf, closeOutScore, floorOf, inLineAt } from "./fun-score.js";
 import { createCommentDeck, toneOf, langOf, tierFor } from "./score-comments.js";
 import { createLibraryWiring } from "./library-wiring.js";
 import { createSettingsUI } from "./settings-ui.js";
@@ -2280,30 +2280,30 @@ async function playMidi(song, gen = playback.playGen) {
 // drops the singer (currentBy) the card needs: the card's result, or null. `current` is still the
 // ended song here.
 function finishScoring() {
-  // Real (pitch) first — unless the mode is fun, where the real score is never computed: score.finish
-  // saves personal bests, and a dice night must not touch them.
-  let real = null;
-  if (scoreModeNow !== "fun") {
-    // First judge the notes still inside their grace window (M9), silently: the card is about
-    // to cover the stage, so a last chip would only flash underneath it.
-    if (scorer && verdictFeed) {
-      quietVerdicts = true;
-      try { verdictFeed.update(Number.MAX_VALUE); }
-      catch (e) { console.error("Could not judge the last notes:", e); }
-      finally { quietVerdicts = false; }
-    }
-    // `difficulty` comes from the scorer (its finish()); the tallies are merged in for the card.
-    real = score.finish(scorer, current, currentBy);
-    if (real && verdictFeed) real.verdicts = verdictFeed.tally();
-  }
-  // real → the real result or none; fun → dice; auto → real when it can, dice otherwise (fun-score.js).
-  const which = resolveScoreMode(scoreModeNow, { real });
-  const res = which === "real" ? real : which === "fun" ? finishFun() : null;
-  if (res) res.comment = commentFor(res);                   // the words under the score (S3)
+  // The decision is closeOutScore's (fun-score.js, tested there): the real score only outside fun mode
+  // (score.finish saves personal bests, and a dice night must not touch them), then real / dice / none
+  // by the mode, then the words under the score.
+  const res = closeOutScore(scoreModeNow, { finishReal: finishRealScore, finishFun, comment: commentFor });
   logRanking(res);                                          // one leaderboard row (M6) — needs current too
   loudnessEnd(current);                                     // M10: learn its loudness — needs current too
   score.resetLineBonus();
   return res;
+}
+
+// The real (pitch) result of the song that just ended, or null. First the notes still inside their
+// grace window are judged (M9), silently: the card is about to cover the stage, so a last chip would
+// only flash underneath it. `difficulty` comes from the scorer (its finish()); the tallies are merged
+// in for the card.
+function finishRealScore() {
+  if (scorer && verdictFeed) {
+    quietVerdicts = true;
+    try { verdictFeed.update(Number.MAX_VALUE); }
+    catch (e) { console.error("Could not judge the last notes:", e); }
+    finally { quietVerdicts = false; }
+  }
+  const real = score.finish(scorer, current, currentBy);
+  if (real && verdictFeed) real.verdicts = verdictFeed.tally();
+  return real;
 }
 
 // Scoring modes (S3): read once per pick (playback.js onPick → here), for every song kind.

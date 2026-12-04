@@ -119,6 +119,25 @@ export function resolveScoreMode(setting, { real = null } = {}) {
 }
 
 /**
+ * The end of a song's scoring, as a decision (app.js finishScoring supplies the three actions):
+ *   - the real result is computed ONLY outside fun mode — `finishReal` (score.finish) saves personal
+ *     bests, and a dice night must never touch them;
+ *   - resolveScoreMode then picks the real result, `finishFun()`, or nothing;
+ *   - a result gets `comment(res)` once; no result, no comment.
+ * @param {string} mode  score.mode as read at the song's pick
+ * @param {{finishReal: () => object|null, finishFun: () => object|null, comment: (res: object) => string}} actions
+ * @returns {object|null} the card's result
+ */
+export function closeOutScore(mode, { finishReal, finishFun, comment } = {}) {
+  const m = scoreModeOf(mode);
+  const real = m === "fun" || typeof finishReal !== "function" ? null : finishReal();
+  const which = resolveScoreMode(m, { real });
+  const res = which === "real" ? real : which === "fun" && typeof finishFun === "function" ? finishFun() : null;
+  if (res && typeof comment === "function") res.comment = comment(res);
+  return res || null;
+}
+
+/**
  * mulberry32: a tiny, fast, well-mixed 32-bit generator. Returns a function giving floats in
  * [0, 1). The same seed always gives the same sequence.
  */

@@ -144,7 +144,7 @@ test("Pro: the score is exactly the time-weighted points of the verdicts the car
   }
 });
 
-test("Pro: a gradient, not a cliff — closer singing scores higher, and no curve lifts the middle", () => {
+test("Pro: steps by verdict — ≤ 10 cents PERFECT 100, 20 cents GREAT 75, past 25 cents MISS 0 — and no curve lifts the middle", () => {
   const score = (singer) => { const s = new Scorer(MELODY, { difficulty: "pro" }); sing(s, singer); return s.finish().score; };
   const cents = [0, 10, 20, 30, 60];
   const got = cents.map((c) => score((n) => n.note + c / 100));
