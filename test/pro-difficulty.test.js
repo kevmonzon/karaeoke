@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  DIFFICULTIES, difficultyOf, Scorer, judgeStats, VERDICT_POINTS, MIN_NOTE_SEC as SCORING_MIN_NOTE_SEC,
+  DIFFICULTIES, difficultyOf, Scorer, judgeStats, VERDICT_POINTS, CENTRE_LIMITS, MIN_NOTE_SEC as SCORING_MIN_NOTE_SEC,
 } from "../src/js/scoring.js";
 import { judgeNote, createVerdictFeed, MIN_NOTE_SEC, VERDICTS } from "../src/js/verdicts.js";
 import { addRanking, createRankings, DIFFICULTIES as RANK_DIFFICULTIES } from "../src/js/rankings.js";
@@ -92,7 +92,8 @@ test("Easy, Normal and Hard give exactly the scores they gave before Pro (score,
 // --- the Pro level ------------------------------------------------------------------------------
 
 test("Pro: the level's numbers, frozen, found by name, reported as pro", () => {
-  assert.deepEqual({ ...DIFFICULTIES.pro }, { perfectSemis: 0.25, zeroAtSemis: 1.5, clear: 0.75, curve: 1, points: true });
+  assert.deepEqual({ ...DIFFICULTIES.pro }, { perfectSemis: 0.25, zeroAtSemis: 1.5, clear: 0.75, curve: 1, points: true, judge: "centre" });
+  assert.deepEqual({ ...CENTRE_LIMITS }, { perfect: 0.4, excellent: 0.8, great: 1.2, good: 1.8 });
   assert.ok(Object.isFrozen(DIFFICULTIES.pro));
   assert.equal(difficultyOf("pro"), DIFFICULTIES.pro);
   const s = new Scorer(MELODY, { difficulty: "pro" });
@@ -111,19 +112,35 @@ test("Pro: a perfect singer scores 100, an octave off too", () => {
   }
 });
 
-test("Pro: the steady 40-cent singer scores 0 with every note MISS, where Hard gives 97", () => {
+test("Pro: the steady 40-cent singer — Hard says 97 with every note MISS; Pro says 50 with every note GOOD", () => {
   const hard = new Scorer(MELODY, { difficulty: "hard" });
-  sing(hard, SINGERS.flat40);
+  const hardFeed = createVerdictFeed({ scorer: hard });
+  sing(hard, SINGERS.flat40, { onFrame: (t) => hardFeed.update(t) });
+  hardFeed.update(Infinity);
   assert.equal(hard.finish().score, 97);
+  assert.equal(hardFeed.tally().miss, 12, "the mismatch Pro exists for");
   const pro = new Scorer(MELODY, { difficulty: "pro" });
   const feed = createVerdictFeed({ scorer: pro });
   sing(pro, SINGERS.flat40, { onFrame: (t) => feed.update(t) });
   feed.update(Infinity);
   const r = pro.finish();
-  assert.equal(r.raw, 0);
-  assert.equal(r.score, 0);
+  assert.equal(r.score, 50, "the number agrees with the tallies: twelve GOODs are 50 points");
   assert.equal(r.difficulty, "pro");
-  assert.deepEqual(feed.tally(), { perfect: 0, excellent: 0, great: 0, good: 0, miss: 12 });
+  assert.deepEqual(feed.tally(), { perfect: 0, excellent: 0, great: 0, good: 12, miss: 0 });
+});
+
+test("Pro (S11): vibrato is not an error — the note's centre is judged, not the swing", () => {
+  const vibrato = (depth) => (n, t) => n.note + depth * Math.sin(2 * Math.PI * 5.5 * t);
+  for (const depth of [0.3, 0.5, 0.8]) {
+    const pro = new Scorer(MELODY, { difficulty: "pro" });
+    sing(pro, vibrato(depth));
+    assert.ok(pro.finish().score >= 95, `±${depth * 100} cents: ${pro.finish().score}`);
+  }
+  // A vibrato centred 25 cents flat is judged as 25 cents flat (GREAT, every note), not by its peaks. (Not 30:
+  // that is the GREAT / GOOD limit itself, and the swing's few cents of leftover per note would decide it.)
+  const flatVib = new Scorer(MELODY, { difficulty: "pro", golden: false });
+  sing(flatVib, (n, t) => n.note - 0.25 + 0.5 * Math.sin(2 * Math.PI * 5.5 * t));
+  assert.equal(flatVib.finish().score, 75);
 });
 
 test("Pro: the score is exactly the time-weighted points of the verdicts the card shows", () => {
@@ -144,11 +161,11 @@ test("Pro: the score is exactly the time-weighted points of the verdicts the car
   }
 });
 
-test("Pro: steps by verdict — ≤ 10 cents PERFECT 100, 20 cents GREAT 75, past 25 cents MISS 0 — and no curve lifts the middle", () => {
-  const score = (singer) => { const s = new Scorer(MELODY, { difficulty: "pro" }); sing(s, singer); return s.finish().score; };
-  const cents = [0, 10, 20, 30, 60];
+test("Pro: steps by the note's centre — a gradient: ≤ 10 c 100, 20 c 90, 30 c 75, 40 c 50, past 45 c 0 — and no curve", () => {
+  const score = (singer) => { const s = new Scorer(MELODY, { difficulty: "pro" }); sing(s, singer); return s.finish().rawScore; };
+  const cents = [0, 10, 20, 30, 40, 60];
   const got = cents.map((c) => score((n) => n.note + c / 100));
-  assert.deepEqual(got, [100, 100, 75, 0, 0]);   // ≤ 10 c PERFECT, 20 c GREAT, past 25 c off pitch → MISS
+  assert.deepEqual(got, [100, 100, 90, 75, 50, 0]);   // PERFECT, PERFECT, EXCELLENT, GREAT, GOOD, MISS
   // A song half PERFECT and half MISS scores the weighted half, not a curved 70-something.
   const half = new Scorer(MELODY, { difficulty: "pro", golden: false });
   sing(half, (n, t) => (t < 9 ? n.note : n.note + 1));
@@ -203,7 +220,7 @@ test("the verdict limits sit exactly where the rule says (Pro's score depends on
     const lvl = DIFFICULTIES[d];
     return judgeStats({ len: 1, voiced: cov, on: cov * on, err: cov * err * lvl.perfectSemis }, lvl);
   };
-  for (const d of Object.keys(DIFFICULTIES)) {
+  for (const d of Object.keys(DIFFICULTIES).filter((k) => DIFFICULTIES[k].judge !== "centre")) {
     const c = DIFFICULTIES[d].clear;
     assert.equal(at(d, { err: 0.40 }), "perfect", `${d} err 0.40`);
     assert.equal(at(d, { err: 0.41 }), "excellent", `${d} err 0.41`);
@@ -226,6 +243,26 @@ test("the verdict limits sit exactly where the rule says (Pro's score depends on
   assert.equal(judgeStats({ len: 1, voiced: 1, on: 0.99, err: 0.8 * 0.25 }, strict), "great");
   assert.equal(judgeStats({ len: MIN_NOTE_SEC - 0.001, voiced: 0.1, on: 0.1, err: 0 }, DIFFICULTIES.pro), null);
   assert.equal(judgeStats({ len: MIN_NOTE_SEC, voiced: 0, on: 0, err: 0 }, DIFFICULTIES.pro), "miss");
+});
+
+test("the centre rule's limits (Pro) sit exactly where they say; time-on-pitch no longer matters there", () => {
+  const pro = DIFFICULTIES.pro;
+  // A 1 s note sung the whole time, its centre `cents` off (bias = centre · voiced). `on` / `err` are irrelevant.
+  const at = (cents, { cov = 1, on = 0, err = 9 } = {}) => judgeStats({ len: 1, voiced: cov, on: cov * on, err: cov * err, bias: cov * cents / 100 }, pro);
+  const unit = pro.perfectSemis * 100;   // cents per tolerance unit
+  const L = CENTRE_LIMITS;
+  assert.equal(at(L.perfect * unit), "perfect");
+  assert.equal(at(L.perfect * unit + 0.5), "excellent");
+  assert.equal(at(-L.excellent * unit), "excellent", "flat counts the same as sharp");
+  assert.equal(at(L.excellent * unit + 0.5), "great");
+  assert.equal(at(L.great * unit), "great");
+  assert.equal(at(L.great * unit + 0.5), "good");
+  assert.equal(at(L.good * unit), "good");
+  assert.equal(at(L.good * unit + 0.5), "miss");
+  assert.equal(at(0, { cov: 0.49 }), "great", "PERFECT and EXCELLENT need half the note sung");
+  assert.equal(at(0, { cov: 0.14 }), "miss");
+  assert.equal(judgeStats({ len: 1, voiced: 0, on: 0, err: 0, bias: 0 }, pro), "miss");
+  assert.equal(judgeStats({ len: 1, voiced: 1, on: 1, err: 0 }, pro), "perfect", "no bias recorded reads as centred");
 });
 
 // --- labels and rankings ------------------------------------------------------------------------

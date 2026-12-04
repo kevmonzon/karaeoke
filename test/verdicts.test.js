@@ -194,8 +194,8 @@ test("dt is clamped", () => {
   s.addFrame(NaN, 60);                                  // a broken clock adds nothing either
   assert.ok(Math.abs(s.noteStats(0).voiced - (MAX_FRAME_SEC + 0.05)) < 1e-9);
   // An index with no note reads as zeros.
-  assert.deepEqual(s.noteStats(5), { len: 0, voiced: 0, on: 0, err: 0 });
-  assert.deepEqual(s.noteStats(-1), { len: 0, voiced: 0, on: 0, err: 0 });
+  assert.deepEqual(s.noteStats(5), { len: 0, voiced: 0, on: 0, err: 0, bias: 0 });   // bias: S11
+  assert.deepEqual(s.noteStats(-1), { len: 0, voiced: 0, on: 0, err: 0, bias: 0 });
 });
 
 // --- the verdict rule ---------------------------------------------------------------------------

@@ -52,8 +52,8 @@ test("floor: a score under the floor shows as the floor, keeps its honest number
   assert.equal(floored.rawScore, plain.score);
   assert.equal(floored.raw, plain.raw);
   assert.equal(floored.band.tier, "meh");
-  // Pro's 40-cent singer: 0 honest, 50 shown.
-  const pro = sung("pro", -0.4, SCORE_FLOOR).finish();
+  // A Pro singer 60 cents flat on every note (each note's centre past GOOD): 0 honest, 50 shown.
+  const pro = sung("pro", -0.6, SCORE_FLOOR).finish();
   assert.deepEqual([pro.score, pro.rawScore], [SCORE_FLOOR, 0]);
 });
 

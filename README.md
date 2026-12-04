@@ -388,8 +388,10 @@ pick any colour, or one of the eight swatches below it (the only way with a game
   and applies from the next song.
 - Scoring is forgiving on purpose: the right note an octave away counts, credit tapers off instead
   of pass/fail, silence costs nothing, and the longest notes count double. **Pro** is the strict
-  one: each note earns its verdict's points (PERFECT 100 … MISS 0) with no curve, so the number
-  follows the tallies (and, like every score, is never shown below 50).
+  one: each note is judged by where its pitch centres — within 10 cents PERFECT, 20 EXCELLENT,
+  30 GREAT, 45 GOOD, else MISS — and earns that verdict's points with no curve, so the number
+  follows the tallies (and, like every score, is never shown below 50). Vibrato averages out, so
+  it never costs you; singing steadily off pitch does.
 - **The lowest score shown is 50**, in every mode — a rough night still gets a score worth
   laughing about.
 - **Scoring mode** (⚙ → Singing → Score → Scoring, from the next song):

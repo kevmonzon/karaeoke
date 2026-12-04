@@ -33,6 +33,13 @@
  * generous curve. On Hard a singer who holds every note 40 cents flat scores 97 while every
  * verdict is MISS; on Pro the number and the verdicts can never disagree. The verdict rule
  * itself (judgeStats) lives here so the Scorer can use it; verdicts.js wraps it.
+ *
+ * S11 (Rae's pick, 2026-12-04): Pro judges each note by its CENTRE — the time-weighted mean signed
+ * error over the note (`bias`) — instead of the time spent within the tolerance. Vibrato swings
+ * both ways and averages out, so it is not an error; being steadily off pitch costs points in
+ * steps (10 / 20 / 30 / 45 cents: PERFECT / EXCELLENT / GREAT / GOOD). Under the old rule a normal
+ * ±50-cent vibrato, or a typical amateur, scored the floor (a simulation through the mic's
+ * smoothing: private/2026-12-04-scoring-browser-rig/2026-12-04-pro-strictness-sim.mjs).
  */
 
 /** Full credit within this many semitones of the target. */
@@ -59,7 +66,7 @@ export const DIFFICULTIES = Object.freeze({
   easy: Object.freeze({ perfectSemis: 0.75, zeroAtSemis: 3, clear: 0.40, curve: 0.60 }),
   normal: Object.freeze({ perfectSemis: PERFECT_SEMIS, zeroAtSemis: ZERO_AT_SEMIS, clear: 0.55, curve: CURVE_EXPONENT }),
   hard: Object.freeze({ perfectSemis: 0.35, zeroAtSemis: 2, clear: 0.70, curve: 0.90 }),
-  pro: Object.freeze({ perfectSemis: 0.25, zeroAtSemis: 1.5, clear: 0.75, curve: 1, points: true }),
+  pro: Object.freeze({ perfectSemis: 0.25, zeroAtSemis: 1.5, clear: 0.75, curve: 1, points: true, judge: "centre" }),
 });
 
 /** Notes shorter than this are scored (on credit levels) but never judged or shown. */
@@ -88,15 +95,23 @@ export function difficultyOf(name) {
 
 const finite = (v) => (Number.isFinite(v) ? v : 0);
 
+/** The centre rule's limits (`judge: "centre"`, Pro): |mean signed error| / perfectSemis. */
+export const CENTRE_LIMITS = Object.freeze({ perfect: 0.4, excellent: 0.8, great: 1.2, good: 1.8 });
+
 /**
  * The verdict rule (verdicts.js judgeNote is this with a difficulty NAME resolved first). From a
- * note's time-weighted stats { len, voiced, on, err } and a RESOLVED level { perfectSemis, clear }:
+ * note's time-weighted stats { len, voiced, on, err, bias } and a RESOLVED level { perfectSemis, clear }:
  *   cov = voiced / len   on = on-pitch time / voiced   err = (err / voiced) / perfectSemis
  *   MISS       cov < 0.15  or  on < clear          (voiced 0 → MISS)
  *   PERFECT    cov ≥ 0.5, on ≥ 0.90, err ≤ 0.40
  *   EXCELLENT  cov ≥ 0.5, on ≥ 0.80, err ≤ 0.70
  *   GREAT      on ≥ min(0.99, clear + 0.20)
  *   GOOD       otherwise (cleared)
+ * A level with `judge: "centre"` (Pro) judges the note's CENTRE instead — c = |bias / voiced| /
+ * perfectSemis, the mean signed error in tolerance units (vibrato averages out):
+ *   MISS       cov < 0.15  or  c > 1.8            (voiced 0 → MISS)
+ *   PERFECT    cov ≥ 0.5, c ≤ 0.4     EXCELLENT  cov ≥ 0.5, c ≤ 0.8
+ *   GREAT      c ≤ 1.2                GOOD       c ≤ 1.8
  * null when there are no stats or the note is shorter than MIN_NOTE_SEC. Every comparison allows
  * VERDICT_EPS of float slack, so a share that lands exactly on a threshold gets the better verdict
  * (0.7 + 0.2 is 0.8999999999999999 in floating point; "hard" must still reach GREAT at 90 %).
@@ -109,9 +124,18 @@ export function judgeStats(stats, lvl) {
   const voiced = finite(stats.voiced);
   if (!(voiced > 0)) return "miss";                 // never sung
   const cov = voiced / len;
+  const E = VERDICT_EPS;
+  if (lvl.judge === "centre") {
+    const c = Math.abs(finite(stats.bias) / voiced) / lvl.perfectSemis;
+    const L = CENTRE_LIMITS;
+    if (cov < 0.15 - E || c > L.good + E) return "miss";
+    if (cov >= 0.5 - E && c <= L.perfect + E) return "perfect";
+    if (cov >= 0.5 - E && c <= L.excellent + E) return "excellent";
+    if (c <= L.great + E) return "great";
+    return "good";
+  }
   const on = finite(stats.on) / voiced;
   const err = finite(stats.err) / voiced / lvl.perfectSemis;
-  const E = VERDICT_EPS;
   if (cov < 0.15 - E || on < lvl.clear - E) return "miss";
   if (cov >= 0.5 - E && on >= 0.90 - E && err <= 0.40 + E) return "perfect";
   if (cov >= 0.5 - E && on >= 0.80 - E && err <= 0.70 + E) return "excellent";
@@ -233,6 +257,7 @@ export class Scorer {
     this._voiced = new Float64Array(this.notes.length);   // seconds with a detected pitch
     this._on = new Float64Array(this.notes.length);       // …of which within perfectSemis
     this._err = new Float64Array(this.notes.length);      // Σ |folded error| · dt (semitone-seconds)
+    this._bias = new Float64Array(this.notes.length);     // Σ folded error · dt, signed: the note's centre
     this._voicedFrames = 0;
     this._lastT = 0;
     this._prevT = null;   // the previous frame's time (any frame, voiced or not); null = none yet
@@ -279,13 +304,15 @@ export class Scorer {
     if (micMidi == null || !Number.isFinite(micMidi)) return -1;
     const i = this.noteIndexAt(t);
     if (i < 0) return -1;
-    const e = Math.abs(foldSemitones(micMidi, this.notes[i].note));
+    const d = foldSemitones(micMidi, this.notes[i].note);
+    const e = Math.abs(d);
     this._voicedFrames++;
     this._cnt[i]++;
     this._sum[i] += creditFor(e, this._d);
     this._voiced[i] += dt;
     if (e <= this._d.perfectSemis) this._on[i] += dt;
     this._err[i] += e * dt;
+    this._bias[i] += d * dt;
     return i;
   }
 
@@ -296,13 +323,14 @@ export class Scorer {
    * Time-weighted stats of one note, for its verdict (verdicts.js judgeNote):
    * `len` = end − start, `voiced` = seconds sung (with a detected pitch) while it was the
    * note, `on` = of those, seconds within the difficulty's perfectSemis, `err` = Σ |folded
-   * error| · dt in semitone-seconds (err / voiced = the mean absolute error). An index with no
+   * error| · dt in semitone-seconds (err / voiced = the mean absolute error), `bias` = the same
+   * SIGNED (bias / voiced = the note's centre: + sharp, − flat; the Pro rule). An index with no
    * note gives all zeros. A fresh object each call.
    */
   noteStats(i) {
     const n = this.notes[i];
-    if (!n) return { len: 0, voiced: 0, on: 0, err: 0 };
-    return { len: n.end - n.start, voiced: this._voiced[i], on: this._on[i], err: this._err[i] };
+    if (!n) return { len: 0, voiced: 0, on: 0, err: 0, bias: 0 };
+    return { len: n.end - n.start, voiced: this._voiced[i], on: this._on[i], err: this._err[i], bias: this._bias[i] };
   }
 
   /** Note i's verdict under this scorer's own level (judgeStats), or null when it is too short. */
