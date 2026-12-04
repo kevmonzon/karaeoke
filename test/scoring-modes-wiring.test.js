@@ -160,3 +160,8 @@ test("app.js: the end of a song picks real / fun / none, deals the comment, and 
   assert.match(fun, /participation: funPart \? funPart\.share\(songSec\) : null,/);
   assert.match(fun, /return score\.finishFun\(fun, current, currentBy\);/);
 });
+
+test("floor: finish() reports the floor it showed against (the card's count-up starts there)", () => {
+  assert.equal(sung("normal", 0, SCORE_FLOOR).finish().floor, SCORE_FLOOR);
+  assert.equal(sung("normal", 0).finish().floor, 0);
+});

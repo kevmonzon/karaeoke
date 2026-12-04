@@ -102,6 +102,9 @@ function ranked(list) {
  * scores first, the OLDEST first among equal scores, until it fits. Returns the new list.
  * (An entry whose score is not finite is not appended. Equal score and time: the earlier-appended
  * row is the older. A new entry below every score of a full list is the one dropped.)
+ * Scoring modes: the rows dropped come from the mode with MORE rows (a tie: the new entry's), so dice
+ * scores — which sit high — can never push real singing below half the list, nor the other way round.
+ * Only a list far over the cap (more to drop than that mode has) lets every row compete.
  */
 export function addRanking(list, entry, max = RANKINGS_MAX) {
   const cap = typeof max === "number" && max >= 0 ? Math.floor(max) : RANKINGS_MAX;
@@ -110,8 +113,13 @@ export function addRanking(list, entry, max = RANKINGS_MAX) {
   if (add) out.push(add);
   const over = out.length - cap;
   if (over <= 0) return out;
+  const n = { real: 0, fun: 0 };
+  for (const e of out) n[e.mode]++;
+  const big = n.fun > n.real || (n.fun === n.real && add && add.mode === "fun") ? "fun" : "real";
+  let pool = out.map((e, i) => ({ e, i })).filter((x) => x.e.mode === big);
+  if (pool.length < over) pool = out.map((e, i) => ({ e, i }));
   const drop = new Set(
-    out.map((e, i) => ({ e, i }))
+    pool
       .sort((a, b) => a.e.score - b.e.score || a.e.at - b.e.at || a.i - b.i)
       .slice(0, over)
       .map((x) => x.i),

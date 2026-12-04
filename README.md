@@ -389,7 +389,7 @@ pick any colour, or one of the eight swatches below it (the only way with a game
 - Scoring is forgiving on purpose: the right note an octave away counts, credit tapers off instead
   of pass/fail, silence costs nothing, and the longest notes count double. **Pro** is the strict
   one: each note earns its verdict's points (PERFECT 100 … MISS 0) with no curve, so the number
-  always agrees with the tallies.
+  follows the tallies (and, like every score, is never shown below 50).
 - **The lowest score shown is 50**, in every mode — a rough night still gets a score worth
   laughing about.
 - **Scoring mode** (⚙ → Singing → Score → Scoring, from the next song):
@@ -402,7 +402,9 @@ pick any colour, or one of the eight swatches below it (the only way with a game
     off and let the room argue whether the number is real.
   - **Auto**: real when the song can be scored, fun otherwise, so every song gets a card.
   - Fun scores never set a personal best, and **Songs → Rankings** keeps them apart: **Real** and
-    **Fun 🎲** chips appear once a fun score exists, with Real shown first.
+    **Fun 🎲** chips appear once a fun score exists, with Real shown first (a night of fun scores
+    only opens on the Fun table). A full list makes room from whichever kind has more rows, so dice
+    scores never crowd out real ones.
 - **The line under the score** varies, in **English** or **Filipino (Taglish)**, and **family
   friendly** (the default) or **trash talk** — which roasts the singing, never the singer. The
   number **counts up** to the score (turn it off with Count up the score; reduced motion skips it).

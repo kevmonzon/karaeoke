@@ -49,19 +49,24 @@ export function difficultyLabel(name) {
 }
 
 /**
- * Pure: the number the count-up shows `elapsed` ms in, rolling from 0 to `target` with an ease-out
- * (fast, then slowing into the score). The target itself once `duration` has passed; junk → 0.
+ * Pure: the number the count-up shows `elapsed` ms in, rolling from `from` (the lowest score the card
+ * can show — Rae's rule is that nothing under it is ever on screen, even mid-roll) up to `target` with
+ * an ease-out (fast, then slowing into the score). The target itself once `duration` has passed;
+ * `from` before it starts; a junk target → `from`. A `from` that is not a number, or above the target,
+ * is 0 / the target.
  */
-export function revealValue(target, elapsed, duration = REVEAL_MS) {
+export function revealValue(target, elapsed, duration = REVEAL_MS, from = 0) {
+  const f0 = Math.round(Number(from));
   const t = Math.round(Number(target));
-  if (!Number.isFinite(t)) return 0;
+  const f = Number.isFinite(f0) ? (Number.isFinite(t) ? Math.min(f0, t) : f0) : 0;
+  if (!Number.isFinite(t)) return f;
   const d = Number(duration);
   const e = Number(elapsed);
   if (!(d > 0)) return t;
-  if (!Number.isFinite(e)) return e > 0 ? t : 0;   // +Infinity: done; NaN / -Infinity: not started
+  if (!Number.isFinite(e)) return e > 0 ? t : f;   // +Infinity: done; NaN / -Infinity: not started
   if (e >= d) return t;
   const p = Math.max(0, e) / d;
-  return Math.round(t * (1 - Math.pow(1 - p, 3)));
+  return Math.round(f + (t - f) * (1 - Math.pow(1 - p, 3)));
 }
 
 /**
@@ -150,17 +155,17 @@ export function createScorePresentation({ settings, storage, doc, raf, cancelRaf
     if (rollId !== null) { cancelFrame(rollId); rollId = null; }
     busy($("score-card"), false);
   }
-  function roll(el, card, target) {
+  function roll(el, card, target, from) {
     const token = ++rollToken;
     const start = clock();
-    el.textContent = "0";
+    el.textContent = String(from);
     busy(card, true);
     const step = () => {
       rollId = null;
       if (token !== rollToken) return;
       const elapsed = clock() - start;
       if (!(elapsed < REVEAL_MS)) { el.textContent = String(target); busy(card, false); return; }
-      el.textContent = String(revealValue(target, elapsed));
+      el.textContent = String(revealValue(target, elapsed, REVEAL_MS, from));
       rollId = frame(step);
     };
     rollId = frame(step);
@@ -245,7 +250,7 @@ export function createScorePresentation({ settings, storage, doc, raf, cancelRaf
       return {
         score: fun.score, raw: null, rawScore: fun.score, band: scoreBand(fun.score),
         notes: 0, sung: 0, golden: 0, difficulty: fun.difficulty,
-        mode: "fun", jackpot: fun.jackpot === true, anchor: fun.anchor,
+        mode: "fun", jackpot: fun.jackpot === true, anchor: fun.anchor, floor: fun.floor,
         isBest: false, previous: 0, song: song || null, by: by || "",
       };
     },
@@ -265,8 +270,10 @@ export function createScorePresentation({ settings, storage, doc, raf, cancelRaf
       if (jp) jp.hidden = !jackpot;
       const scoreEl = $("sc-score");
       const target = Math.round(Number(res.score));
-      if (settings.get("score.reveal") !== false && frame && Number.isFinite(target) && target > 0 && !calm()) {
-        roll(scoreEl, card, target);
+      // From the result's floor (the Scorer's, or the dice level's): nothing under it is ever shown.
+      const from = Number.isFinite(res.floor) ? Math.max(0, Math.min(Math.round(res.floor), target)) : 0;
+      if (settings.get("score.reveal") !== false && frame && Number.isFinite(target) && target > from && !calm()) {
+        roll(scoreEl, card, target, from);
       } else {
         scoreEl.textContent = String(res.score);
       }

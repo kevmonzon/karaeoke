@@ -656,3 +656,34 @@ test("count-up: a stalled frame (a busy TV box) still lands on the exact score",
   assert.equal(r.el("score-card").getAttribute("aria-busy"), null);
   assert.equal(r.frames.size, 0);
 });
+
+test("count-up from the floor: never a number under it on screen, even mid-roll (scoring modes S7)", () => {
+  assert.equal(revealValue(86, 0, REVEAL_MS, 50), 50);
+  assert.equal(revealValue(86, REVEAL_MS, REVEAL_MS, 50), 86);
+  for (let e = 0; e <= REVEAL_MS; e += 25) {
+    const v = revealValue(86, e, REVEAL_MS, 50);
+    assert.ok(v >= 50 && v <= 86, `${e} ms: ${v}`);
+  }
+  assert.equal(revealValue(40, 600, REVEAL_MS, 50), 40, "a floor above the target is the target");
+  assert.equal(revealValue("x", 600, REVEAL_MS, 50), 50);
+  assert.equal(revealValue(86, NaN, REVEAL_MS, 50), 50);
+
+  const r = s5();
+  r.sp.showCard(FUN({ score: 86, floor: 68 }));
+  assert.equal(r.el("sc-score").textContent, "68", "starts at the dice level's floor");
+  const seen = [];
+  for (let k = 0; k < 12 && r.frames.size; k++) { r.tick(100); seen.push(+r.el("sc-score").textContent); }
+  assert.ok(seen.every((v) => v >= 68 && v <= 86), `${seen}`);
+  assert.equal(r.el("sc-score").textContent, "86");
+
+  const atFloor = s5();
+  atFloor.sp.showCard(RES({ mode: "real", score: 50, floor: 50 }));
+  assert.equal(atFloor.el("sc-score").textContent, "50", "a floor card has nothing to roll");
+  assert.equal(atFloor.frames.size, 0);
+  assert.equal(atFloor.el("score-card").getAttribute("aria-busy"), null);
+});
+
+test("finishFun carries the dice level's floor for the count-up", () => {
+  const sp = createScorePresentation({ settings: fakeSettings(), storage: fakeStorage(), doc: makeDoc() });
+  assert.equal(sp.finishFun({ score: 90, difficulty: "easy", floor: 82 }, null, "").floor, 82);
+});

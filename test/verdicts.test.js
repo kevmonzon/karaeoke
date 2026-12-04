@@ -459,7 +459,7 @@ test("finish reports the difficulty name", () => {
   assert.equal(h.difficulty, DIFFICULTIES.hard);
   assert.equal(h.difficultyName, "hard");
   // The rest of the result is untouched.
-  assert.deepEqual(Object.keys(h.finish()), ["score", "raw", "rawScore", "band", "notes", "sung", "golden", "difficulty"]);   // rawScore: S3
+  assert.deepEqual(Object.keys(h.finish()), ["score", "raw", "rawScore", "band", "notes", "sung", "golden", "difficulty", "floor"]);   // rawScore: S3; floor: S7
   assert.equal(new Scorer(notes, { difficulty: "hard" }).finish(), null);         // nobody sang → still null
 });
 

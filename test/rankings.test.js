@@ -347,3 +347,24 @@ test("the key has the app prefix, so Backup / Restore / Erase-all cover it", () 
   clearAppData(fresh);
   assert.deepEqual(createRankings({ storage: fresh }).all(), [], "Erase-all removes it");
 });
+
+test("a full list makes room from the mode with more rows: dice scores never crowd out real singing (scoring modes S7)", () => {
+  const row = (i, mode, score) => ({ player: "P", songId: `s${i}`, song: "S", artist: "A", score, difficulty: "normal", at: i, mode });
+  let list = [];
+  for (let i = 0; i < 200; i++) list = addRanking(list, row(i, "real", 60 + (i % 20)), 1000);
+  for (let i = 0; i < 1000; i++) list = addRanking(list, row(1000 + i, "fun", 80 + (i % 19)), 1000);
+  const count = (l, m) => l.filter((e) => e.mode === m).length;
+  assert.equal(list.length, 1000);
+  assert.equal(count(list, "real"), 200, "every real row survives a flood of higher dice scores");
+  assert.equal(count(list, "fun"), 800);
+  // A list of 1000 fun rows: a new real row stays, a fun row (the lowest, oldest) goes.
+  let funOnly = [];
+  for (let i = 0; i < 1000; i++) funOnly = addRanking(funOnly, row(i, "fun", 70 + (i % 30)), 1000);
+  const withReal = addRanking(funOnly, row(5000, "real", 52), 1000);
+  assert.equal(count(withReal, "real"), 1);
+  assert.equal(withReal.some((e) => e.mode === "fun" && e.at === 0), false, "the fun row dropped is the lowest, oldest one");
+  // Real rows only: exactly today's rule — the lowest score goes, the oldest first.
+  let realOnly = [row(1, "real", 50), row(2, "real", 90), row(3, "real", 50)];
+  realOnly = addRanking(realOnly, row(4, "real", 70), 3);
+  assert.deepEqual(realOnly.map((e) => e.at), [2, 3, 4]);
+});

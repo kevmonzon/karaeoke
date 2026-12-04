@@ -632,3 +632,20 @@ test("Fun shows the fun rows with their own players; when the fun rows go the vi
   assert.equal(r.calls.rankings.at(-1).mode, "real");
   assert.equal(pressed(modeChip(r, "Real")), true);
 });
+
+test("only fun scores (a fresh night in Fun / Auto): the view opens on Fun under a lone Fun chip — never an empty Real table", () => {
+  const r = setup({ rankings: [{ ...entry("Kai", 99, "easy", 0), mode: "fun" }, { ...entry("Ana", 88, "normal", 1), mode: "fun" }] });
+  r.ui.setTab("rankings");
+  assert.equal(r.calls.rankings.at(-1).mode, "fun");
+  assert.equal(r.paneEl.one(".rank-filters").hidden, false);
+  assert.deepEqual(r.paneEl.one(".chip-group-mode").all(".chip").map((c) => [c.textContent, c.getAttribute("aria-pressed")]), [["Fun 🎲", "true"]]);
+  assert.deepEqual(r.rows().map((tr) => tr.children[1].textContent), ["Kai", "Ana"]);
+  assert.equal(r.emptyEl().hidden, true);
+  assert.equal(r.clearBtn().hidden, false, "Clear is reachable");
+  // The first real score arrives: Real is shown again, with both chips.
+  r.state.rankings = [...r.state.rankings, entry("Rae", 70, "normal", 2)];
+  r.ui.reset();
+  r.ui.setTab("rankings");
+  assert.equal(r.calls.rankings.at(-1).mode, "real");
+  assert.deepEqual(r.paneEl.one(".chip-group-mode").all(".chip").map((c) => c.textContent), ["Real", "Fun 🎲"]);
+});

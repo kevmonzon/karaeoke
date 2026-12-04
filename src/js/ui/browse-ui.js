@@ -111,7 +111,8 @@ function formatDate(at) {
  *   preventDefault; at the first/last tab the arrow is NOT prevented (the D-pad router moves on).
  *   Click selects.
  * Rankings view (paneEl): Real / Fun chips (only once a fun row exists; Real is the default view, so
- *   dice never sit above singing), player chips (All + rankingPlayers) and difficulty chips (All + present
+ *   dice never sit above singing; with only fun rows the view is Fun, under a lone "Fun 🎲" chip so the
+ *   table still says what it is), player chips (All + rankingPlayers) and difficulty chips (All + present
  *   difficulties), a table of at most 50 rows: # · Player · Song (title, artist under it) · Score ·
  *   Difficulty · Date (short, local), and a "Clear" button (hidden when there are no rows). An empty
  *   state when there are no rankings: "No rankings yet — finish a song with scoring on.". All text
@@ -450,8 +451,9 @@ export function createBrowseUI(o = {}) {
     const old = [];
     for (const [el, info] of owned) if (info.kind === "player" || info.kind === "diff" || info.kind === "mode") old.push(el);
     forget(old);
-    // Real / Fun only once a fun score exists: a night of real singing keeps today's clean view.
-    const modeChips = res.modes.includes("fun") ? MODES.map((x) => chip(d, "mode", x, MODE_LABEL[x])) : [];
+    // Real / Fun only once a fun score exists: a night of real singing keeps today's clean view. A
+    // mode with no rows gets no chip (only fun rows → one "Fun 🎲" chip, as a label).
+    const modeChips = res.modes.includes("fun") ? res.modes.map((x) => chip(d, "mode", x, MODE_LABEL[x])) : [];
     for (const c of modeChips) c.setAttribute("data-mode", owned.get(c).value);
     replace(modeGroup, [modeGroupLabel, ...modeChips]);
     modeGroup.hidden = modeChips.length === 0;
@@ -515,7 +517,9 @@ export function createBrowseUI(o = {}) {
     let res = queryRankings();
     // a filter whose value has gone (a clear, a pruned list) falls back to All
     let fixed = false;
-    if (mode !== "real" && !res.modes.includes(mode)) { mode = "real"; fixed = true; }   // the fun rows went
+    // The view shows a mode that has rows: the fun rows went → Real; only fun rows (a fresh night in Fun
+    // or Auto) → Fun — on Real that night's table was empty, with its chips hidden and no way to Fun.
+    if (res.modes.length && !res.modes.includes(mode)) { mode = res.modes.includes("real") ? "real" : "fun"; fixed = true; }
     if (player && !res.players.includes(player)) { player = ""; fixed = true; }
     if (difficulty && !res.difficulties.includes(difficulty)) { difficulty = ""; fixed = true; }
     if (fixed) res = queryRankings();

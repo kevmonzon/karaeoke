@@ -399,6 +399,7 @@ export class Scorer {
       sung,
       golden: this.golden.filter(Boolean).length,
       difficulty: this._dName,
+      floor: this._floor,   // the lowest score shown (0 = none): the card's count-up starts here
     };
   }
 }
