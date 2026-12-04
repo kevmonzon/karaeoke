@@ -253,7 +253,7 @@ const SEARCH_KEYWORDS = {
   "set-score-golden": "hooks bonus double weight",
   "set-score-feedback": "verdict perfect excellent great good miss chip popup per note per line feedback",
   "set-score-difficulty": "level easy normal hard pro strict lenient tolerance pitch accuracy",
-  "set-score-mode": "fun fake random dice party real auto mode just for fun every song video youtube",
+  "set-score-mode": "fun fake random dice party real auto mode just for fun every song video youtube jackpot randomness luck chance spread label",
   "set-score-randomness": "fun random dice luck spread wild party",
   "set-score-jackpot": "fun jackpot 100 perfect luck dice chance",
   "set-score-trash": "trash talk roast family friendly kids clean comments comment tone funny",

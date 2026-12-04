@@ -687,3 +687,18 @@ test("finishFun carries the dice level's floor for the count-up", () => {
   const sp = createScorePresentation({ settings: fakeSettings(), storage: fakeStorage(), doc: makeDoc() });
   assert.equal(sp.finishFun({ score: 90, difficulty: "easy", floor: 82 }, null, "").floor, 82);
 });
+
+test("a floored score is a new best only when the honest number beats the stored one (scoring modes S8)", () => {
+  const storage = fakeStorage();
+  storage.setItem("karaeoke.scores.v1", JSON.stringify({ "midi:1": 30 }));   // a best from before the floor
+  const sp = createScorePresentation({ settings: fakeSettings(), storage, doc: makeDoc() });
+  const song = { id: "midi:1", name: "S" };
+  const at = (score, rawScore) => sp.finish({ finish: () => ({ score, rawScore, raw: 0, band: { tier: "meh", label: "x" }, difficulty: "hard" }) }, song, "");
+  const worse = at(50, 22);
+  assert.equal(worse.isBest, false, "50 on screen, but 22 does not beat 30");
+  assert.equal(sp.best("midi:1"), 30);
+  const better = at(50, 40);
+  assert.equal(better.isBest, true);
+  assert.equal(sp.best("midi:1"), 50, "the shown number is what is stored");
+  assert.equal(at(90, undefined).isBest, true, "a result without rawScore compares its score");
+});

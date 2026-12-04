@@ -167,7 +167,9 @@ export function createPlayback({
       // says the same thing.
       if (settings.get("score.card")) {
         const title = (res.song && res.song.name) || "(untitled)";
-        ui.setStatus(`${title}: ${res.score}, ${res.comment || res.band.label}`);   // the card's words
+        // The card's words — and its 🎲, so a fun score is not heard as a real one (score.funLabel).
+        const dice = res.mode === "fun" && settings.get("score.funLabel") !== false ? "🎲 " : "";
+        ui.setStatus(`${title}: ${dice}${res.score}, ${res.comment || res.band.label}`);
       }
     }
     // Hold the stage while the score is up — the verdict is half the point of a videoke night,

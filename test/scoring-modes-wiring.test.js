@@ -14,7 +14,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import { Scorer } from "../src/js/scoring.js";
-import { inLineAt, floorOf, SCORE_FLOOR } from "../src/js/fun-score.js";
+import { inLineAt, lineEndAt, floorOf, SCORE_FLOOR, LINE_MIN_SEC, LINE_MAX_SEC } from "../src/js/fun-score.js";
 import { addRanking, topRankings, createRankings } from "../src/js/rankings.js";
 
 const app = readFileSync(new URL("../src/js/app.js", import.meta.url), "utf8");
@@ -91,11 +91,26 @@ test("floor: no option or a junk one is no floor (every existing caller unchange
 test("inLineAt: inside a line, between lines, before the first, after the last; null without lines", () => {
   const lines = [{ start: 1, end: 3 }, { start: 5, end: 8 }, { start: 8, end: 9 }];
   const at = (t) => inLineAt(lines, t);
-  assert.deepEqual([0, 1, 2, 3, 3.01, 4.99, 5, 8, 8.5, 9, 9.5].map(at),
-    [false, true, true, true, false, false, true, true, true, true, false]);
+  // The last line (1 s) is shorter than LINE_MIN_SEC, so it runs to 8 + 1.5 = 9.5.
+  assert.deepEqual([0, 1, 2, 3, 3.01, 4.99, 5, 8, 8.5, 9, 9.5, 9.6].map(at),
+    [false, true, true, true, false, false, true, true, true, true, true, false]);
   for (const none of [[], null, undefined, "x"]) assert.equal(inLineAt(none, 2), null);
   assert.equal(inLineAt(lines, NaN), null);
-  assert.equal(inLineAt([{ start: 1, end: NaN }], 2), false, "a line with no end never counts");
+  assert.equal(inLineAt([{ start: NaN, end: 4 }], 2), false, "a line with no start never counts");
+});
+
+test("lineEndAt (S8): a held last syllable counts; a line-timed line runs to the next one, capped", () => {
+  // A MIDI line: its `end` is the last syllable's START; the syllable is held to 6.4.
+  const midi = [{ start: 2, end: 5, syllables: [{ time: 2, end: 3 }, { time: 5, end: 6.4 }] }];
+  assert.equal(lineEndAt(midi, 0), 6.4);
+  // Line-timed sidecar lines (end === start, one syllable ending 0.9 s later): to the next line.
+  const lrc = [{ start: 1, end: 1, syllables: [{ time: 1, end: 1.9 }] }, { start: 5, end: 5, syllables: [{ time: 5, end: 5.9 }] },
+    { start: 30, end: 30 }];
+  assert.equal(lineEndAt(lrc, 0), 5);
+  assert.equal(lineEndAt(lrc, 1), 5 + LINE_MAX_SEC, "an instrumental gap after it is not line time");
+  assert.equal(lineEndAt(lrc, 2), 30 + LINE_MIN_SEC, "the last one-point line");
+  assert.equal(inLineAt(lrc, 4.9), true);
+  assert.equal(inLineAt(lrc, 12), false);
 });
 
 // --- Rankings by mode (F4a) ---------------------------------------------------------------------
@@ -135,7 +150,9 @@ test("app.js: the real scorer gets the floor from config, cleaned by floorOf", (
 
 test("app.js: fun mode hides the real score while singing (guide, chips, phones)", () => {
   assert.match(app, /const scoringOn = mic\.enabled && settings\.get\("score\.enabled"\) && !!scorer && scoreModeNow !== "fun";/);
-  assert.match(app, /score: scorer && mic\.enabled && settings\.get\("score\.enabled"\) && scoreModeNow !== "fun" \? scorer\.liveScore\(\) : null,/);
+  assert.match(app, /score: scorer && mic\.enabled && settings\.get\("score\.enabled"\) && scoreModeNow !== "fun" && scorer\.attempted\s+\? scorer\.liveScore\(\) : null,/);
+  // S8: and not before anyone has sung (with the floor the guide and the phones would say 50 all song).
+  assert.match(app, /pitchGuide\.setScore\(scoringOn && scorer\.attempted \? scorer\.liveScore\(\) : null\)/);
 });
 
 test("app.js: participation is fed on every song kind, only with the mic on", () => {

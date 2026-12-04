@@ -91,6 +91,8 @@ test("settings-ui: each control is bound to its score.* path, reaches the phone'
   }
   assert.match(ui, /"set-score-lang": "[^"]*\btaglish\b[^"]*"/);
   assert.match(ui, /"set-score-trash": "[^"]*\bfamily friendly\b[^"]*"/);
+  // S8: the fun knobs hide in Real mode, so a search for them must find the select that shows them.
+  assert.match(ui, /"set-score-mode": "[^"]*\bjackpot\b[^"]*\brandomness\b[^"]*"/);
 });
 
 test("settings-ui: the fun rows hide in Real mode, the hint follows the mode, on every sync and on a change", () => {

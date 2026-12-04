@@ -22,7 +22,9 @@
  *   w      = 25 · r                                         (dice half-width, points)
  *   anchor = p == null ? centre : lerp(floor + (99 − floor) · p, centre, r)
  *   dice   = (u1 + u2 − 1) · w                              (triangular: clusters near the anchor)
- *   score  = jackpot ? 100 : clamp(round(anchor + dice), floor, 99)
+ *   score  = jackpot ? 100 : round(reflect(anchor + dice, floor, 99))
+ *   (an overshoot past 99 or under the floor is reflected back inside — a plain clamp piled up to a
+ *   sixth of Easy's rolls on exactly 99)
  *
  * Every random draw comes from an injected `rng` (mulberry32 seeded from crypto by default), so
  * tests replay exact rolls.
@@ -46,6 +48,12 @@ export const DEFAULT_JACKPOT = 3;
 export const MAX_JACKPOT = 10;
 /** Songs with no lyric timing: singing for this share of the song counts as full participation. */
 export const SING_SHARE_FULL = 0.5;
+/** Lyric-line windows for participation: a line shorter than LINE_MIN_SEC (a line-timed .lrc / .vtt /
+ *  .srt line, a one-syllable MIDI line) runs on to the next line's start, at most LINE_MAX_SEC. */
+export const LINE_MIN_SEC = 1.5;
+export const LINE_MAX_SEC = 6;
+/** Less lyric-line time than this is not enough to judge by lines: the song-length rule is used. */
+export const LINE_SHARE_MIN_SEC = 1;
 
 /**
  * Where the dice centre, and the lowest score each level can roll. The keys match scoring.js
@@ -177,14 +185,40 @@ export function funScore(opts = {}) {
   const anchor = sung + (centre - sung) * r;
   const jackpot = chance > 0 && roll < chance;
   const dice = (u1 + u2 - 1) * MAX_SPREAD * r;
-  const score = jackpot ? JACKPOT_SCORE : clamp(Math.round(anchor + dice), floor, FUN_TOP);
+  let x = anchor + dice;
+  if (x > FUN_TOP) x = 2 * FUN_TOP - x;   // reflect, not clamp: no pile-up on 99 or on the floor
+  if (x < floor) x = 2 * floor - x;
+  const score = jackpot ? JACKPOT_SCORE : clamp(Math.round(x), floor, FUN_TOP);
   return { score, jackpot, anchor, difficulty, floor };
 }
 
 /**
- * Whether song time `t` is inside a lyric line: `lines` sorted by start, each { start, end }.
- * null when there are no lines (a video or YouTube song, a MIDI file without lyrics), so
- * createParticipation falls back to the song length. Binary search: it runs every frame.
+ * Where lyric line i ends for participation: the later of its own `end` and its last syllable's end
+ * (a MIDI line's `end` is its last syllable's START, so a held ending would not count); a line still
+ * shorter than LINE_MIN_SEC runs on to the next line's start, at most LINE_MAX_SEC after its own.
+ */
+export function lineEndAt(lines, i) {
+  const l = lines[i];
+  let end = Number.isFinite(l.end) ? l.end : l.start;
+  const syl = Array.isArray(l.syllables) && l.syllables.length ? l.syllables[l.syllables.length - 1] : null;
+  if (syl) {
+    const se = Number.isFinite(syl.end) ? syl.end : syl.time;
+    if (Number.isFinite(se) && se > end) end = se;
+  }
+  if (end - l.start < LINE_MIN_SEC) {
+    const next = lines[i + 1];
+    end = next && Number.isFinite(next.start) && next.start > l.start
+      ? Math.min(next.start, l.start + LINE_MAX_SEC)
+      : Math.max(end, l.start + LINE_MIN_SEC);
+  }
+  return end;
+}
+
+/**
+ * Whether song time `t` is inside a lyric line: `lines` sorted by start, each { start, end,
+ * syllables? } (the window is lineEndAt's). null when there are no lines (a video or YouTube song, a
+ * MIDI file without lyrics), so createParticipation falls back to the song length. Binary search:
+ * it runs every frame.
  */
 export function inLineAt(lines, t) {
   if (!Array.isArray(lines) || lines.length === 0 || !Number.isFinite(t)) return null;
@@ -195,9 +229,8 @@ export function inLineAt(lines, t) {
     if (l && l.start <= t) { best = mid; lo = mid + 1; }
     else hi = mid - 1;
   }
-  if (best < 0) return false;
-  const end = lines[best].end;
-  return Number.isFinite(end) && t <= end;
+  if (best < 0 || !Number.isFinite(lines[best].start)) return false;
+  return t <= lineEndAt(lines, best);
 }
 
 /**
@@ -209,8 +242,9 @@ export function inLineAt(lines, t) {
  *                                (video, YouTube).
  *   share(songSec)               0..1, or null when no frame ever arrived (the mic was off).
  *
- * With lyric timing: voiced time inside lines ÷ line time. Without it (or when no line time was
- * seen): voiced time ÷ (SING_SHARE_FULL × song length), capped at 1. Each frame adds its real
+ * With lyric timing: voiced time inside lines ÷ line time. Without it (or with less than
+ * LINE_SHARE_MIN_SEC of line time seen — one frame on a line's edge must not decide the song):
+ * voiced time ÷ (SING_SHARE_FULL × song length), capped at 1. Each frame adds its real
  * elapsed time, capped at MAX_FRAME_SEC like the real scorer, so a stall or a seek adds little.
  */
 export function createParticipation() {
@@ -234,7 +268,7 @@ export function createParticipation() {
     },
     share(songSec) {
       if (frames === 0) return null;
-      if (lineSec > 0) return clamp(lineVoicedSec / lineSec, 0, 1);
+      if (lineSec >= LINE_SHARE_MIN_SEC) return clamp(lineVoicedSec / lineSec, 0, 1);
       const len = num(songSec);
       if (!(Number.isFinite(len) && len > 0)) return null;
       return clamp(voicedSec / (SING_SHARE_FULL * len), 0, 1);

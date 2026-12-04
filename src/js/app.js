@@ -1737,7 +1737,10 @@ const remoteGlue = createRemoteGlue({
     paused: media ? media.paused : true,
     // Live score, so the room can watch the number climb on their own phones. Null unless the
     // song is actually being scored (MIDI + mic + score.enabled, not fun mode) — see scoring.js.
-    score: scorer && mic.enabled && settings.get("score.enabled") && scoreModeNow !== "fun" ? scorer.liveScore() : null,
+    // Not before anyone has sung: with the floor it would read 50 all song (and in Auto a silent
+    // song then ends with a dice card).
+    score: scorer && mic.enabled && settings.get("score.enabled") && scoreModeNow !== "fun" && scorer.attempted
+      ? scorer.liveScore() : null,
     // The song's detected (root) key, so a phone can show "D maj → E maj" beside its Key ± (Rae,
     // 2026-11-25). Null when none is known: video / YouTube / audio songs, or detection off.
     key: currentKey && currentKey.source !== "none" ? { pc: currentKey.keyPc, mode: currentKey.mode } : null,
@@ -2442,7 +2445,7 @@ function tick() {
       }
 
       if (guideOn) {
-        if (settings.get("guide.scoring")) pitchGuide.setScore(scoringOn ? scorer.liveScore() : null);
+        if (settings.get("guide.scoring")) pitchGuide.setScore(scoringOn && scorer.attempted ? scorer.liveScore() : null);
         else pitchGuide.setScore(null);
         // The mic trace is drawn `lat` earlier, so what the singer sees is what is scored.
         pitchGuide.update(gt, settings.get("guide.showMic") ? micMidi : null, { micShiftSec: lat });
@@ -2472,7 +2475,8 @@ function tick() {
       }
     } else if (funOn) {
       // Audio, video and YouTube songs: fun scoring only needs "was anyone singing?". An audio song
-      // has sidecar lyric lines (timed like MIDI, offset included); video and YouTube have none.
+      // has sidecar lyric lines (offset included; a line-timed sidecar's lines are widened by
+      // fun-score.js lineEndAt); video and YouTube have none.
       const lat = micLatencySec();
       const ft = (isAudioFile ? t + (settings.get("lyrics.offsetMs") || 0) / 1000 : t) - lat;
       funPart.addFrame(ft, mic.getPitchMidi() != null, isAudioFile ? inLineAt(lyrics.lines, ft) : null);

@@ -226,3 +226,22 @@ test("resolveScoreMode: setting × real result", () => {
   assert.equal(resolveScoreMode("auto"), "fun");
   assert.equal(resolveScoreMode("real"), null);
 });
+
+test("participation (S8): less than a second of line time is not enough to judge by lines", () => {
+  const p = createParticipation();
+  // The frames brush a line for only 0.5 s (silent there) of a 60 s song; the singer sings 15 s elsewhere.
+  // By lines that would be 0 / 0.5 s = 0; the song-length rule says 15 s of 30 s = 0.5.
+  feed(p, 0, 60, (t) => t >= 20 && t < 35, (t) => (t >= 10 && t < 10.5 ? true : false));
+  assert.ok(Math.abs(p.share(60) - 0.5) < 0.01, `${p.share(60)}`);
+  const q = createParticipation();
+  feed(q, 0, 60, (t) => t < 15, () => false);   // lyric lines exist but none is ever on
+  assert.ok(Math.abs(q.share(60) - 0.5) < 0.01, `${q.share(60)}`);
+});
+
+test("funScore (S8): overshoots are reflected, not piled on 99 or on the floor", () => {
+  const share = (opts, v) => rolls(10000, { jackpot: 0, ...opts }).filter((r) => r.score === v).length / 10000;
+  assert.ok(share({ difficulty: "easy", randomness: 50 }, 99) < 0.08, `easy r50 on 99: ${share({ difficulty: "easy", randomness: 50 }, 99)}`);
+  assert.ok(share({ difficulty: "easy", randomness: 100 }, 99) < 0.08);
+  assert.ok(share({ difficulty: "easy", randomness: 100 }, 82) < 0.08);
+  assert.ok(share({ difficulty: "normal", randomness: 100 }, 99) < 0.05);
+});

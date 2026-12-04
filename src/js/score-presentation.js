@@ -235,7 +235,10 @@ export function createScorePresentation({ settings, storage, doc, raf, cancelRaf
       if (!res) return null;
       const id = song ? song.id : null;
       const previous = best(id);
-      const isBest = res.score > previous;
+      // The floor lifts a poor run to 50: only the honest number can beat a stored best (one kept from
+      // before the floor existed could be under 50). The shown number is what is stored.
+      const honest = Number.isFinite(res.rawScore) ? res.rawScore : res.score;
+      const isBest = res.score > previous && honest > previous;
       if (isBest) saveBest(id, res.score);
       return { ...res, mode: "real", isBest, previous, song: song || null, by: by || "" };
     },

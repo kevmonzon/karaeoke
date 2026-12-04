@@ -93,7 +93,7 @@ function fakeEngine(name, say) {
  * @param {boolean} [o.engineStarts]  ensureEngine's answer
  * @param {object} [o.synth]  the MIDI engine (default: a fake)
  */
-function rig({ scoreCard = true, finish = () => null, groups = [], engineStarts = true, synth = null } = {}) {
+function rig({ scoreCard = true, finish = () => null, groups = [], engineStarts = true, synth = null, settingsOver = {} } = {}) {
   const log = [];
   const say = (s) => log.push(s);
   const timers = fakeTimers();
@@ -156,7 +156,7 @@ function rig({ scoreCard = true, finish = () => null, groups = [], engineStarts 
     durations: { arm: () => say("durations.arm") },
     score: { hideCard: () => say("hideCard"), showCard: (res) => say(`showCard:${res.score}`) },
     finishSong: () => { say(`finish:${current && current.id}:${currentBy}`); return finish(); },
-    settings: { get: (path) => (path === "score.card" ? scoreCard : undefined) },
+    settings: { get: (path) => (path === "score.card" ? scoreCard : settingsOver[path]) },
     onPick: () => say("onPick"),
     ui: {
       setIdle: (on) => say(`setIdle:${on}`),
@@ -728,4 +728,17 @@ test("F3: a failure reported after playNow returned (nothing queued) pushes the 
   inOrder(r.log, ["current=null", "clearStage", "setIdle:true", "push"], "pushed after the stage is cleared");
   assert.equal(r.log.filter((l) => l === "push").length, 1);
   assert.equal(r.state.current, null);
+});
+
+test("the toast marks a fun score with the card's 🎲 — unless the 🎲 is hidden (scoring modes S8)", async () => {
+  const fun = { score: 91, band: { label: "Good job!" }, comment: "Encore!", mode: "fun", song: A };
+  const r = rig({ finish: () => fun });
+  await r.start(A); r.reachEnd(); r.pb.endOfSong();
+  assert.ok(r.log.includes("status:A: 🎲 91, Encore!"), JSON.stringify(r.log));
+  const hidden = rig({ finish: () => fun, settingsOver: { "score.funLabel": false } });
+  await hidden.start(A); hidden.reachEnd(); hidden.pb.endOfSong();
+  assert.ok(hidden.log.includes("status:A: 91, Encore!"));
+  const real = rig({ finish: () => ({ ...fun, mode: "real" }) });
+  await real.start(A); real.reachEnd(); real.pb.endOfSong();
+  assert.ok(real.log.includes("status:A: 91, Encore!"));
 });
