@@ -3,6 +3,7 @@
  * wired exactly as verified against the reference build:
  *
  *   ctx  = new AudioContext()
+ *   await ctx.audioWorklet.addModule('js/worklets/register-processor-compat.js')   ← older Chromium (§5.1)
  *   await ctx.audioWorklet.addModule('vendor/spessasynth_processor.min.js')
  *   synth = new WorkletSynthesizer(ctx);  await synth.isReady
  *   synth.connect(gain);  gain.connect(musicIn)          ← M10: the music bus, below
@@ -40,6 +41,9 @@ import { fixGsSysex } from "./gs-sysex-fix.js";
 export { normalizeMeanSquare };
 
 const PROCESSOR_URL = "./vendor/spessasynth_processor.min.js";
+// Added to the worklet BEFORE the processor: older Chromium (a TV box's WebView 124) refuses to register
+// SpessaSynth's processor without it — see the file's header.
+export const PROCESSOR_COMPAT_URL = "./js/worklets/register-processor-compat.js";
 const SOUNDFONT_URL = "/soundfont.sf2";  // served from DATA_DIR (see tools/serve.py routing)
 const NUM_CHANNELS = 16;
 
@@ -254,6 +258,7 @@ export class AudioEngine extends MediaEngineBase {
     onProgress("Starting audio engine…");
     await this.ensureContext();
     if (!this.ctx.audioWorklet) throw new Error(MIDI_INSECURE_TEXT);   // an insecure page has no AudioWorklet
+    await this.ensureWorkletModule(PROCESSOR_COMPAT_URL);              // first: wraps registerProcessor
     await this.ctx.audioWorklet.addModule(PROCESSOR_URL);
 
     this.synth = new WorkletSynthesizer(this.ctx);
