@@ -596,6 +596,17 @@
         </label>
         <div class="hint sub">The MIDI songs' own reverb and chorus. <strong>Normal</strong> plays them as written.</div>
         <label class="row">
+          <span>Synth quality <em class="muted">(after a restart)</em></span>
+          <select id="set-synth-quality">
+            <option value="auto">Auto: Light on a slow TV box</option>
+            <option value="full">Full</option>
+            <option value="light">Light: for slow devices</option>
+          </select>
+        </label>
+        <div class="hint sub">MIDI songs only. <strong>Light</strong> keeps a slow box from stuttering: a slightly duller,
+          drier sound (no reverb or chorus), at most 64 notes at once, and the mixer's level meters stay still.
+          Now running: <strong id="set-synth-quality-now">Full</strong>.</div>
+        <label class="row">
           <span>Equalizer</span>
           <select id="set-eq-preset">
             <option value="flat">Flat</option>

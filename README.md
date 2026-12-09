@@ -563,6 +563,7 @@ everything it needs.
 | Port 52723 in use | `python3 tools/serve.py --port 9000` |
 | The first-run download fails | Internet is needed once. Run again, or put any General MIDI `.sf2` at `data/soundfont.sf2` |
 | No sound on the first MIDI song | The SoundFont takes a few seconds to load the first time. If it stays silent, check that `data/soundfont.sf2` exists |
+| MIDI songs stutter or play too slowly on a TV box | ⚙ → Music → **Synth quality** → Light, then restart the app (Auto already picks Light in the Android app on a box with 4 cores or fewer). Light trades a little sound for speed: no reverb or chorus, at most 64 notes at once, and the mixer's level meters stay still |
 | "MIDI songs need a secure page" | Open the app on `localhost` or an https address ([§5](#5-other-screens-tvs-tunnels-steam-deck)) |
 | Mic, Calibrate… or Camera is greyed out | They need a secure page and your permission. Calibrate is also off in Bluetooth mode |
 | "Could not measure" in Calibrate | Turn the volume up, hold the mic 20 cm from the speaker, keep the room quiet, Retry |

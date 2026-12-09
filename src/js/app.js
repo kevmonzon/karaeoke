@@ -27,6 +27,7 @@
 import { Catalog, digitsOnly, waitForSongList } from "./catalog.js";
 import { AudioEngine } from "./audio.js";
 import { EQ_BANDS, eqGainsFor } from "./music-fx.js";
+import { resolveSynthQuality } from "./synth-quality.js";
 import { createLoudnessMeter, createLoudnessStore, gainForDb, followGainDb } from "./loudness.js";
 import { VideoEngine } from "./video.js";
 import { YouTubeEngine } from "./youtube.js";
@@ -118,6 +119,9 @@ const libraryView = createLibraryView({
   },
 });
 const audio = new AudioEngine();
+// Read once, before anything builds the AudioContext: Light changes its sample rate (synth-quality.js).
+audio.setSynthQuality(resolveSynthQuality(settings.get("audio.synthQuality"), navigator));
+{ const now = document.getElementById("set-synth-quality-now"); if (now) now.textContent = audio.synthQuality === "light" ? "Light" : "Full"; }
 const reactions = createReactions({ settings, audio });
 const durations = createDurationHints();
 const score = createScorePresentation({ settings });

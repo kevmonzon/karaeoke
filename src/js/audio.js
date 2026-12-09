@@ -36,6 +36,7 @@ import { MediaEngineBase } from "./media-engine.js";
 import { EQ_BANDS, EQ_Q, eqGainsFor, isFlat, fxLevelToGain, transposeForce } from "./music-fx.js";
 import { normalizeMeanSquare } from "./loudness.js";
 import { fixGsSysex } from "./gs-sysex-fix.js";
+import { LIGHT_SYNTH } from "./synth-quality.js";
 
 // The pure half of readMusicMeanSquare lives with the meter it feeds; exported here too (plan contract).
 export { normalizeMeanSquare };
@@ -123,7 +124,19 @@ export class AudioEngine extends MediaEngineBase {
     this._loudGain = null;
     this._limiter = null;
     this._limiterTrim = null;
+    // Synth quality (synth-quality.js): "full" or "light". Read when the context and the synth are BUILT,
+    // so a change after that waits for the next start (the sample rate cannot change on a live context).
+    this._quality = "full";
   }
+
+  /** "full" | "light" (anything else = full). Takes effect when the context is created; ignored after. */
+  setSynthQuality(q) {
+    if (this.ctx) return;
+    this._quality = q === "light" ? "light" : "full";
+  }
+  /** The quality this engine runs (or will run) with. */
+  get synthQuality() { return this._quality; }
+  get _light() { return this._quality === "light"; }
 
   /**
    * Create the AudioContext + master gain only (no soundfont). Cheap; lets the
@@ -132,7 +145,7 @@ export class AudioEngine extends MediaEngineBase {
    */
   async ensureContext() {
     if (this.ctx) return this.ctx;
-    this.ctx = new AudioContext();
+    this.ctx = this._newContext();
     this.gain = this.ctx.createGain();
     this.gain.gain.value = this._volume;
     this._buildMusicBus();
@@ -217,6 +230,14 @@ export class AudioEngine extends MediaEngineBase {
     this._eqRoute = want;
   }
 
+  /** Light runs the whole graph at LIGHT_SYNTH.sampleRate; a browser that refuses that rate gets its own. */
+  _newContext() {
+    if (this._light) {
+      try { return new AudioContext({ sampleRate: LIGHT_SYNTH.sampleRate }); } catch (_) { /* fall through */ }
+    }
+    return new AudioContext();
+  }
+
   /**
    * Add an AudioWorklet module to the shared context AT MOST ONCE. A module that
    * calls registerProcessor() a second time throws "already registered", so the
@@ -261,11 +282,18 @@ export class AudioEngine extends MediaEngineBase {
     await this.ensureWorkletModule(PROCESSOR_COMPAT_URL);              // first: wraps registerProcessor
     await this.ctx.audioWorklet.addModule(PROCESSOR_URL);
 
-    this.synth = new WorkletSynthesizer(this.ctx);
+    // Light: no reverb / chorus processors at all (a ConvolverNode costs its own threads).
+    this.synth = this._light
+      ? new WorkletSynthesizer(this.ctx, { initializeReverbProcessor: false, initializeChorusProcessor: false })
+      : new WorkletSynthesizer(this.ctx);
     await this.synth.isReady;
     this.synth.connect(this.gain);
+    if (this._light) {               // before any song: cheaper resampling and a voice cap (synth-quality.js)
+      try { this.synth.setMasterParameter("interpolationType", LIGHT_SYNTH.interpolationType); } catch (_) {}
+      try { this.synth.setMasterParameter("voiceCap", LIGHT_SYNTH.voiceCap); } catch (_) {}
+    }
     this._applyFx();                 // reverb / chorus levels set before init land now
-    this._setupChannelMeters();
+    if (!this._light) this._setupChannelMeters();   // light: no 16 outputs → the mixer's meters read zero
 
     onProgress("Loading SoundFont (~30 MB, first run only)…");
     // Cache Storage (asset-cache.js): downloaded once, then a later load costs one HEAD to confirm the
@@ -508,8 +536,9 @@ export class AudioEngine extends MediaEngineBase {
   _applyFx() {
     const s = this.synth;
     if (!s || typeof s.setMasterParameter !== "function") return;
-    try { s.setMasterParameter("reverbGain", fxLevelToGain(this._reverbLevel)); } catch (_) {}
-    try { s.setMasterParameter("chorusGain", fxLevelToGain(this._chorusLevel)); } catch (_) {}
+    const off = this._light && !LIGHT_SYNTH.effects;   // light: the levels are kept, the sends stay at 0
+    try { s.setMasterParameter("reverbGain", off ? 0 : fxLevelToGain(this._reverbLevel)); } catch (_) {}
+    try { s.setMasterParameter("chorusGain", off ? 0 : fxLevelToGain(this._chorusLevel)); } catch (_) {}
   }
 
   // --- M10: the music bus ---------------------------------------------------

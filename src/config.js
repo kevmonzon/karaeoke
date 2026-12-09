@@ -77,6 +77,11 @@ export const DEFAULT_CONFIG = {
     reverb: 2,
     chorus: 2,
 
+    // How heavy the MIDI synth may be (synth-quality.js): "auto" = Light inside the Android app on a
+    // 4-core-or-fewer chip, else Full; "full" = SpessaSynth's own defaults; "light" = 32 kHz, linear
+    // interpolation, 64 voices, no reverb / chorus, no per-channel meters. Read at start-up.
+    synthQuality: "auto",
+
     // The music's 10-band EQ (31 Hz … 16 kHz), for MIDI, audio and video songs (not YouTube, which
     // can't be processed; never the microphone). preset: "flat" (the EQ is bypassed — the pre-M10
     // path) | "warm" | "bright" | "vocal" | "bass" | "small" (small speakers) | "tv" (TV speakers) |

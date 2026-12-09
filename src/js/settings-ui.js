@@ -83,6 +83,7 @@ const SETTINGS_SCHEMA = [
   { id: "set-transpose-drums", path: "audio.transposeDrums", type: "check" },
   { id: "set-music-reverb", path: "audio.reverb", type: "range", fmt: fxLevelLabel },
   { id: "set-music-chorus", path: "audio.chorus", type: "range", fmt: fxLevelLabel },
+  { id: "set-synth-quality", path: "audio.synthQuality", type: "select" },   // read at start-up (synth-quality.js)
   { id: "set-eq-preset", path: "audio.eq.preset", type: "select" },
   // One row per band, each a nested array path: settings.set("audio.eq.gains.3", v) writes index 3
   // of the stored array in place (settings.js walks the dot path into arrays as it does objects).
