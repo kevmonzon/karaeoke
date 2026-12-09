@@ -10,10 +10,42 @@
  * ignores HTTP `Cache-Control` on match — a stored entry is returned as-is — which
  * is exactly the cache-first behaviour we want, and why it beats the browser's HTTP
  * cache here (serve.py sends `Cache-Control: no-cache`).
+ *
+ * EXCEPT the SoundFont: its URL is fixed (/soundfont.sf2) while the file behind it is whatever
+ * sits in DATA_DIR, so swapping that file used to change nothing on a device that had cached
+ * the old one. audio.js asks for it with { revalidate: true }: a cached copy is checked against
+ * the server's size + date with one HEAD request and fetched again when they differ (or when the
+ * copy predates this check). Song URLs carry the library's ?rev=, so they stay cache-first.
  */
 
 const ASSET_CACHE = "karaeoke-assets-v1";
 const supported = typeof caches !== "undefined";
+/** Stored with each cached copy: which file the server sent (see validatorOf). */
+const VALIDATOR_HEADER = "x-karaeoke-validator";
+
+/**
+ * What identifies the file a response came from: its size, date and ETag, as the server sent them.
+ * "" when the server sent none of them (then there is nothing to compare).
+ */
+export function validatorOf(headers) {
+  if (!headers || typeof headers.get !== "function") return "";
+  const parts = ["content-length", "last-modified", "etag"].map((h) => headers.get(h) || "");
+  return parts.some(Boolean) ? parts.join("|") : "";
+}
+
+/**
+ * Is a cached copy still the file the server has? One HEAD request. Anything short of a clear
+ * "the file changed" — no server, an error status, no headers to compare — keeps the copy:
+ * the app must still start offline.
+ */
+async function stillCurrent(url, hit) {
+  let res;
+  try { res = await fetch(url, { method: "HEAD", cache: "no-store" }); } catch (_) { return true; }
+  if (!res.ok) return true;
+  const now = validatorOf(res.headers);
+  if (!now) return true;
+  return hit.headers.get(VALIDATOR_HEADER) === now;
+}
 
 /*
  * BUDGET + LRU. Cache Storage keeps no access times and enforces no size of its own, so every
@@ -88,24 +120,29 @@ export function getCacheStatus() {
  *   - hit  → returns the cached bytes instantly (no network).
  *   - miss → streams from the network (calling onProgress(frac) for a progress bar),
  *            stores a copy, and returns the bytes.
+ *   - revalidate → a hit is used only while the server still has the same file
+ *            (stillCurrent: one HEAD); a changed file replaces the cached copy.
  * onProgress(frac) matches the old audio.js fetchBuffer signature (0..1 fraction).
  * Any Cache API failure (private mode, quota) degrades to a plain streamed fetch.
  */
-export async function cachedArrayBuffer(url, onProgress = () => {}) {
+export async function cachedArrayBuffer(url, onProgress = () => {}, { revalidate = false } = {}) {
   if (supported) {
     try {
       const cache = await caches.open(ASSET_CACHE);
       const hit = await cache.match(url);
-      if (hit) {
+      if (hit && (!revalidate || await stillCurrent(url, hit))) {
         onProgress(1); // instant — complete any progress bar
         const buf = await hit.arrayBuffer();
         touch(url, buf.byteLength);   // a play is a USE — that's what LRU has to know
         return buf;
       }
-      const buf = await streamToBuffer(url, onProgress);
-      // Store a fresh copy (slice() so we hand back our own buffer untouched).
+      const meta = {};
+      const buf = await streamToBuffer(url, onProgress, meta);
+      // Store a fresh copy (slice() so we hand back our own buffer untouched); put() replaces a
+      // stale one. The validator goes with it so a later revalidate can compare.
       try {
-        await cache.put(url, new Response(buf.slice(0)));
+        const headers = meta.validator ? { [VALIDATOR_HEADER]: meta.validator } : undefined;
+        await cache.put(url, new Response(buf.slice(0), { headers }));
         touch(url, buf.byteLength);
         await enforceBudget(cache);
       } catch (e) {
@@ -155,14 +192,16 @@ export async function purgeAllCaches() {
   } catch (_) {}
 }
 
-/** fetch() → ArrayBuffer, streaming with Content-Length progress when available. */
-async function streamToBuffer(url, onProgress) {
+/** fetch() → ArrayBuffer, streaming with Content-Length progress when available.
+ *  `meta.validator` receives which file the server sent (validatorOf). */
+async function streamToBuffer(url, onProgress, meta = {}) {
   const res = await fetch(url);
   if (!res.ok) {
     const e = new Error(`Fetch failed ${res.status} for ${url}`);
     e.status = res.status;   // a 404 is the file's fault, a 5xx the server's (unplayable.js)
     throw e;
   }
+  meta.validator = validatorOf(res.headers);
   const total = +res.headers.get("content-length") || 0;
   if (!res.body || !total) return await res.arrayBuffer();
 

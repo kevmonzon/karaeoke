@@ -268,10 +268,11 @@ export class AudioEngine extends MediaEngineBase {
     this._setupChannelMeters();
 
     onProgress("Loading SoundFont (~30 MB, first run only)…");
-    // Cache-first via Cache Storage (asset-cache.js): downloaded once, then instant
-    // on every later load. No service worker — app code is never cached.
+    // Cache Storage (asset-cache.js): downloaded once, then a later load costs one HEAD to confirm the
+    // server still has the same file — a SoundFont swapped in DATA_DIR replaces the cached one.
+    // No service worker — app code is never cached.
     const sfBuf = await cachedArrayBuffer(soundfontUrl, (frac) =>
-      onProgress("Loading SoundFont…", frac)
+      onProgress("Loading SoundFont…", frac), { revalidate: true }
     );
     await this.synth.soundBankManager.addSoundBank(sfBuf, "main");
 
